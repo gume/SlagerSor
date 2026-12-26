@@ -1,0 +1,635 @@
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select, text
+
+from ..config import get_settings
+from ..db import session_scope
+from ..models import (
+    GENRE_SEED,
+    SCOPES,
+    YEAR_STATUSES,
+    AdminAudit,
+    DiscoveryRun,
+    ExternalTrack,
+    Genre,
+    Song,
+)
+from ..collector import service
+from ..collector.http import ProviderError
+from ..collector.service import Collector
+from .jobs import job_manager, load_presets
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+
+# ---------------------------------------------------------------------------
+# Serialization helpers
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    return value.isoformat(timespec="seconds") + "Z"
+
+
+def _track_dict(track: ExternalTrack) -> dict[str, Any]:
+    raw = track.raw if isinstance(track.raw, dict) else {}
+    return {
+        "id": track.id,
+        "provider": track.provider,
+        "external_id": track.external_id,
+        "deezer_id": track.external_id if track.provider == "deezer" else None,
+        "title": track.title,
+        "artist": track.artist,
+        "album": track.album,
+        "release_date": track.release_date,
+        "duration_ms": track.duration_ms,
+        "bpm": track.bpm,
+        "isrc": raw.get("isrc"),
+        "preview_url": track.preview_url,
+        "preview_ok": track.preview_ok,
+        "preview_checked_at": _iso(track.preview_checked_at),
+        "is_preferred": track.is_preferred,
+        "discovered_via": track.discovered_via,
+    }
+
+
+def _evidence_dict(item: Any) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "source": item.source,
+        "external_id": item.external_id,
+        "source_url": item.source_url,
+        "proposed_year": item.proposed_year,
+        "proposed_date": item.proposed_date,
+        "match_score": item.match_score,
+        "detail": item.detail,
+        "fetched_at": _iso(item.fetched_at),
+    }
+
+
+def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
+    track = song.preferred_track
+    data: dict[str, Any] = {
+        "id": song.id,
+        "title": song.title,
+        "artist": song.artist,
+        "year": song.year,
+        "year_date": song.year_date,
+        "year_precision": song.year_precision,
+        "year_status": song.year_status,
+        "year_locked": song.year_locked,
+        "status_note": song.status_note,
+        "scope": song.scope,
+        "active": song.active,
+        "playable": song.playable,
+        "genres": sorted(genre.slug for genre in song.genres),
+        "mb_recording_id": song.mb_recording_id,
+        "mb_release_group_id": song.mb_release_group_id,
+        "wikidata_qid": song.wikidata_qid,
+        "deezer_id": track.external_id if track and track.provider == "deezer" else None,
+        "album": track.album if track else None,
+        "duration_ms": track.duration_ms if track else None,
+        "preview_url": track.preview_url if track else None,
+        "preview_ok": track.preview_ok if track else None,
+        "has_preview": bool(track and track.preview_url),
+        "deezer_url": (
+            f"https://www.deezer.com/track/{track.external_id}"
+            if track and track.provider == "deezer"
+            else None
+        ),
+        "evidence_count": len(song.evidence),
+        "created_at": _iso(song.created_at),
+        "updated_at": _iso(song.updated_at),
+    }
+    if detail:
+        audits = []
+        data["tracks"] = [_track_dict(item) for item in song.external_tracks]
+        data["evidence"] = [_evidence_dict(item) for item in song.evidence]
+        data["audits"] = audits
+    return data
+
+
+def _audit_dict(item: AdminAudit) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "at": _iso(item.at),
+        "actor": item.actor,
+        "action": item.action,
+        "song_id": item.song_id,
+        "note": item.note,
+        "before": item.before,
+        "after": item.after,
+    }
+
+
+def _run_dict(run: DiscoveryRun) -> dict[str, Any]:
+    return {
+        "id": run.id,
+        "created_at": _iso(run.created_at),
+        "finished_at": _iso(run.finished_at),
+        "actor": run.actor,
+        "mode": run.mode,
+        "query": run.query,
+        "params": run.params,
+        "status": run.status,
+        "found": run.found_count,
+        "added_songs": run.added_songs,
+        "added_tracks": run.added_tracks,
+        "skipped": run.skipped_count,
+        "errors": run.error_count,
+        "message": run.message,
+    }
+
+
+def _genres_payload(session) -> list[dict[str, Any]]:
+    genres = list(session.scalars(select(Genre).order_by(Genre.id)).all())
+    if genres:
+        return [
+            {"slug": genre.slug, "name_en": genre.name_en, "name_hu": genre.name_hu}
+            for genre in genres
+        ]
+    return [
+        {"slug": slug, "name_en": name_en, "name_hu": name_hu}
+        for slug, name_en, name_hu in GENRE_SEED
+    ]
+
+
+def _get_song_or_404(session, song_id: int) -> Song:
+    song = session.get(Song, song_id)
+    if song is None:
+        raise HTTPException(status_code=404, detail=f"Song {song_id} not found")
+    return song
+
+
+def _song_detail(session, song_id: int) -> dict[str, Any]:
+    song = _get_song_or_404(session, song_id)
+    data = song_to_dict(song, detail=True)
+    audits = session.scalars(
+        select(AdminAudit)
+        .where(AdminAudit.song_id == song_id)
+        .order_by(AdminAudit.id.desc())
+        .limit(40)
+    ).all()
+    data["audits"] = [_audit_dict(item) for item in audits]
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Request schemas
+
+
+class DiscoverRequest(BaseModel):
+    mode: Literal["tracks", "playlist", "playlist_id", "artist"] = "tracks"
+    query: str | None = None
+    artist: str | None = None
+    track: str | None = None
+    playlist: str | None = None
+    playlist_id: str | None = None
+    scope: Literal["hu", "intl"] = "hu"
+    genres: list[str] = Field(default_factory=list)
+    limit: int = Field(default=25, ge=1, le=100)
+    max_playlists: int = Field(default=1, ge=1, le=5)
+    refresh: bool = False
+
+
+class PresetRequest(BaseModel):
+    preset: str
+    refresh: bool = False
+    limit: int | None = Field(default=None, ge=1, le=100)
+
+
+class EnrichRequest(BaseModel):
+    song_ids: list[int] | None = None
+    statuses: list[str] | None = None
+    scope: Literal["hu", "intl"] | None = None
+    limit: int | None = Field(default=None, ge=1, le=500)
+    refresh: bool = False
+    wikidata: bool = True
+
+
+class CheckAudioRequest(BaseModel):
+    song_ids: list[int] | None = None
+    limit: int = Field(default=50, ge=1, le=500)
+    only_missing: bool = False
+
+
+class VerifyRequest(BaseModel):
+    song_ids: list[int] | None = None
+
+
+class SongPatch(BaseModel):
+    title: str | None = None
+    artist: str | None = None
+    scope: Literal["hu", "intl"] | None = None
+    genres: list[str] | None = None
+    genres_add: list[str] | None = None
+    genres_remove: list[str] | None = None
+    active: bool | None = None
+    status_note: str | None = None
+    year: int | None = Field(default=None, ge=1000, le=2100)
+    year_date: str | None = None
+    year_status: Literal["unverified", "verified", "corroborated", "disputed", "rejected"] | None = (
+        None
+    )
+    year_locked: bool | None = None
+    source_url: str | None = None
+    note: str | None = None
+
+
+class BulkRequest(BaseModel):
+    song_ids: list[int] = Field(min_length=1)
+    patch: SongPatch
+    note: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# App factory
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="SlágerSor Collection Console", version="0.1.0")
+
+    # -- meta / stats -------------------------------------------------------
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        try:
+            with session_scope() as session:
+                session.execute(text("SELECT 1"))
+            db_ok = True
+        except Exception:  # noqa: BLE001
+            db_ok = False
+        return {"status": "ok" if db_ok else "degraded", "db": db_ok}
+
+    @app.get("/api/meta")
+    def meta() -> dict[str, Any]:
+        with session_scope() as session:
+            genres = _genres_payload(session)
+        presets = [
+            {
+                "name": name,
+                "description": config.get("description") or "",
+                "scope": config.get("scope") or "hu",
+                "genres": config.get("genres") or [],
+                "playlist_queries": config.get("playlist_queries") or [],
+            }
+            for name, config in load_presets().items()
+        ]
+        return {
+            "app": "SlágerSor",
+            "version": "0.1.0",
+            "scopes": [
+                {"value": "hu", "label_en": "Hungarian", "label_hu": "Magyar"},
+                {"value": "intl", "label_en": "International", "label_hu": "Nemzetközi"},
+            ],
+            "statuses": [
+                {"value": "unverified", "label_en": "Unverified", "label_hu": "Ellenőrizetlen"},
+                {"value": "verified", "label_en": "Verified", "label_hu": "Ellenőrzött"},
+                {"value": "corroborated", "label_en": "Corroborated", "label_hu": "Megerősített"},
+                {"value": "disputed", "label_en": "Disputed", "label_hu": "Vitatott"},
+                {"value": "rejected", "label_en": "Rejected", "label_hu": "Elutasított"},
+            ],
+            "genres": genres,
+            "presets": presets,
+            "actions": [
+                {"value": "keep", "label_en": "Year as-is", "label_hu": "Év változatlan"},
+                {"value": "enrich", "label_en": "Enrich from MB/Wikidata", "label_hu": "Ellenőrzés MB/Wikidata alapján"},
+                {"value": "verify", "label_en": "Recompute from evidence", "label_hu": "Újraszámolás bizonyítékból"},
+            ],
+            "settings": {
+                "user_agent": get_settings().user_agent,
+            },
+        }
+
+    @app.get("/api/stats")
+    def stats() -> dict[str, Any]:
+        with session_scope() as session:
+            counts = service.catalog_counts(session)
+            no_preview = session.scalar(
+                select(func.count(Song.id)).where(
+                    ~Song.external_tracks.any(
+                        ExternalTrack.is_preferred.is_(True)
+                        & ExternalTrack.preview_url.is_not(None)
+                    )
+                )
+            )
+            counts["missing_preview"] = int(no_preview or 0)
+            counts["inactive"] = int(
+                session.scalar(select(func.count(Song.id)).where(Song.active.is_(False))) or 0
+            )
+            return counts
+
+    # -- songs --------------------------------------------------------------
+
+    @app.get("/api/songs")
+    def list_songs(
+        q: str | None = None,
+        status: str | None = None,
+        scope: str | None = None,
+        genre: str | None = None,
+        active: str | None = None,
+        locked: str | None = None,
+        preview: str | None = None,
+        playable: str | None = None,
+        sort: str = "id_asc",
+        page: int = Query(default=1, ge=1),
+        per_page: int = Query(default=25, ge=1, le=100),
+    ) -> dict[str, Any]:
+        with session_scope() as session:
+            conditions = []
+            if q and q.strip():
+                like = f"%{q.strip()}%"
+                conditions.append(
+                    or_(
+                        Song.title.ilike(like),
+                        Song.artist.ilike(like),
+                        Song.external_tracks.any(ExternalTrack.title.ilike(like)),
+                        Song.external_tracks.any(ExternalTrack.artist.ilike(like)),
+                        Song.external_tracks.any(ExternalTrack.album.ilike(like)),
+                    )
+                )
+            if status:
+                statuses = [item.strip() for item in status.split(",") if item.strip()]
+                conditions.append(Song.year_status.in_(statuses))
+            if scope:
+                conditions.append(Song.scope == scope)
+            if genre:
+                conditions.append(Song.genres.any(Genre.slug == genre))
+            if active in ("true", "false", "1", "0"):
+                conditions.append(Song.active.is_(active in ("true", "1")))
+            if locked in ("true", "false", "1", "0"):
+                conditions.append(Song.year_locked.is_(locked in ("true", "1")))
+            if preview in ("yes", "no"):
+                has_preview = Song.external_tracks.any(
+                    ExternalTrack.is_preferred.is_(True)
+                    & ExternalTrack.preview_url.is_not(None)
+                )
+                conditions.append(has_preview if preview == "yes" else ~has_preview)
+            if playable in ("yes", "no"):
+                is_playable = (
+                    Song.active.is_(True)
+                    & Song.year.is_not(None)
+                    & Song.year_status.in_(service.PLAYABLE_STATUSES)
+                )
+                conditions.append(is_playable if playable == "yes" else ~is_playable)
+
+            def filtered(stmt):
+                return stmt.where(*conditions) if conditions else stmt
+
+            total = int(
+                session.scalar(filtered(select(func.count(Song.id)))) or 0
+            )
+            sort_map = {
+                "id_asc": (Song.id.asc(),),
+                "id_desc": (Song.id.desc(),),
+                "year_asc": (Song.year.is_(None), Song.year.asc(), Song.id.asc()),
+                "year_desc": (Song.year.is_(None), Song.year.desc(), Song.id.desc()),
+                "artist_asc": (func.lower(Song.artist).asc(), func.lower(Song.title).asc()),
+                "title_asc": (func.lower(Song.title).asc(), func.lower(Song.artist).asc()),
+                "updated_desc": (Song.updated_at.desc(), Song.id.desc()),
+                "status_asc": (Song.year_status.asc(), Song.id.asc()),
+            }
+            order_by = sort_map.get(sort, sort_map["id_asc"])
+            pages = max(1, (total + per_page - 1) // per_page)
+            page = min(page, pages)
+            songs = session.scalars(
+                filtered(select(Song).order_by(*order_by))
+                .offset((page - 1) * per_page)
+                .limit(per_page)
+            ).all()
+            return {
+                "items": [song_to_dict(song) for song in songs],
+                "total": total,
+                "page": page,
+                "per_page": per_page,
+                "pages": pages,
+            }
+
+    @app.get("/api/songs/{song_id}")
+    def get_song(song_id: int) -> dict[str, Any]:
+        with session_scope() as session:
+            return _song_detail(session, song_id)
+
+    @app.patch("/api/songs/{song_id}")
+    def patch_song(song_id: int, body: SongPatch) -> dict[str, Any]:
+        payload = body.model_dump(exclude_unset=True)
+        note = payload.pop("note", None)
+        payload.pop("reason", None)
+        if not payload and not note:
+            with session_scope() as session:
+                return _song_detail(session, song_id)
+        with session_scope() as session:
+            try:
+                service.update_song(
+                    session, song_id, payload, actor="web", note=note
+                )
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            session.flush()
+            return _song_detail(session, song_id)
+
+    @app.post("/api/songs/{song_id}/unlock")
+    def unlock_song(song_id: int) -> dict[str, Any]:
+        with session_scope() as session:
+            try:
+                service.unlock_song(session, song_id, actor="web")
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            session.flush()
+            return _song_detail(session, song_id)
+
+    @app.post("/api/songs/{song_id}/refresh-preview")
+    def refresh_song_preview(song_id: int) -> dict[str, Any]:
+        with Collector() as collector, session_scope() as session:
+            try:
+                preview_url = service.refresh_preview(session, collector, song_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except ProviderError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"song_id": song_id, "preview_url": preview_url}
+
+    @app.post("/api/songs/{song_id}/check-audio")
+    def check_song_audio(song_id: int) -> dict[str, Any]:
+        with Collector() as collector, session_scope() as session:
+            try:
+                ok, detail = service.check_audio(session, collector, song_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"song_id": song_id, "ok": ok, "detail": detail}
+
+    @app.post("/api/songs/bulk")
+    def bulk_update(body: BulkRequest) -> dict[str, Any]:
+        payload = body.patch.model_dump(exclude_unset=True)
+        note = body.note or payload.pop("note", None)
+        payload.pop("reason", None)
+        if not payload:
+            raise HTTPException(status_code=400, detail="No changes supplied")
+        try:
+            with session_scope() as session:
+                updated = service.bulk_update_songs(
+                    session,
+                    body.song_ids,
+                    payload,
+                    actor="web",
+                    note=note,
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"updated": updated, "count": len(updated)}
+
+    # -- discovery / jobs ---------------------------------------------------
+
+    def _validate_discover(body: DiscoverRequest) -> dict[str, Any]:
+        params = body.model_dump()
+        mode = params["mode"]
+        if mode == "tracks" and not any(
+            (params.get("query"), params.get("artist"), params.get("track"))
+        ):
+            raise HTTPException(
+                status_code=400, detail="Enter a search query, artist or track title"
+            )
+        if mode == "playlist" and not (params.get("playlist") or params.get("query")):
+            raise HTTPException(status_code=400, detail="Enter a playlist name")
+        if mode == "playlist_id" and not any(
+            (params.get("playlist_id"), params.get("playlist"), params.get("query"))
+        ):
+            raise HTTPException(status_code=400, detail="Enter a Deezer playlist ID or URL")
+        if mode == "artist" and not (params.get("artist") or params.get("query")):
+            raise HTTPException(status_code=400, detail="Enter an artist/band name")
+        params["genres"] = [str(item) for item in params.get("genres") or [] if item]
+        return params
+
+    @app.post("/api/discover")
+    def start_discover(body: DiscoverRequest) -> dict[str, Any]:
+        params = _validate_discover(body)
+        return job_manager.enqueue("discover", params)
+
+    @app.post("/api/presets/run")
+    def run_preset(body: PresetRequest) -> dict[str, Any]:
+        if body.preset not in load_presets():
+            raise HTTPException(status_code=404, detail=f"Unknown preset: {body.preset}")
+        params: dict[str, Any] = {"preset": body.preset, "refresh": body.refresh}
+        if body.limit:
+            params["limit"] = body.limit
+        return job_manager.enqueue("preset", params)
+
+    @app.post("/api/enrich")
+    def start_enrich(body: EnrichRequest) -> dict[str, Any]:
+        if body.statuses:
+            invalid = [status for status in body.statuses if status not in YEAR_STATUSES]
+            if invalid:
+                raise HTTPException(status_code=400, detail=f"Invalid status: {invalid}")
+        return job_manager.enqueue("enrich", body.model_dump())
+
+    @app.post("/api/check-audio")
+    def start_check_audio(body: CheckAudioRequest) -> dict[str, Any]:
+        return job_manager.enqueue("check_audio", body.model_dump())
+
+    @app.post("/api/verify")
+    def verify_songs(body: VerifyRequest) -> dict[str, Any]:
+        with session_scope() as session:
+            stmt = select(Song).order_by(Song.id)
+            if body.song_ids:
+                stmt = stmt.where(Song.id.in_(body.song_ids))
+            songs = list(session.scalars(stmt).all())
+            changed = 0
+            for song in songs:
+                if song.year_locked:
+                    continue
+                before = (song.year_status, song.year)
+                service.recompute_song_status(session, song)
+                if (song.year_status, song.year) != before:
+                    changed += 1
+            session.flush()
+        return {"checked": len(songs), "changed": changed}
+
+    @app.get("/api/jobs")
+    def list_jobs() -> dict[str, Any]:
+        return {"items": job_manager.list()}
+
+    @app.get("/api/jobs/{job_id}")
+    def get_job(job_id: str) -> dict[str, Any]:
+        job = job_manager.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return job
+
+    @app.get("/api/runs")
+    def list_runs(limit: int = Query(default=20, ge=1, le=100)) -> dict[str, Any]:
+        with session_scope() as session:
+            runs = session.scalars(
+                select(DiscoveryRun).order_by(DiscoveryRun.id.desc()).limit(limit)
+            ).all()
+            return {"items": [_run_dict(run) for run in runs]}
+
+    # -- export -------------------------------------------------------------
+
+    @app.get("/api/export.csv")
+    def export_csv() -> Response:
+        with session_scope() as session:
+            content = service.export_songs_csv(session)
+        stamp = datetime.utcnow().strftime("%Y%m%d")
+        return Response(
+            content=content,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="slagersor-catalog-{stamp}.csv"'
+            },
+        )
+
+    # -- static web console ------------------------------------------------
+
+    assets_dir = WEB_DIR / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(WEB_DIR / "index.html", media_type="text/html; charset=utf-8")
+
+    @app.get("/favicon.ico")
+    def favicon() -> Response:
+        return Response(status_code=204)
+
+    return app
+
+
+app = create_app()
+
+
+def run() -> None:
+    """Entry point for `slagersor-web`: migrate, seed and serve the console."""
+    import os
+
+    import uvicorn
+
+    from ..collector.cli import _run_migrations
+
+    settings = get_settings()
+    _run_migrations()
+    with session_scope() as session:
+        service.seed_genres(session)
+    host = os.environ.get("SLAGERSOR_WEB_HOST") or getattr(settings, "web_host", "127.0.0.1")
+    port = int(
+        os.environ.get("SLAGERSOR_WEB_PORT") or getattr(settings, "web_port", 8765)
+    )
+    print(f"SlágerSor collection console: http://{host}:{port}")
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+if __name__ == "__main__":
+    run()

@@ -1,26 +1,29 @@
 # 03 – Song Collection and Verification
 
-Status: plan for milestone M1. This document defines where songs come from, how the
-gameplay year is verified, how the catalog database is maintained, and what the collector
-CLI must do. Rules that reference the year live in
-[01-concept.md §4.2](01-concept.md#42-year-rule-what-year-is-shown-and-played). Static
-pack export is specified in [05-offline-packs.md](05-offline-packs.md).
+Status: implemented in v0.1 (milestone M1) for the catalog pipeline and CLI; the
+collection console is specified in
+[05-streaming-and-console.md](05-streaming-and-console.md). This document defines where
+songs come from, how the gameplay year is verified, how the catalog database is
+maintained, and what the collector CLI does. Rules that reference the year live in
+[01-concept.md §4.2](01-concept.md#42-year-rule-what-year-is-shown-and-played).
 
 **Confirmed decisions (2026-12):** no Discogs API token will be used and no token-gated
 source is required. MusicBrainz is the primary authority; Wikidata (keyless) and manual
-review with a cited source provide corroboration. The catalog database is SQLite. The
-collector also exports metadata-only static packs for offline/serverless play.
+review with a cited source provide corroboration. The catalog database is SQLite.
+**Previews are always streamed from Deezer at play time** — there are no offline packs,
+embedded audio exports or local MP3 library.
 
 ## 1. Goals
 
 1. Build a catalog of songs that are **playable** (30 s Deezer preview available),
    **tagged** (Hungarian/international, genres), and have a **verified gameplay year**.
 2. Never trust a Deezer release date as the answer; use it only as a hint.
-3. Make the catalog easy to maintain: one SQLite database, an idempotent CLI, and (from
-   M2) a desktop admin UI showing sources side by side.
-4. Keep every decision auditable: evidence rows, statuses, notes, audit log.
+3. Make the catalog easy to maintain: one SQLite database, an idempotent CLI, and the
+   embedded web collection console showing sources side by side and streaming previews.
+4. Keep every decision auditable: evidence rows, statuses, notes, audit log, discovery
+   run history.
 5. Be a polite API citizen: rate limits, caching, retries, no scraping.
-6. Export a deterministic **metadata pack** from the catalog for the static profile.
+6. Serve the same catalog to the console now and to the planned game backend later.
 
 Initial content target for M1: **≥ 100 playable Hungarian songs and ≥ 100 playable
 international songs** across several decades and genres, then grow via presets and review
@@ -63,16 +66,16 @@ or weak sources were evaluated and rejected for automatic verification — see �
 Public Web API (`https://api.deezer.com`); no credentials required for basic search and
 track lookup. Register app credentials for production if needed; keep them in env.
 
-- Discovery: `/search/playlist?q=…`, `/playlist/{id}/tracks?limit=…`, and where useful
-  `/chart`, `/editorial/{genre_id}/charts`, `/artist/{id}/top?limit=…`, `/search?q=…`.
+- Discovery: `/search?q=…&limit=…` (tracks), `/search/artist?q=…`, `/artist/{id}/top`,
+  `/search/playlist?q=…`, `/playlist/{id}`, `/playlist/{id}/tracks?limit=…&index=…`.
+  The collector implements track search, artist top tracks, playlist-name search and
+  playlist ID/URL import.
 - Track details: `/track/{id}` → `id`, `title`, `artist.name`, `album.{id,title}`,
   `duration` (seconds; full track), `bpm`, `release_date` (raw hint), `preview` (30 s MP3
-  URL), `isrc` (if present; useful alias for matching).
-- Album details (optional): `/album/{id}` → `genres.data[]` and `release_date` for initial
-  genre tagging.
-- Politeness: the existing prototype uses 0.12 s between requests (keeps under roughly 50
-  requests / 5 s). The collector uses a global token bucket for Deezer with backoff on
-  HTTP 429 and never runs parallel bursts. Set a descriptive `User-Agent`.
+  URL), `isrc` (if present; strongest MB identity alias).
+- Politeness: the client uses a global per-provider rate limiter (default 0.15 s between
+  Deezer calls, + retries/backoff) and never runs parallel bursts. Set a descriptive
+  `User-Agent`.
 
 ### 3.2 MusicBrainz endpoints used
 
@@ -86,7 +89,7 @@ track lookup. Register app credentials for production if needed; keep them in en
   `SlagerSor/0.1 ( contact-url-or-email )` from `SLAGERSOR_USER_AGENT`, exponential
   backoff on 503, no bursty cron at round hour boundaries. Responses cached on disk.
 - Licence: MusicBrainz data is CC0 / public domain; attribution is good practice and
-  included in the admin/About/pack attribution.
+  included in the admin/About attribution.
 
 ### 3.3 Wikidata endpoints used
 
@@ -134,28 +137,26 @@ without schema changes; status rules stay the same.
 
 ### 3.5 Setup: accounts, keys and contact strings
 
-**No account, API key or token is needed for M1 collection.** Only two environment
-settings matter:
+**No account, API key or token is needed for collection.** Only two environment
+settings matter in practice:
 
 ```bash
-# Required in practice for MusicBrainz/Wikidata: a meaningful User-Agent with contact.
-# Use a repo URL or the operator's email. Example:
-SLAGERSOR_USER_AGENT="SlagerSor/0.1 ( https://github.com/<owner>/slagersor )"
+# Recommended for MusicBrainz/Wikidata: a meaningful User-Agent with contact.
+SLAGERSOR_USER_AGENT="SlagerSor/0.1 ( https://github.com/gume/SlagerSor )"
 # Optional: catalog DB location (default below)
-SLAGERSOR_DATABASE_URL="sqlite:///../data/slagersor.db"
+SLAGERSOR_DATABASE_URL="sqlite:////absolute/path/to/data/slagersor.db"
 ```
 
 - MusicBrainz does not require registration; it requires a User-Agent that identifies the
-  application and a way to contact the maintainer. Use the public repo URL once it exists,
-  or `SlagerSor/0.1 ( mailto:you@example.com )` for private use. Without a contact
-  string, requests may be throttled/blocked; the collector warns if it is unset.
+  application and a way to contact the maintainer. The default built into `config.py`
+  already identifies this repository or use an operator email
+  (`SlagerSor/0.1 ( mailto:you@example.com )`). Without a contact string, requests may be
+  throttled/blocked.
 - Wikidata/Wikipedia need no key; use the same User-Agent.
-- Deezer public endpoints need no key. Optionally register a Deezer app later and set
-  `SLAGERSOR_DEEZER_APP_ID` / `SLAGERSOR_DEEZER_ACCESS_TOKEN` if rate limits or launch
-  requirements call for it; not needed for development or the M1 seed run.
-- If a public GitHub repository is created, using its URL as the contact in the User-Agent
-  is the simplest recommended setup. Nothing else needs to be "registered" to start the
-  collector.
+- Deezer public endpoints need no key. `SLAGERSOR_DEEZER_APP_ID` /
+  `SLAGERSOR_DEEZER_ACCESS_TOKEN` exist as reserved optional settings but are not
+  required (and not sent by the current client).
+- No API key, account or token needs to be registered to start the collector.
 
 ## 4. Matching a Deezer track to an authoritative recording
 
@@ -214,10 +215,16 @@ For each MB search candidate compute:
 **Hard gates** (otherwise reject candidate): `title_sim ≥ 0.90`; `artist_sim ≥ 0.85`;
 duration difference ≤ 10 000 ms when both present; version tags compatible.
 
-**Selection:** the highest-scoring candidate above gates. If the top two candidates are
-within 0.05 score and imply **different years**, do not pick one — record both as
-evidence notes and mark the song `disputed` (reason `ambiguous match`). MB Lucene score
-is ignored for selection.
+**Selection:** the highest-scoring candidate above the gates. Enrichment looks up via
+ISRC first when Deezer provides one; if no candidate passes the gates it falls back to
+title/artist search (`recording:"…" AND artist:"…"`). If the top two candidates are
+within 0.05 score and imply **different years**, it does not blindly pick one: it looks
+up up to three near-tied compatible recordings (score within 0.05 of the top, same
+normalised title and strong version tags, length within 5 s when known) and prefers the
+earliest usable non-compilation release. If the contenders are still ambiguous, the
+song is marked `disputed` with reason `ambiguous MusicBrainz match` and no recording id
+is stored. MB Lucene score is ignored for selection. Lookup errors on the first
+candidate propagate; failures on later near-tied candidates become warnings.
 
 ### 4.4 Choosing the authoritative date from MusicBrainz
 
@@ -231,16 +238,21 @@ From the selected recording lookup:
    `Compilation` (a song can genuinely debut on a soundtrack or a various-artists
    compilation).
 3. For each remaining group/release, the candidate date is the release group
-   `first-release-date` if present, else the release `date`. Prefer the earliest year.
-4. If the only evidence comes from a `Compilation` group, still accept it only when the
-   recording has no earlier single/album group and the year is plausible; record the
-   detail so it can be reviewed. Otherwise treat as unresolved (`unverified`) and flag
-   for manual review.
-5. If the recording has an entity-level `first-release-date` in MB, record it as a
-   cross-check note; when it disagrees with step 3 by more than zero years, lower
-   confidence and flag for review.
-6. Store the chosen MB recording MBID, release-group id (if any), full/partial date,
-   precision (`day`/`month`/`year`), and match score in `year_evidence`.
+   `first-release-date` if present, else the release `date`. Pick the earliest year, then
+   the most precise/earliest date; on the same year prefer a non-compilation release.
+4. If the only evidence comes from a `Compilation` group, the release is accepted and
+   flagged `compilation_only`; the evidence detail records `only compilation evidence`
+   so a reviewer can inspect it. (Near-tied compatible candidates are also tried for an
+   earlier non-compilation release — see §4.3.) If no usable date exists, treat as
+   unresolved (`unverified`) and flag for manual review: the evidence row records
+   `no-date` with the matched recording.
+5. If the recording has no releases with dates, fall back to the recording entity's
+   `first-release-date` (`date_source: recording first-release-date`). The evidence
+   detail records the source used.
+6. Store the chosen recording MBID, release-group id (if any), full/partial date,
+   precision (`day`/`month`/`year`), match score and a detail string (release group,
+   primary/secondary types, date source, match score, compilation flag) in
+   `year_evidence` and on `songs`.
 
 If no candidate passes the gates, or no usable release date exists, the song stays
 `unverified` and the reason is stored (e.g. `no confident MB match`). It is not a
@@ -299,17 +311,24 @@ manually (Wikipedia URL, label discography, etc.) to promote a `verified` song t
 
 ### 5.2 Manual resolution
 
-Operator actions (CLI now, admin UI in M2):
+Operator actions (CLI and the embedded collection console, see
+[05-streaming-and-console.md](05-streaming-and-console.md)):
 
-- `set-year <song_id> <year> --status verified|corroborated --note "…" [--source-url …]`
-  sets year/date, writes a `manual` evidence row, sets `year_locked = true`, and logs an
-  audit row with before/after. Use `corroborated` when a second source was checked and
-  cite it in `--source-url`/`--note`.
-- `set-status <song_id> disputed|rejected|unverified --note …` for problems; `reject`
-  also deactivates play.
+- Console: open a song, fill the **Manual year override** form (year, optional date,
+  status, required note, optional source URL) and save. CLI:
+  `set-year <song_id> <year> --status verified|corroborated|disputed --note "…"
+  [--date YYYY[-MM[-DD]]] [--source-url …]`. Either sets year/date, writes a `manual`
+  evidence row, sets `year_locked = true`, and logs an audit row with before/after. Use
+  `corroborated` when a second source was checked and cite it in `--source-url`/`--note`.
+- Console metadata form / CLI `set-status <song_id> disputed|rejected|unverified|verified|corroborated --note …` for problems; rejecting also can be combined with
+  `set-tags --inactive` / bulk deactivate.
 - Manual approval should cite why (e.g. "hu.wikipedia article lists 1981 single; MB
   release group agrees" with URL added as evidence).
-- `unlock <song_id>` clears `year_locked`; the next `enrich` re-resolves from evidence.
+- Console **Unlock** / CLI `unlock <song_id>` clears `year_locked`; the next `enrich` or
+  `verify` re-resolves from evidence. Unlocking also recomputes immediately.
+- Changing metadata (title, artist, scope, genres, active, status note) does **not**
+  lock the year or create manual evidence. Changing the year or date without explicitly
+  locking still creates a manual evidence row and locks the year.
 
 ### 5.3 Scope, genres and display names
 
@@ -346,7 +365,7 @@ collection-specific parts:
 ```
 presets.yaml ──discover──► Deezer API ──► songs(unverified) + external_tracks
                                               │
-legacy JSON/YAML ──import-legacy───────────────┤
+legacy JSON/YAML ──import-legacy──────────────┤
                                               ▼
                          enrich (MusicBrainz, then Wikidata cross-check)
                                               │ year_evidence rows
@@ -355,61 +374,67 @@ legacy JSON/YAML ──import-legacy──────────────�
                                               │
                 ┌─────────────────────────────┴────────────────────────────┐
                 ▼                                                          ▼
-     report / list (disputed, unverified)                      admin UI (M2) / CLI set-year
-                │                                                          │
-                └────────────► playable pool (verified/corroborated, active, preview ok)
-                                              │
-                                              ▼
-                       build-pack ──► static metadata (and optional audio) packs
+     report / list (disputed, unverified)              collection console (/api/*) / CLI
+                                                          │
+                                                          ▼
+                          catalog DB ──► console browsing, preview playback (Deezer),
+                                         manual curation, CSV export
+                                                          │
+                                                          ▼ (planned)
+                                         game deck/API + streaming audio proxy
 ```
 
 - **Source of truth:** the SQLite DB (`data/slagersor.db` by default, via
-  `SLAGERSOR_DATABASE_URL`). No hand-edited JSON in production. `presets.yaml` is code-
-  reviewed configuration in git. Static packs are generated artifacts; never edit them
-  by hand.
-- **Migrations:** Alembic. `alembic upgrade head` creates/updates schema. Collector and
-  server import the same models. `alembic downgrade` supported per revision where safe.
-- **Idempotency:** running any command twice must not duplicate songs/tracks/evidence
-  (unique constraints + upserts). `discover` skips already-known Deezer ids (unless
-  `--refresh-metadata`); `enrich` skips songs whose status is settled and not stale
-  (`--retry-unverified`, `--refresh` to force; still never touches locked songs).
+  `SLAGERSOR_DATABASE_URL`). No hand-edited JSON in production. `presets.yaml` is
+  code-reviewed configuration in git. The console and CLI are the editing front ends;
+  both write through `collector/service.py`.
+- **Migrations:** Alembic. `slagersor-collect db upgrade` (or `alembic upgrade head`)
+  creates/updates the schema and seeds the genre vocabulary; `slagersor-web` also runs
+  migrations and the genre seed at startup. Collector and server import the same models.
+- **Idempotency:** running any command twice does not duplicate songs/tracks/evidence
+  (unique constraints + upserts). `discover` skips known Deezer ids
+  (`--refresh` bypasses the HTTP cache); `enrich` skips locked songs and replaces only
+  automatic evidence rows; automatic results never overwrite a manual lock.
+- **Discovery history:** every `discover` call writes a `discovery_runs` row (mode,
+  query, params, counts, message) shown in the console; every manual edit writes
+  `admin_audit` rows shown in the song dialog.
 - **Reset/rebuild:** `data/slagersor.db` can be rebuilt from legacy import + presets +
-  providers (time-consuming, rate-limited); backups are the practical restore path.
-- **Backups/exports:** `slagersor-collect export --format csv|json` writes a snapshot
-  (including evidence summary) to `data/exports/`; wire into server backup script later.
+  providers (time-consuming, rate-limited); copying/backing up the SQLite file is the
+  practical restore path.
+- **Backups/exports:** `slagersor-collect export --format csv|json` writes a snapshot to
+  stdout or `--out`; `GET /api/export.csv` downloads the catalog from the console.
 
 ## 7. Collector CLI
 
 Console script `slagersor-collect` (Typer). Every command supports `--help`, uses
 `SLAGERSOR_DATABASE_URL`, prints concise Rich output, and exits non-zero on failure.
-`--dry-run` prints what would change without writing for mutating commands.
+`db` is a sub-app (`slagersor-collect db upgrade`). There is no `--dry-run` option.
 
 | Command | Purpose / key options |
 | --- | --- |
-| `db upgrade` | Run Alembic migrations (also `alembic upgrade head`). |
-| `discover` | Pull candidates from Deezer presets. `--preset hu-retro` (repeatable) or `--query "…" --scope hu|intl [--genre slug]` or `--playlist-id 123`. Options: `--max-playlists`, `--max-tracks`, `--limit`, `--dry-run`. Fetches playlist tracks + track details, inserts new songs/external tracks, attaches genres, logs skipped/unavailable. |
-| `enrich` | Resolve candidates. `--provider musicbrainz|wikidata|all` (default `all`: MB first, then Wikidata cross-check for MB-resolved songs), `--limit N`, `--song-id`, `--status unverified,disputed` filter, `--retry-unverified`, `--refresh`. Rate-limited, cached, resumable. |
-| `verify` | Recompute year/status from existing evidence without network (e.g. after a manual evidence row or provider change); normally done automatically at the end of each enrich item. |
-| `check-audio` | Verify previews for playable/unverified songs with a ranged GET; record `preview_ok`, `preview_checked_at`; `--limit`, `--all`. Does not download whole clips into the catalog DB. |
-| `import-legacy` | Import `hungarian_songs.json`/`.yaml` as unverified candidates (idempotent by Deezer id), preserving `source_playlist`. |
-| `report` | Dashboard: counts by status and scope, playable per scope and decade, missing previews, unverified top reasons, disputed list, locked conflicts. `--scope`, `--status`, `--csv path`. |
-| `list` | Filterable table of songs (`--status`, `--scope`, `--year-from/to`, `--genre`, `--no-preview`, `--search`, `--limit`). |
-| `show <song_id>` | Song detail: external tracks, evidence rows, status/year, computed stats if any, audit tail. |
-| `set-year <song_id> <year>` | Manual resolution: `--status verified|corroborated`, `--date YYYY[-MM[-DD]]`, `--note` (required), `--source-url` optional, `--no-lock`. Writes manual evidence + audit. |
-| `set-status <song_id> <status>` | Set `disputed|rejected|unverified` with required `--note`; audit. |
-| `unlock <song_id>` | Clear `year_locked` (audit). |
-| `set-tags <song_id>` | `--scope`, `--genres a,b`, `--active/--inactive`, `--title`, `--artist`; audit. |
-| `build-pack` | Export a static catalog pack (metadata-only by default) + update `index.json`; see doc 05 §7. M1 implements metadata mode. |
-| `export` | `--format csv|json --out path` catalog snapshot for review/backup. |
+| `db upgrade` | Run Alembic migrations and seed the genre vocabulary. |
+| `discover` | Search Deezer and add candidates. `--preset NAME` (repeatable; runs each preset's playlist queries as playlist-name searches) or inferred/manual modes: `--mode tracks|playlist|playlist_id|artist`, `--query`, `--artist`, `--track`, `--playlist NAME`, `--playlist-id ID-or-URL`; defaults to track search when mode is omitted (playlist/playlist_id/artist inferred from supplied fields). Options: `--scope hu|intl`, `--genres a,b`, `--limit N` (25; per playlist for playlist mode/presets), `--max-playlists N` (1), `--refresh`. |
+| `enrich` | Resolve years. `--song-id ID` (repeatable), `--limit N`, `--status a,b` (default `unverified,disputed`), `--all` (every non-locked song), `--refresh`, `--no-wikidata`. Prioritises ISRC lookup then title/artist search; per-song errors are printed and the batch continues. |
+| `verify` | Recompute year/status from existing evidence without network; skips locked songs. `--song-id` (repeatable), `--limit N`. |
+| `check-audio` | Ranged GET each song's preferred preview URL; records `preview_ok`/`preview_checked_at`; `--song-id` (repeatable), `--limit N`. Never saves clips. |
+| `import-legacy` | Import `hungarian_songs.json`/`.yaml` (path argument optional, defaults to repo file) as `unverified` candidates, idempotent by Deezer id; `--scope` (default `hu`), `--genres a,b`. |
+| `report` | Counts by status, scope, playable, locked and missing preview (Rich table). |
+| `list` | Song table: `--status`, `--scope`, `--q` (title/artist substring), `--limit` (30). |
+| `show <song_id>` | Song detail: metadata, genres, external tracks, evidence rows. |
+| `set-year <song_id> <year>` | Manual year override and lock: `--status verified|corroborated|disputed` (default verified), `--date YYYY[-MM[-DD]]`, required `--note`, optional `--source-url`. Writes manual evidence + audit. |
+| `set-status <song_id> <status>` | Set status (e.g. `disputed`, `rejected`, `unverified`, `verified`, `corroborated`) with required `--note`; audit. |
+| `set-tags <song_id>` | `--title`, `--artist`, `--scope`, `--genres a,b` (replaces), `--active/--inactive`, `--note`; audit; does not lock the year. |
+| `unlock <song_id>` | Clear `year_locked` and re-resolve status/year from evidence; audit. |
+| `export` | `--format csv|json`, `--out PATH` (default stdout): catalog snapshot for review/backup. |
 
-Example M1 session:
+Example session:
 
 ```bash
-export SLAGERSOR_USER_AGENT="SlagerSor/0.1 ( https://github.com/<owner>/slagersor )"
+export SLAGERSOR_USER_AGENT="SlagerSor/0.1 ( https://github.com/gume/SlagerSor )"
 slagersor-collect db upgrade
 slagersor-collect import-legacy hungarian_songs.json
-slagersor-collect discover --preset hu-retro --preset hu-80s --limit 150
-slagersor-collect discover --preset intl-classics --limit 150
+slagersor-collect discover --preset hu-60s-70s
+slagersor-collect discover --preset intl-classics --limit 30
 slagersor-collect enrich --limit 100        # repeat as needed; resumable
 slagersor-collect check-audio --limit 100
 slagersor-collect report
@@ -418,9 +443,12 @@ slagersor-collect show 42
 slagersor-collect set-year 42 1979 --status corroborated \
   --note "hu.wikipedia lists 1979 single; release group agrees" \
   --source-url "https://hu.wikipedia.org/wiki/..."
-slagersor-collect build-pack --id hu-core --title "Magyar klasszikusok" --scope hu \
-  --output dist/catalog/hu-core --index dist/catalog/index.json
+slagersor-collect verify
+slagersor-web                               # http://127.0.0.1:8765
 ```
+
+The console exposes the same catalog operations (plus background jobs) through HTTP; see
+[05-streaming-and-console.md](05-streaming-and-console.md).
 
 ## 8. Presets and discovery strategy
 
@@ -482,13 +510,14 @@ presets:
   ≥ 1.1 s between calls; slightly slower is fine. A single CLI run is sequential (no
   parallel provider calls). Separate provider calls inside one song (search + lookup)
   count separately.
-- **Retries:** HTTP 429/500/502/503/504 and network timeouts: up to 4 attempts with
-  exponential backoff (1, 2, 4, 8 s + jitter), honour `Retry-After`; on persistent
-  MusicBrainz 503 pause longer and continue later (resumable command). Never hammer.
-- **Timeouts:** connect 5 s / read 15 s for APIs; 20 s for preview checks.
-- **Transactional writes:** one song per transaction for enrich; discover batch commits
-  per playlist; a failure on one song never rolls back others. Re-running picks up
-  remaining `unverified`.
+- **Retries:** HTTP 429/500/502/503/504 and network timeouts are retried up to 7 times
+  (`SLAGERSOR_HTTP_MAX_RETRIES`) with exponential backoff (`min(8.0, 1.2 * 2**attempt)` s);
+  successful GET responses are cached, failures are never cached. On persistent
+  MusicBrainz 503, pause and continue later (resumable command). Never hammer.
+- **Timeouts:** 20 s total request timeout (`SLAGERSOR_REQUEST_TIMEOUT_S`).
+- **Transactional writes:** one song per transaction for enrich; discover commits
+  per discovery/track batch; a failure on one song never rolls back others. Re-running
+  picks up remaining `unverified`.
 - **Logging:** concise per-item lines (`[12/100] MB 1979 verified · Wikidata agrees →
   corroborated  Queen — Bohemian Rhapsody`) and a final summary; errors include
   provider/song id without secrets.
@@ -496,56 +525,59 @@ presets:
 ## 10. Audio preview handling (collection phase)
 
 - Store `preview_url`, `preview_ok`, `preview_checked_at` on the preferred track.
-- `check-audio` sends a ranged GET (`Range: bytes=0-1023`) or HEAD fallback; accepts
-  `audio/mpeg` (or generic `audio/*`) and HTTP 200/206 with non-empty MP3 bytes; records
-  size/content type; does **not** save full clips into the catalog DB. Marks
-  `preview_ok=false` on 4xx/permanent failure and shows the song in the report; the
-  server re-checks on demand before playing.
-- Runtime playback is handled by the server audio proxy (doc 02 §6.6), or in the static
-  profile by embedded pack clips / remote previews cached on the device (doc 05). Metadata
-  packs embed the current preview URLs; because these may expire, packs are rebuilt
-  periodically (`build-pack`) and the app caches clips it has already fetched.
-- Songs without a preview are rejected/not playable and never enter the deck or a full
-  pack.
+- `check-audio` and console `POST /api/songs/{id}/check-audio` send a ranged GET
+  (`Range: bytes=0-1023`) to the preview URL; they accept HTTP 200/206 with a non-empty
+  body and an audio/MPEG content type, record `preview_ok`/`preview_checked_at`, and do
+  **not** save clips to disk or into the catalog DB. The console reports size/content
+  detail; failures mark `preview_ok=false`.
+- Preview URLs are short-lived. `POST /api/songs/{id}/refresh-preview` and the console
+  player bar re-fetch the Deezer track by its external track id with cache bypass and
+  store the fresh URL; `enrich` does the same when the preferred URL is missing.
+- The collection console streams the Deezer preview URL directly in the browser's
+  `<audio>` element (persistent player bar, play/pause/seek, Deezer link). The planned
+  game server proxies previews per round (doc 02 §6.5) so guessing clients never see the
+  Deezer URL before reveal.
+- Songs without a preview are reported and treated as not playable; the planned game
+  deck excludes them. There are no downloadable packs or offline audio libraries.
 
 ## 11. Initial seeding and ongoing maintenance
 
 1. **M1 seed:** run legacy import + discovery presets + enrichment; review the
    `report`: fix top disputed songs manually (with evidence), reject junk, check audio.
    Expand presets until the initial target of 100 + 100 playable is met, with a balanced
-   spread (e.g. at least 5 decades, 5 genres). Build and validate the first metadata packs.
+   spread (e.g. at least 5 decades, 5 genres).
 2. **Routine growth:** add/modify presets, run `discover` then `enrich` in batches
    (e.g. ≤ 200 songs per run), review report, curate genres/names, re-check audio.
+   The console exposes the same presets and operations as background jobs.
 3. **Periodic health check (cron/manual):** `check-audio` on playable songs (previews
-   disappear), `enrich --refresh` for old unverified songs, `report --conflicts` for
-   locked songs with new conflicting evidence, DB backup.
-4. **Pack refresh:** rebuild metadata packs after catalog changes or preview URL refresh
-   and publish them to the static host (doc 05 §3.2).
+   disappear), `enrich --refresh` for old unverified songs, `report` for locked songs
+   with conflicting evidence, DB backup.
+4. **Preview refresh:** expired preview URLs are refreshed per song from its Deezer track
+   id (console button/API or `enrich`); no audio files are stored in git or published as
+   packs.
 5. **Editorial balance:** admin stats (doc 04) show songs that are never playable due to
    missing evidence or are too easy/hard; admins adjust tags/difficulty filters.
 6. **Deployment of catalog:** the production DB lives in the server's data volume;
    publish by migrating/backup or by running the collector against it (careful with
-   concurrency: run collection when no game is writing, or copy the DB). Static packs are
-   published as generated artifacts, never hand-edited.
+   concurrency: run collection when no game is writing, or copy the DB).
 
 ## 12. Legal and ethical notes
 
 - **Deezer:** use the official Web API for discovery and preview URLs; do not scrape the
   website, do not bypass authentication/geo blocks, do not bulk-download full tracks, do
-  not redistribute preview files as a separate music service. The 30 s preview is streamed
-  to players as part of the game through the official URL, cached only transiently for
-  performance. Static metadata packs only store preview URLs, not audio. Private
-  audio-embedded packs (`build-pack --with-audio`) are for use where the operator has the
-  rights (see doc 05 §6 for the full policy). Review Deezer's Terms of Use and API
-  Guidelines before public launch.
+  not redistribute preview files as a separate music service. The 30 s preview is
+  streamed to players as part of the game through the backend audio proxy using the
+  official URL, cached only transiently for performance; never embedded in downloadable
+  packs or committed to git. Review Deezer's Terms of Use and API Guidelines before
+  public launch.
 - **MusicBrainz:** follow the rate-limit/User-Agent rules above; attribution in the
-  About/admin pages and pack manifest. Data CC0.
+  About/admin pages. Data CC0.
 - **Wikidata:** CC0; polite SPARQL use, caching, User-Agent. **Wikipedia:** text is CC
   BY-SA; citing a URL as manual evidence and showing the URL/attribution is fine; do not
-  copy article text into the catalog/packs.
-- **Existing prototype MP3s:** `songs/*.mp3` and downloaded previews are development
-  artifacts, not part of the catalog pipeline. Do not commit new audio files to git; the
-  production catalog references Deezer tracks, not local MP3s.
+  copy article text into the catalog.
+- **Existing prototype MP3s:** `songs/*.mp3` and downloaded previews are legacy
+  development artifacts, not part of the catalog pipeline. Do not commit new audio files
+  to git; the production catalog references Deezer tracks, not local MP3s.
 - **Trademarks:** the game modes are named Classic/Klasszikus and Party; no commercial
   timeline game's trademark is used in the UI or marketing (doc 01 §0/§13).
 - **Personal data:** the catalog stores facts about recordings and public artist names;
@@ -553,34 +585,37 @@ presets:
 
 ## 13. Acceptance criteria for M1
 
-- [ ] `backend/` installs on Python 3.10+, `alembic upgrade head` creates the schema, and
+- [x] `backend/` installs on Python 3.10+, `alembic upgrade head` creates the schema, and
       an empty DB is created at the configured SQLite path.
-- [ ] No API token or account is required: setting `SLAGERSOR_USER_AGENT` with a contact
-      string is enough for MusicBrainz and Wikidata; the collector warns when it is unset.
-- [ ] `import-legacy` imports the existing Hungarian JSON/YAML as `unverified` candidates
+- [x] No API token or account is required: setting `SLAGERSOR_USER_AGENT` with a contact
+      string is enough for MusicBrainz and Wikidata; the default identifies the repo.
+- [x] `import-legacy` imports the existing Hungarian JSON/YAML as `unverified` candidates
       without trusting years, deduplicated by Deezer id.
-- [ ] `discover` runs against at least three curated presets (Hungarian and
-      international), is rate-limited, idempotent, and logs skipped tracks.
-- [ ] `enrich` resolves a MusicBrainz recording/year with the matching rules in §4 and
+- [x] `discover` runs curated presets (Hungarian and international) and manual searches
+      (track/artist/playlist name/ID/URL), is rate-limited, idempotent, and logs skipped
+      tracks and discovery runs.
+- [x] `enrich` resolves a MusicBrainz recording/year with the matching rules in §4 and
       records the result as `verified`; with a linked Wikidata item it cross-checks `P577`
       against the MB year and marks `corroborated` on agreement or `disputed` on
       disagreement; missing Wikidata data does not block playability.
-- [ ] Status truth table is enforced: MB strong → `verified`; MB + agreeing Wikidata →
+- [x] Status truth table is enforced: MB strong → `verified`; MB + agreeing Wikidata →
       `corroborated`; MB/Wikidata disagreement or ambiguous match → `disputed`; no
       confident match → `unverified`; manual lock is never overwritten.
-- [ ] `set-year` writes manual evidence + audit, locks the song, and makes it playable
-      when status is verified/corroborated.
-- [ ] `check-audio` marks preview availability; `report` shows counts by status/scope/
-      decade and lists disputes/unverified/no-preview.
-- [ ] `build-pack` exports a metadata-only pack whose songs all satisfy the playable
-      predicate; `manifest.json` hashes/sizes and `index.json` validate (doc 05 §4, §7).
-- [ ] Fixture tests cover normalisation, version tags, matching gates, MB earliest-date
-      selection, Wikidata agreement/disagreement/absence, manual lock, legacy import
-      idempotency, pack export, and never touch the live network.
+- [x] `set-year` / console override writes manual evidence + audit, locks the song, and
+      makes it playable when status is verified/corroborated.
+- [x] `check-audio` / console check marks preview availability; `report` shows counts by
+      status, scope, playable, locked and missing preview.
+- [x] Collection console serves the catalog, streams Deezer previews, exposes manual
+      override, unlock, metadata/genre edits, bulk operations, discovery/enrichment jobs,
+      discovery-run history and CSV export.
+- [x] Fixture tests (54 tests) cover normalisation, version tags, matching gates, MB
+      earliest-date selection, Wikidata agreement/disagreement/absence, manual lock,
+      legacy import idempotency, HTTP retries/cache/audio check, service/API/jobs, and
+      never touch the live network.
 - [ ] Seed run produces the initial target (≥ 100 HU + ≥ 100 international playable
       songs) or a documented report of why a preset yielded fewer, with every playable
       song's year backed by MusicBrainz evidence (Wikidata corroboration where available).
-- [ ] Documentation matches the implemented commands and env vars.
+- [x] Documentation matches the implemented commands, API and env vars.
 
 ## 14. Open points to confirm before/while collecting
 
@@ -592,7 +627,8 @@ presets:
    recommended start is the generic list plus curation.
 3. **Initial seed emphasis:** which decades/artists should the first 100 + 100 cover?
    Default: 1960s–2020s, built from presets.
-4. **Public pack audio policy** (doc 05 §6): recommended metadata-only public packs with
-   device-cached previews; embedded audio for private/rights-cleared packs.
-5. **Pack refresh cadence:** weekly/on-demand metadata pack rebuilds to keep remote
-   preview URLs fresh (recommended: manual/CI on demand at first, weekly once deployed).
+4. **Preview availability checks:** how often should `check-audio` be scheduled to catch
+   removed/region-blocked Deezer previews? (Recommended: weekly cron + before big games.)
+5. **Admin authentication:** single admin password before the console or game API is
+   exposed beyond localhost (planned phase 2).
+6. **Content licensing:** keep streaming previews only; no audio packs or embedding.

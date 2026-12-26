@@ -1,8 +1,11 @@
 # 04 – Statistics and Difficulty
 
-Status: plan. Defines what the game records, how "easy" and "hard" songs are computed,
-privacy rules, admin views and tests. Schema lives in
-[02-software-plan.md §5.2](02-software-plan.md#52-statistics).
+Status: plan for the game milestones (M2+); statistics tables and endpoints are not
+implemented in v0.1. Defines what the game records, how "easy" and "hard" songs are
+computed, privacy rules, admin views and tests. Schema lives in
+[02-software-plan.md §5.2](02-software-plan.md#52-statistics-and-games-planned-doc-04).
+Because play is always online, all attempts are recorded server-side; there is no
+offline/local statistics store.
 
 ## 1. Purpose
 
@@ -25,13 +28,13 @@ Recorded at reveal in the same transaction as the score update:
 
 | Field | Meaning |
 | --- | --- |
-| `event_key` | Idempotency key `{game_uuid}:{round}:{seat}`; unique on the backend (`{local_game_uuid}:{round}:{seat}` in the offline IndexedDB store). |
+| `event_key` | Idempotency key `{game_uuid}:{round}:{seat}`; unique on the backend. |
 | `song_id`, `mode` | Which song, `classic` or `party`. |
 | `correct` | Whether the locked gap was valid (computed by the server). |
 | `placement_lower_year`, `placement_upper_year` | Years adjacent to the chosen gap (`null` for before-first / after-last). Useful later for detecting "off by one decade" patterns. |
 | `line_length`, `gap_index`, `gap_count` | Context of the attempt. An attempt in a 1-song line is trivially easier than in a 9-song line. |
 | `response_ms` | Time from the player's placement window start (handoff dismissed / round start) to lock; nullable. |
-| `player_ref` | Optional random UUID generated in the browser and stored locally. Not linked to a name or account; used only for future skill modelling. |
+| `player_ref` | Optional random UUID generated in the browser and kept client-side. Not linked to a name or account; used only for future skill modelling. |
 | `created_at` | Server UTC timestamp. |
 
 Aggregates updated in the same transaction:
@@ -121,29 +124,9 @@ on a growing line average out. For v1:
 - Device setup is not part of the per-song aggregate; single-phone vs dedicated
   differences are absorbed in mode/paper exclusions.
 
-### 3.3 Offline / static-profile statistics
-
-The static PWA (no backend, doc 05) uses the **same formulas and event rules**, stored
-locally:
-
-- Each downloaded pack may carry a build-time snapshot per song: `attempts`, `correct`
-  (global server stats at export; optional). The pack's `tier` if present is ignored and
-  recomputed from counts.
-- Local play appends events to an IndexedDB `attempts` store (same fields as the backend
-  event log except server ids; keyed by local game/round/seat) and updates local
-  counters per song id: `local_attempts`, `local_correct`, `local_timeouts`,
-  `response_ms_sum`.
-- Displayed metrics combine snapshot + local counts:
-  `n = snapshot.attempts + local_attempts`, `c = snapshot.correct + local_correct`, then
-  the same smoothing/tier table and minimum sample size apply. If there is no snapshot,
-  snapshot counts are zero and songs start as `unrated`.
-- Local stats are never uploaded. Clearing site data resets local counters (the snapshot
-  returns on pack re-download). Songs whose id is no longer in an active pack are ignored
-  (and may be pruned).
-- Mode split (`classic`/`party`) is kept locally too, so the admin-style per-mode view can
-  exist in a local "My stats" screen later; the difficulty filter uses pooled counts.
-- Seeds, timeouts, audio replacements, aborted rounds and default paper self-reports are
-  excluded exactly as on the backend. Local events are idempotent by game/round/seat key.
+There is no offline or static-profile statistics store: every game runs against the
+backend, so attempts are recorded there and never merged from a device. The formulas
+and exclusions in this document are the same for every mode and setup.
 
 ## 4. Flags for the catalog maintainer
 
@@ -176,10 +159,10 @@ The flag thresholds are heuristics, not gameplay truth.
 
 ## 6. Privacy and trust
 
-- No accounts, no IPs, no device fingerprints in statistics. `player_ref` is a random
-  UUID stored in the browser's localStorage; it is optional and can be cleared with site
-  data. Aggregate tables do not need it; the event log keeps it only for future skill
-  modelling.
+- No accounts, no IPs, no device fingerprints in statistics. `player_ref` is an optional
+  random UUID generated in the browser; the server stores it only in the event log for
+  future skill modelling and it can be reset by clearing site data. Aggregate tables do
+  not need it.
 - Stats are aggregate and anonymous; no individual leaderboards in v1.
 - Nicknames live only in room/game history; analytics-style per-player profiles are out
   of scope.
@@ -189,9 +172,8 @@ The flag thresholds are heuristics, not gameplay truth.
   history 12 months (configurable). Pruning command in admin/CLI later.
 - All statistics endpoints are admin-only. Players see only their own result during
   reveal and optional difficulty badge.
-- **Offline/static play:** all statistics stay in the device's IndexedDB; nothing is
-  sent over the network. Pack snapshots contain no personal data (only aggregate song
-  counts). A future opt-in anonymous sync is not part of v1.
+- There is no local/offline statistics mode and no anonymous sync: the game requires the
+  backend and the server is the single statistics store.
 
 ## 7. Backend and admin details
 
@@ -276,9 +258,8 @@ The event log fields are chosen so these can be added later without recollecting
   generated counters), minimum attempts respected, unrated excluded from tier filters and
   included in Any.
 - API tests for admin stats sorting/filtering/authorization.
-- Offline/local stats (Vitest, shared vectors): snapshot + local merge matches server
-  formula; local event idempotency; clearing/reset; songs missing from the active pack;
-  no network calls from local stats.
+- Same-formula checks for every mode/setup; there is no offline/local statistics path
+  to test.
 
 ## 10. Open points
 

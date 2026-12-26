@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#2b1b4a">
+  <title>SlágerSor – Collection Console</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#catalog">Skip to catalog</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">♪</div>
+      <div>
+        <h1>SlágerSor <span class="brand-sub" data-i18n="brandSub">Collection console</span></h1>
+        <p class="tagline" data-i18n="tagline">Discover, verify and organize songs that stream straight from Deezer.</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="lang-toggle" class="btn ghost" type="button" aria-label="Switch language">HU</button>
+      <a class="btn ghost" href="/api/export.csv" download data-i18n="exportCsv">Export CSV</a>
+      <button id="refresh-all" class="btn ghost" type="button">↻ <span data-i18n="refresh">Refresh</span></button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stats-grid" id="stats" aria-label="Catalog summary"></section>
+
+    <div class="columns">
+      <section class="card collect-card" aria-labelledby="collect-title">
+        <div class="card-head">
+          <h2 id="collect-title" data-i18n="collectTitle">Collect from Deezer</h2>
+          <p class="hint" data-i18n="collectHint">Keyless public search. 30-second previews always stream from Deezer — no offline packs needed.</p>
+        </div>
+
+        <div class="presets-wrap">
+          <h3 class="eyebrow" data-i18n="presets">Curated presets</h3>
+          <div class="presets" id="presets"></div>
+        </div>
+
+        <form id="discover-form" class="form-grid" autocomplete="off">
+          <label class="field">
+            <span data-i18n="mode">Search type</span>
+            <select id="disc-mode" name="mode">
+              <option value="tracks" data-i18n="modeTracks">Track search</option>
+              <option value="artist" data-i18n="modeArtist">Artist / band top tracks</option>
+              <option value="playlist" data-i18n="modePlaylist">Playlist name</option>
+              <option value="playlist_id" data-i18n="modePlaylistId">Playlist ID or URL</option>
+            </select>
+          </label>
+
+          <label class="field" data-modes="tracks" id="field-query">
+            <span data-i18n="query">Search text</span>
+            <input id="disc-query" type="text" maxlength="200" placeholder="e.g. Bohemian Rhapsody">
+          </label>
+          <label class="field" data-modes="tracks artist" id="field-artist">
+            <span data-i18n="artist">Artist / band</span>
+            <input id="disc-artist" type="text" maxlength="200" placeholder="e.g. Beatrice">
+          </label>
+          <label class="field" data-modes="tracks" id="field-track">
+            <span data-i18n="track">Track title keywords</span>
+            <input id="disc-track" type="text" maxlength="200" placeholder="e.g. Azok a boldog szép napok">
+          </label>
+          <label class="field" data-modes="playlist" id="field-playlist">
+            <span data-i18n="playlist">Playlist name</span>
+            <input id="disc-playlist" type="text" maxlength="200" placeholder="e.g. magyar 80-as évek slágerek">
+          </label>
+          <label class="field" data-modes="playlist_id" id="field-playlist-id">
+            <span data-i18n="playlistId">Deezer playlist ID or URL</span>
+            <input id="disc-playlist-id" type="text" maxlength="500" placeholder="https://www.deezer.com/playlist/123456789">
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="scope">Scope</span>
+              <select id="disc-scope"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="limit">Track limit</span>
+              <input id="disc-limit" type="number" min="1" max="100" value="25" inputmode="numeric">
+            </label>
+            <label class="field" data-modes="playlist" id="field-max-playlists">
+              <span data-i18n="maxPlaylists">Playlists to import</span>
+              <input id="disc-max-playlists" type="number" min="1" max="5" value="1" inputmode="numeric">
+            </label>
+          </div>
+
+          <fieldset class="field genres-field">
+            <legend data-i18n="genres">Genres for new songs</legend>
+            <div class="chips" id="disc-genres"></div>
+          </fieldset>
+
+          <label class="check">
+            <input type="checkbox" id="disc-refresh">
+            <span data-i18n="bypassCache">Bypass HTTP cache</span>
+          </label>
+
+          <div class="form-actions">
+            <button type="submit" class="btn primary" id="disc-submit" data-i18n="startDiscovery">Start discovery</button>
+            <button type="button" class="btn ghost" id="disc-reset" data-i18n="clearForm">Clear</button>
+          </div>
+        </form>
+
+        <div id="job-panel" class="job-panel" hidden>
+          <div class="job-head">
+            <div>
+              <strong id="job-title"></strong>
+              <span class="badge" id="job-status"></span>
+            </div>
+            <button type="button" class="btn ghost sm" id="job-toggle-logs" aria-expanded="true" data-i18n="hideLog">Hide log</button>
+          </div>
+          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="job-progress-bar">
+            <div class="progress-fill" id="job-progress-fill"></div>
+          </div>
+          <p class="job-message" id="job-message"></p>
+          <pre class="job-log" id="job-log" tabindex="0"></pre>
+        </div>
+      </section>
+
+      <div class="side-stack">
+        <section class="card" aria-labelledby="verify-title">
+          <div class="card-head">
+            <h2 id="verify-title" data-i18n="verifyTitle">Verify years</h2>
+            <p class="hint" data-i18n="verifyHint">MusicBrainz is the primary source; Wikidata cross-checks linked MBIDs. Manual year locks are never overwritten.</p>
+          </div>
+          <div class="status-picks" id="enrich-statuses"></div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="scopeFilter">Scope</span>
+              <select id="enrich-scope"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="limit">Track limit</span>
+              <input id="enrich-limit" type="number" min="1" max="500" value="25" inputmode="numeric">
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="enrich-wikidata" checked>
+            <span data-i18n="wikidataCheck">Cross-check Wikidata</span>
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn primary" id="enrich-start" data-i18n="enrichBtn">Enrich songs</button>
+            <button type="button" class="btn" id="verify-btn" data-i18n="verifyBtn">Recompute statuses</button>
+          </div>
+          <p class="hint small" data-i18n="verifyTiming">MusicBrainz allows ~1 request per second, so enrichment runs in the background.</p>
+        </section>
+
+        <section class="card" aria-labelledby="jobs-title">
+          <div class="card-head">
+            <h2 id="jobs-title" data-i18n="jobsTitle">Background jobs</h2>
+            <span id="jobs-badge" class="badge muted" hidden></span>
+          </div>
+          <div id="jobs-list" class="jobs-list">
+            <p class="empty" data-i18n="noJobs">No jobs yet in this session.</p>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <section class="card catalog-card" id="catalog" aria-labelledby="catalog-title">
+      <div class="card-head row">
+        <div>
+          <h2 id="catalog-title" data-i18n="catalogTitle">Song catalog</h2>
+          <p class="hint" id="catalog-count"></p>
+        </div>
+      </div>
+
+      <form id="filters" class="filters" autocomplete="off">
+        <label class="field search-field">
+          <span class="sr-only" data-i18n="searchLabel">Search catalog</span>
+          <input id="f-q" type="search" maxlength="200" placeholder="Search title, artist, album…">
+        </label>
+        <label class="field">
+          <span class="sr-only" data-i18n="status">Status</span>
+          <select id="f-status"></select>
+        </label>
+        <label class="field">
+          <span class="sr-only" data-i18n="scope">Scope</span>
+          <select id="f-scope"></select>
+        </label>
+        <label class="field">
+          <span class="sr-only" data-i18n="genres">Genres</span>
+          <select id="f-genre"></select>
+        </label>
+        <label class="field">
+          <span class="sr-only" data-i18n="preview">Preview</span>
+          <select id="f-preview">
+            <option value="" data-i18n="anyPreview">Any preview state</option>
+            <option value="yes" data-i18n="withPreview">Has preview</option>
+            <option value="no" data-i18n="noPreview">No preview</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="sr-only" data-i18n="playable">Playable</span>
+          <select id="f-playable">
+            <option value="" data-i18n="anyPlayable">Playable or not</option>
+            <option value="yes" data-i18n="playableOnly">Playable only</option>
+            <option value="no" data-i18n="nonPlayable">Not playable</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="sr-only" data-i18n="active">Active</span>
+          <select id="f-active">
+            <option value="" data-i18n="anyActive">Active + archived</option>
+            <option value="true" data-i18n="activeOnly">Active</option>
+            <option value="false" data-i18n="inactiveOnly">Inactive</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="sr-only" data-i18n="locked">Locked</span>
+          <select id="f-locked">
+            <option value="" data-i18n="anyLock">Any lock state</option>
+            <option value="true" data-i18n="lockedOnly">Locked</option>
+            <option value="false" data-i18n="unlockedOnly">Unlocked</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="sr-only" data-i18n="sort">Sort</span>
+          <select id="f-sort">
+            <option value="id_asc" data-i18n="sortIdAsc">Newest last</option>
+            <option value="id_desc" data-i18n="sortIdDesc">Newest first</option>
+            <option value="year_asc" data-i18n="sortYearAsc">Year ↑</option>
+            <option value="year_desc" data-i18n="sortYearDesc">Year ↓</option>
+            <option value="artist_asc" data-i18n="sortArtist">Artist A–Z</option>
+            <option value="title_asc" data-i18n="sortTitle">Title A–Z</option>
+            <option value="status_asc" data-i18n="sortStatus">Status</option>
+            <option value="updated_desc" data-i18n="sortUpdated">Recently changed</option>
+          </select>
+        </label>
+        <label class="field per-page-field">
+          <span class="sr-only" data-i18n="perPage">Per page</span>
+          <select id="f-per-page">
+            <option value="10">10 / page</option>
+            <option value="25" selected>25 / page</option>
+            <option value="50">50 / page</option>
+            <option value="100">100 / page</option>
+          </select>
+        </label>
+        <button type="button" id="filters-reset" class="btn ghost" data-i18n="reset">Reset</button>
+      </form>
+
+      <div id="bulk-bar" class="bulk-bar" hidden>
+        <span id="bulk-count" class="bulk-count"></span>
+        <div class="bulk-group">
+          <select id="bulk-scope" aria-label="Bulk scope"></select>
+          <button type="button" class="btn sm" id="bulk-scope-apply" data-i18n="setScope">Set scope</button>
+        </div>
+        <div class="bulk-group">
+          <select id="bulk-genre" aria-label="Bulk genre"></select>
+          <button type="button" class="btn sm" id="bulk-genre-add" data-i18n="addGenre">+ Genre</button>
+          <button type="button" class="btn sm" id="bulk-genre-remove" data-i18n="removeGenre">− Genre</button>
+        </div>
+        <div class="bulk-group">
+          <button type="button" class="btn sm" id="bulk-activate" data-i18n="activate">Activate</button>
+          <button type="button" class="btn sm" id="bulk-deactivate" data-i18n="deactivate">Deactivate</button>
+        </div>
+        <div class="bulk-group">
+          <button type="button" class="btn sm" id="bulk-enrich" data-i18n="enrichSelected">Enrich selected</button>
+          <button type="button" class="btn sm" id="bulk-check-audio" data-i18n="checkSelected">Check previews</button>
+          <button type="button" class="btn sm ghost" id="bulk-clear" data-i18n="clearSelection">Clear</button>
+        </div>
+      </div>
+
+      <div id="songs-container" aria-live="polite">
+        <div class="table-wrap">
+          <table class="songs-table" id="songs-table">
+            <thead>
+              <tr>
+                <th scope="col" class="col-check"><input type="checkbox" id="select-page" aria-label="Select page"></th>
+                <th scope="col" data-i18n="thSong">Song</th>
+                <th scope="col" data-i18n="thYear">Year</th>
+                <th scope="col" data-i18n="thStatus">Status</th>
+                <th scope="col" data-i18n="thGenres">Genres</th>
+                <th scope="col" data-i18n="thScope">Scope</th>
+                <th scope="col" data-i18n="thPreview">Preview</th>
+                <th scope="col" data-i18n="thActions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="songs-body"></tbody>
+          </table>
+        </div>
+        <div id="songs-empty" class="empty-state" hidden>
+          <p data-i18n="noSongs">No songs match these filters.</p>
+          <p class="hint" data-i18n="noSongsHint">Import the legacy list from the CLI, run a preset above, or widen the filters.</p>
+        </div>
+        <div id="songs-loading" class="loading" hidden><span class="spinner"></span><span data-i18n="loading">Loading…</span></div>
+      </div>
+
+      <div class="pagination" id="pagination">
+        <button type="button" class="btn ghost sm" id="page-prev" data-i18n="prev">← Previous</button>
+        <span id="page-info" class="page-info"></span>
+        <button type="button" class="btn ghost sm" id="page-next" data-i18n="next">Next →</button>
+      </div>
+    </section>
+
+    <section class="card history-card" aria-labelledby="runs-title">
+      <div class="card-head">
+        <h2 id="runs-title" data-i18n="recentRuns">Recent search runs</h2>
+        <p class="hint" data-i18n="recentRunsHint">Every Deezer discovery is logged with the parameters used, so you can reproduce or tweak it.</p>
+      </div>
+      <div id="runs-list" class="runs-list">
+        <p class="empty" data-i18n="noRuns">No discovery runs yet.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span data-i18n="footerNote">SlágerSor collection console · SQLite catalog · Audio previews stream from Deezer</span>
+  </footer>
+
+  <div id="player" class="player" hidden>
+    <audio id="audio" preload="none"></audio>
+    <div class="player-info">
+      <span class="player-label" data-i18n="nowPlaying">Now playing</span>
+      <div class="player-titles">
+        <strong id="player-title"></strong>
+        <span id="player-artist"></span>
+      </div>
+    </div>
+    <div class="player-controls">
+      <button id="player-toggle" class="btn icon primary" type="button" aria-label="Play">▶</button>
+      <input id="player-seek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek">
+      <span id="player-time" class="player-time">0:00 / 0:30</span>
+    </div>
+    <div class="player-extra">
+      <a id="player-deezer" class="player-link" target="_blank" rel="noopener">Deezer ↗</a>
+      <button id="player-refresh" class="btn icon ghost sm" type="button" title="Refresh Deezer preview" aria-label="Refresh preview">↻</button>
+      <button id="player-close" class="btn icon ghost sm" type="button" aria-label="Close player">✕</button>
+    </div>
+  </div>
+
+  <div id="modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1">
+      <div class="modal-head">
+        <div>
+          <h2 id="modal-title"></h2>
+          <p id="modal-sub" class="hint"></p>
+        </div>
+        <button id="modal-close" class="btn icon ghost" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

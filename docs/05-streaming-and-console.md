@@ -1,0 +1,265 @@
+# 05 – Streaming Previews and the Collection Console
+
+Status: implemented in v0.1 (milestone M1) for streaming previews in the collection
+console; the server-side round audio proxy is planned for M2. This document specifies
+how previews are streamed, the embedded HTML collection console, its HTTP API and
+background jobs, and the curation workflow. Related: rules in
+[01-concept.md](01-concept.md) (§6.4, §10), architecture in
+[02-software-plan.md](02-software-plan.md) (§6.3, §6.5, §7.1), catalog/verification in
+[03-song-collection.md](03-song-collection.md), statistics in
+[04-statistics.md](04-statistics.md).
+
+## 1. Goals and non-goals
+
+**Goals**
+
+1. Browse the complete live catalog in a desktop-friendly single-page console served by
+   the same FastAPI backend as the planned game, with no Node/React build step.
+2. Show every song's status, evidence, audit trail, external Deezer tracks and preview
+   state side by side; allow manual year override/unlock, metadata and genre edits, bulk
+   operations, discovery/enrichment jobs, discovery-run history, CSV export and presets.
+3. Stream the official 30-second Deezer preview at play time in the browser; refresh
+   expired preview URLs from the Deezer track id and check preview availability with a
+   ranged GET.
+4. Keep all mutations audited in `admin_audit` and all discovery calls in
+   `discovery_runs`.
+5. Support Hungarian and English UI, light/dark themes, keyboard/mobile accessibility.
+
+**Non-goals**
+
+- Offline play, airplane mode, downloadable catalog/audio packs, embedded audio, locally
+  cached audio libraries, service workers, PWA install, or client-side statistics. None
+  of these exist; do not reintroduce them.
+- Bundling or redistributing MP3 files. Only short lived preview URLs are stored.
+- Full-featured production admin auth in v0.1 (see §8); password login/session/CSRF are
+  planned for M2.
+- Game UI screens (planned for M3+). The console currently occupies `/`.
+
+## 2. Streaming architecture
+
+### 2.1 Collection console (implemented)
+
+- `GET /api/songs` and `GET /api/songs/{id}` return the preferred `external_tracks` row's
+  `preview_url`, `preview_ok`, `deezer_id` and `deezer_url`.
+- The browser uses one persistent `<audio preload="none">` player bar. Clicking Play on a
+  row or in the detail dialog sets the source to the Deezer preview URL and calls
+  `play()` inside the user gesture; playback streams directly from Deezer's preview CDN.
+- Controls: play/pause, seek bar, elapsed/total time, Deezer track link, refresh preview
+  and close. A new play replaces the current clip; autoplay rejection or playback errors
+  surface a toast and leave the player ready to retry.
+- `POST /api/songs/{id}/refresh-preview` bypasses the HTTP cache, calls Deezer
+  `/track/{external_id}`, stores the fresh `preview_url`, clears `preview_ok` /
+  `preview_checked_at` and returns `{song_id, preview_url}`. Provider failure returns 502;
+  missing song 404; missing Deezer track 400.
+- `check_audio` does a ranged GET (`Range: bytes=0-1023`) against the preferred preview
+  URL, accepts HTTP 200/206 with a non-empty body and an audio/MPEG content type, records
+  `preview_ok` and `preview_checked_at`, and never writes clip bytes to disk.
+- `enrich` refreshes a missing preview URL when resolving a song.
+
+### 2.2 Game round proxy (planned, M2)
+
+- The room reserves an opaque, round-scoped audio token for the audio device and maps it
+  to the song's preferred Deezer track.
+- `GET /api/audio/{token}` resolves the track, refreshes the URL via Deezer `/track/{id}`
+  if missing/expired, fetches bytes with httpx (audio/mpeg, ≤ 2 MB), caches transiently in
+  `data/audio-cache/{deezer_id}.mp3` with a short TTL, and streams with Range support.
+- Tokens are invalidated at reveal/abort/finish. Audio bytes are never committed or
+  published as packs; the cache is transient runtime storage, not an offline library.
+- Guessing clients never receive the Deezer URL, track id or song metadata before reveal.
+- On upstream failure return 502; the audio client emits `audio.failed` and the replace /
+  abandon flow in [01-concept.md §10](01-concept.md#10-edge-cases-and-decisions) applies.
+
+### 2.3 Preview states in the UI
+
+- **Missing** (`has_preview=false`): no URL; row shows missing; player disabled.
+- **Unchecked** (`preview_ok=null`): URL exists, playable; badge neutral.
+- **OK** (`preview_ok=true`): last ranged check succeeded.
+- **Failed** (`preview_ok=false`): last check failed; still clickable to try, or refresh.
+
+## 3. Console layout and behavior
+
+Assets: `backend/slagersor/web/index.html`, `assets/styles.css`, `assets/app.js` served
+by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framework.
+
+- **Top bar:** brand/tagline, EN/HU toggle persisted in `localStorage`
+  (`slagersor.lang`), CSV export link `/api/export.csv`, refresh-all button.
+- **Stat cards:** total, per status, playable, locked, missing preview, inactive and per
+  scope counts; clicking a card applies the matching catalog filter.
+- **Collect from Deezer:** curated preset buttons (background `preset` jobs) and a
+  discovery form: search type (track search / artist top tracks / playlist name /
+  playlist ID or URL), mode-specific inputs, scope, limit, playlists-to-import, genres
+  for new songs, cache-bypass checkbox, submit and clear. Submits `POST /api/discover`.
+- **Verify years:** status checkboxes, scope, limit, Wikidata toggle; buttons enqueue an
+  `enrich` job and run the synchronous `POST /api/verify` recompute.
+- **Background jobs:** active job panel with status badge, progress bar, message,
+  expandable log; job history list; polled via `GET /api/jobs` every 1.3 s while a job is
+  active. Jobs are FIFO on one worker (see §5).
+- **Recent search runs:** durable `discovery_runs` history with parameters/counts and a
+  "run again" action that prefills the discovery form.
+- **Song catalog:** debounced search (`q`), filters for status, scope, genre, preview,
+  playable, active, locked and sort, per-page selector, reset; row selection with
+  select-page/select-all; bulk bar (set scope, add/remove genres, activate/deactivate,
+  enrich selected, check previews, clear); rows with play/edit; pagination; empty state.
+- **Detail dialog:** external links (Deezer, MusicBrainz recording, Wikidata), play /
+  refresh-preview / check-preview buttons and state, metadata form (title, artist,
+  scope, genres, active), manual override form (year, date, status, required note,
+  optional source URL, save; unlock button when locked), external tracks table,
+  evidence rows and audit history (newest first, up to 40, with before/after summaries).
+- **Player bar:** persistent bottom `<audio>` streaming UI described in §2.1.
+- **i18n & theming:** complete EN/HU dictionary in `app.js` via `data-i18n` and
+  `t(key, vars)`; bilingual status/scope/genre/preset labels from `/api/meta`; dark/light
+  follows the OS through `color-scheme: light dark` and CSS custom properties.
+- **Accessibility:** skip link, semantic landmarks, labelled controls, `aria-live` for
+  jobs/toasts, dialog focus management (Escape/backdrop close, focus restore), visible
+  focus rings, reduced-motion support and ≥ 44 px primary touch targets.
+
+The UI escapes all server strings with `esc()` before HTML insertion.
+
+## 4. REST API (implemented, prefix `/api`)
+
+No authentication in v0.1; errors use `{ "detail": ... }`. Status codes: 400 business
+validation, 404 missing song/job/preset, 422 Pydantic validation, 502 Deezer provider
+failure on `refresh-preview`.
+
+| Method | Path | Purpose / notes |
+| --- | --- | --- |
+| GET | `/health` | `{status, db}` liveness plus `SELECT 1` DB check (`degraded` if failed). |
+| GET | `/meta` | App/version, bilingual scopes, statuses, genres, presets (description, scope, genres, playlist queries), action labels and settings (`user_agent`, not secret). |
+| GET | `/stats` | `catalog_counts` plus `missing_preview` and `inactive` counts. |
+| GET | `/songs` | Paginated catalog: `q`, comma-separated `status`, `scope`, `genre`, `preview=yes\|no`, `playable=yes\|no`, `active=true\|false`, `locked=true\|false`, `sort` (`id_asc` default, `id_desc`, `year_asc`, `year_desc`, `artist_asc`, `title_asc`, `updated_desc`, `status_asc`), `page` ≥ 1, `per_page` 1–100 (page clamped to range). Returns `{items, total, page, per_page, pages}`. |
+| GET | `/songs/{id}` | Full detail: base fields plus `tracks[]`, `evidence[]`, `audits[]` (latest 40). 404 unknown. |
+| PATCH | `/songs/{id}` | Partial edit via `SongPatch`: `title`, `artist`, `scope`, `genres` (replace), `genres_add`, `genres_remove`, `active`, `status_note`, `year` 1000–2100, `year_date` `YYYY[-MM[-DD]]`, `year_status`, `year_locked`, `source_url`, `note`. Metadata-only edits do not lock the year; changing year/date or explicitly passing year status/lock/source/note writes manual evidence and locks per service rules. Audit-logged; returns detail. |
+| POST | `/songs/{id}/unlock` | Clear `year_locked`, re-resolve year/status from remaining evidence, audit; returns detail. |
+| POST | `/songs/{id}/refresh-preview` | Re-fetch preferred Deezer track with cache bypass; returns `{song_id, preview_url}`. |
+| POST | `/songs/{id}/check-audio` | Synchronous ranged preview check; `{song_id, ok, detail}`. |
+| POST | `/songs/bulk` | `{song_ids: [≥1], patch: SongPatch, note?}`; reuses `update_song` per id, skips unknown ids; returns `{updated, count}`. |
+| POST | `/discover` | Enqueue `discover` job. Body: `mode` (`tracks` default, `playlist`, `playlist_id`, `artist`), `query`, `artist`, `track`, `playlist`, `playlist_id`, `scope`, `genres[]`, `limit` 1–100, `max_playlists` 1–5, `refresh`. Mode inputs validated (400). |
+| POST | `/presets/run` | Enqueue `preset` job: `{preset, refresh?, limit? (1–100)}`; 404 unknown preset. |
+| POST | `/enrich` | Enqueue `enrich` job: `{song_ids?, statuses?, scope?, limit? (1–500), refresh?, wikidata? (true)}`; 400 invalid status value. |
+| POST | `/check-audio` | Enqueue `check_audio` job: `{song_ids?, limit? (1–500, default 50), only_missing?}`. |
+| POST | `/verify` | Recompute status/year from stored evidence for all or `{song_ids}`; skips locked songs; returns `{checked, changed}`. |
+| GET | `/jobs` | `{items: [...]}` in-memory jobs, newest first. |
+| GET | `/jobs/{id}` | One job with progress/log/result/error; 404 unknown. |
+| GET | `/runs` | Recent `discovery_runs` (`limit` 1–100, default 20), newest first, with params and counts. |
+| GET | `/export.csv` | Attachment `slagersor-catalog-YYYYMMDD.csv`; columns `id,title,artist,year,year_status,year_locked,scope,genres,active,deezer_id,album,preview_url,status_note,mb_recording_id,wikidata_qid`. |
+
+## 5. Background jobs
+
+`slagersor.server.jobs.JobManager` is an in-process FIFO queue with one daemon worker
+thread and up to 50 recent jobs in memory (`id`, `kind`, `params`, `status` queued →
+running → done | error, `created_at`/`started_at`/`finished_at`, `done`, `total`,
+`message`, `log` capped at 500 lines, `result`, `error`). One worker keeps provider rate
+limits serialized across jobs. Restart clears jobs/logs; catalog, `admin_audit` and
+`discovery_runs` persist.
+
+| Kind | Trigger | Behavior | Result |
+| --- | --- | --- | --- |
+| `discover` | `POST /api/discover` | One `service.discover` call (tracks/artist/playlist/playlist_id); persists a `discovery_runs` row. | `run_id`, counts, `new_song_ids`, message. |
+| `preset` | `POST /api/presets/run` | Loads preset from `presets.yaml`; runs `service.discover(mode="playlist")` for each `playlist_queries` entry with preset scope/genres/limits; each query writes its own run. | `preset`, `added`, `runs[]`, message. |
+| `enrich` | `POST /api/enrich` | Selects explicit ids or unlocked songs filtered by statuses/scope up to `limit`; calls `service.enrich_song` per song (MusicBrainz + optional Wikidata). Locked songs report `year_locked` skip. | `processed`, `summary` by status/skip, `errors`, message. |
+| `check_audio` | `POST /api/check-audio` | Explicit ids or first songs (optionally `only_missing`), ranged GET each preferred preview URL, update preview state. | `checked`, `ok`, `failed[]`, message. |
+
+## 6. Curated presets
+
+`backend/slagersor/collector/presets.yaml` (6 presets, each `max_playlists_per_query: 1`,
+`max_tracks_per_playlist: 25`):
+
+| Preset | Scope | Playlist-name queries | Genres |
+| --- | --- | --- | --- |
+| `hu-retro` | hu | "magyar retro slágerek", "magyar 80-as évek", "magyar 90-es évek slágerek" | pop, rock |
+| `hu-60s-70s` | hu | "magyar 70-es évek", "magyar 60-as évek" | pop, rock, folk-world |
+| `hu-80s` | hu | "magyar 80-as évek", "80-as évek magyar" | pop, rock |
+| `hu-90s-00s` | hu | "magyar 90-es évek slágerek", "magyar 2000-es évek" | pop, dance-electronic, rock |
+| `intl-classics` | intl | "80s greatest hits", "classic rock hits", "70s greatest hits" | pop, rock |
+| `intl-90s-00s` | intl | "90s greatest hits", "2000s greatest hits" | pop, rock, rnb-soul |
+
+Presets are code-reviewed configuration in git; edit them to tune discovery. The CLI
+accepts repeatable `--preset`; the console lists them from `/api/meta`.
+
+## 7. Curation workflow
+
+1. **Seed:** copy `.env.example` to `.env` (User-Agent + optional DB URL), run
+   `slagersor-collect db upgrade`, `import-legacy`, then presets via CLI or console
+   preset buttons. No API token is required.
+2. **Search:** use track search (query, artist, track title), artist top tracks, playlist
+   name or playlist ID/URL; choose scope, genres, limit, playlists to import and optional
+   cache bypass. Track the job panel or recent runs.
+3. **Enrich:** run `enrich` for `unverified`/`disputed` songs (MusicBrainz rate limit
+   ~1 req/s; runs in background). Review `disputed` songs, check evidence side by side.
+4. **Check previews:** use `check_audio` on all/selected songs or per-song buttons;
+   refresh expired preview URLs from the console player bar.
+5. **Curate:** edit metadata/genres/scope/active in detail or bulk; resolve years with a
+   required note and optional source URL (writes manual evidence + audit + lock); unlock
+   clears the lock and re-resolves from evidence. Editing metadata never locks the year.
+6. **Report/export:** `slagersor-collect report`, `list --status disputed`, `show <id>`,
+   `export --format csv|json`, or console CSV export.
+
+CLI quick reference (full flag details via `--help`; see
+[03-song-collection.md §6](03-song-collection.md#6-collector-cli)):
+
+```bash
+slagersor-collect discover --preset hu-60s-70s --limit 25
+slagersor-collect discover --mode playlist_id --playlist-id "https://www.deezer.com/playlist/123"
+slagersor-collect enrich --limit 50 --status unverified,disputed
+slagersor-collect check-audio --limit 50
+slagersor-collect list --status disputed --limit 10
+slagersor-collect set-year 42 1979 --status corroborated --note "source agrees" --source-url "https://…"
+slagersor-collect unlock 42
+slagersor-web   # http://127.0.0.1:8765
+```
+
+## 8. Security, privacy and limits
+
+- **Exposure:** the console is unauthenticated in v0.1 and binds to `127.0.0.1:8765` by
+  default. Run only on a trusted machine/private network. M2 adds admin password login,
+  signed HttpOnly SameSite cookies, CSRF protection, login rate limiting and auth on all
+  console/admin routes before public exposure.
+- **Input validation:** Pydantic bounds/types on all requests; service validation for
+  dates (regex `^\d{4}(-\d{2}(-\d{2})?)?$`, year 1000–2100), status/scope enums and
+  non-empty values; UI HTML-escapes every server-provided string.
+- **Secrets:** none required. `.env` is gitignored; `.env.example` documents names only.
+  `SLAGERSOR_USER_AGENT` identifies the app to MusicBrainz/Wikidata/preview CDN.
+- **Provider etiquette:** per-provider rate limits (Deezer 0.15 s, MusicBrainz 1.1 s,
+  Wikidata 1.1 s), exponential backoff retries (7), disk cache under
+  `data/cache/<provider>/`, no scraping, no token-gated sources. The UI never calls
+  providers directly; FastAPI does.
+- **Preview flow:** the console receives Deezer preview URLs (tokens may expire) and
+  streams directly in `<audio>`; refreshing re-queries Deezer by track id. No audio is
+  persisted by the console. The planned game proxy hides URLs before reveal and keeps at
+  most a transient runtime cache.
+- **Privacy:** no accounts, analytics or trackers; no client-side statistics. Audit actors
+  are generic (`cli`, `web`, `collector`); optional notes may contain operator text.
+- **Abuse/scale:** single uvicorn worker and single job worker; long-running jobs and
+  large batches are bounded by request limits. Sync endpoints stay short; everything
+  network-heavy runs as a job. Restarting mid-job may leave a `discovery_runs` row
+  marked running until inspected; re-running is idempotent.
+
+## 9. Testing
+
+- `pytest backend/tests` → 54 fixture-based tests, no live network:
+  - normalization/matching, MusicBrainz earliest-release selection, HTTP retries/cache/
+    audio check;
+  - service (ingest, discovery modes, enrichment with ISRC/title fallback, Wikidata
+    agree/mismatch/absent, near-tied releases, locks/override/unlock, metadata edits,
+    bulk updates, preview refresh/check, CSV, genre seed);
+  - API/TestClient (health/meta/stats, filters/sort/pagination, detail, PATCH errors,
+    bulk, verify, runs, discover validation, background jobs with monkeypatched
+    collector, sync preview endpoints, static assets/favicon).
+- `node --check backend/slagersor/web/assets/app.js` validates console syntax.
+- Existing test warnings are deprecation notices from opentelemetry logs and Starlette
+  TestClient/httpx, not failures.
+
+## 10. Open points / next steps
+
+1. **M2 auth:** admin login/session/CSRF protects the console before any public or LAN
+   exposure; decide whether console stays at `/` or moves to `/console`/`/admin` once game
+   screens arrive.
+2. **Game audio proxy:** implement opaque round tokens, transient `data/audio-cache/`
+   TTL and Range streaming per §2.2, with tests asserting no secrets/URLs in pre-reveal
+   snapshots.
+3. **Seed content:** reach ≥ 100 playable HU + ≥ 100 playable international songs via
+   presets + enrichment + manual review (ongoing operational work).
+4. **Preview validation cadence:** schedule `check_audio` (e.g. weekly) and refresh
+   expired URLs.
+5. **Browser smoke automation:** optional Playwright tests against a seeded test DB with
+   stubbed audio for console playback/edit flows (no live network).

@@ -1,0 +1,62 @@
+presets:
+  hu-retro:
+    scope: hu
+    description: Hungarian retro hits (1960s-1990s)
+    playlist_queries:
+      - "magyar retro slágerek"
+      - "magyar 80-as évek"
+      - "magyar 90-es évek slágerek"
+    genres: [pop, rock]
+    max_playlists_per_query: 1
+    max_tracks_per_playlist: 25
+
+  hu-60s-70s:
+    scope: hu
+    description: Hungarian 60s and 70s classics
+    playlist_queries:
+      - "magyar 70-es évek"
+      - "magyar 60-as évek"
+    genres: [pop, rock, folk-world]
+    max_playlists_per_query: 1
+    max_tracks_per_playlist: 25
+
+  hu-80s:
+    scope: hu
+    description: Hungarian 80s pop and rock
+    playlist_queries:
+      - "magyar 80-as évek"
+      - "80-as évek magyar"
+    genres: [pop, rock]
+    max_playlists_per_query: 1
+    max_tracks_per_playlist: 25
+
+  hu-90s-00s:
+    scope: hu
+    description: Hungarian 90s and 2000s hits
+    playlist_queries:
+      - "magyar 90-es évek slágerek"
+      - "magyar 2000-es évek"
+    genres: [pop, dance-electronic, rock]
+    max_playlists_per_query: 1
+    max_tracks_per_playlist: 25
+
+  intl-classics:
+    scope: intl
+    description: International classic hits
+    playlist_queries:
+      - "80s greatest hits"
+      - "classic rock hits"
+      - "70s greatest hits"
+    genres: [pop, rock]
+    max_playlists_per_query: 1
+    max_tracks_per_playlist: 25
+
+  intl-90s-00s:
+    scope: intl
+    description: International 90s and 2000s hits
+    playlist_queries:
+      - "90s greatest hits"
+      - "2000s greatest hits"
+    genres: [pop, rock, rnb-soul]
+    max_playlists_per_query: 1
+    max_tracks_per_playlist: 25

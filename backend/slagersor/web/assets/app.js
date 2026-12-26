@@ -1,0 +1,2447 @@
+/* SlágerSor collection console — vanilla JS, no build step. */
+(() => {
+  'use strict';
+
+  const I18N = {
+    en: {
+      brandSub: 'Collection console',
+      tagline: 'Discover, verify and organize songs that stream straight from Deezer.',
+      exportCsv: 'Export CSV',
+      refresh: 'Refresh',
+      collectTitle: 'Collect from Deezer',
+      collectHint:
+        'Keyless public search. 30-second previews always stream from Deezer — no offline packs needed.',
+      presets: 'Curated presets',
+      noPresets: 'No presets available.',
+      presetRun: 'Run preset',
+      presetQueries: '{n} playlist queries',
+      mode: 'Search type',
+      modeTracks: 'Track search',
+      modeArtist: 'Artist / band top tracks',
+      modePlaylist: 'Playlist name',
+      modePlaylistId: 'Playlist ID or URL',
+      query: 'Search text',
+      artist: 'Artist / band',
+      track: 'Track title keywords',
+      playlist: 'Playlist name',
+      playlistId: 'Deezer playlist ID or URL',
+      limit: 'Track limit',
+      maxPlaylists: 'Playlists to import',
+      genres: 'Genres for new songs',
+      bypassCache: 'Bypass HTTP cache',
+      startDiscovery: 'Start discovery',
+      clearForm: 'Clear',
+      hideLog: 'Hide log',
+      showLog: 'Show log',
+      verifyTitle: 'Verify years',
+      verifyHint:
+        'MusicBrainz is the primary source; Wikidata cross-checks linked MBIDs. Manual year locks are never overwritten.',
+      scopeFilter: 'Scope',
+      allScopes: 'All scopes',
+      wikidataCheck: 'Cross-check Wikidata',
+      enrichBtn: 'Enrich songs',
+      verifyBtn: 'Recompute statuses',
+      verifyTiming:
+        'MusicBrainz allows ~1 request per second, so enrichment runs in the background.',
+      jobsTitle: 'Background jobs',
+      noJobs: 'No jobs yet in this session.',
+      catalogTitle: 'Song catalog',
+      searchLabel: 'Search catalog',
+      status: 'Status',
+      anyStatus: 'Any status',
+      preview: 'Preview',
+      anyPreview: 'Any preview state',
+      withPreview: 'Has preview',
+      noPreview: 'No preview',
+      playable: 'Playable',
+      anyPlayable: 'Playable or not',
+      playableOnly: 'Playable only',
+      nonPlayable: 'Not playable',
+      active: 'Active',
+      anyActive: 'Active + archived',
+      activeOnly: 'Active',
+      inactiveOnly: 'Inactive',
+      locked: 'Locked',
+      anyLock: 'Any lock state',
+      lockedOnly: 'Locked',
+      unlockedOnly: 'Unlocked',
+      sort: 'Sort',
+      sortIdAsc: 'Newest last',
+      sortIdDesc: 'Newest first',
+      sortYearAsc: 'Year ↑',
+      sortYearDesc: 'Year ↓',
+      sortArtist: 'Artist A–Z',
+      sortTitle: 'Title A–Z',
+      sortStatus: 'Status',
+      sortUpdated: 'Recently changed',
+      perPage: 'Per page',
+      reset: 'Reset',
+      scope: 'Scope',
+      anyScope: 'Any scope',
+      genresFilter: 'Genres',
+      anyGenre: 'Any genre',
+      setScope: 'Set scope',
+      addGenre: '+ Genre',
+      removeGenre: '− Genre',
+      activate: 'Activate',
+      deactivate: 'Deactivate',
+      enrichSelected: 'Enrich selected',
+      checkSelected: 'Check previews',
+      clearSelection: 'Clear',
+      thSong: 'Song',
+      thYear: 'Year',
+      thStatus: 'Status',
+      thGenres: 'Genres',
+      thScope: 'Scope',
+      thPreview: 'Preview',
+      thActions: 'Actions',
+      noSongs: 'No songs match these filters.',
+      noSongsHint:
+        'Import the legacy list from the CLI, run a preset above, or widen the filters.',
+      loading: 'Loading…',
+      prev: '← Previous',
+      next: 'Next →',
+      recentRuns: 'Recent search runs',
+      recentRunsHint:
+        'Every Deezer discovery is logged with the parameters used, so you can reproduce or tweak it.',
+      noRuns: 'No discovery runs yet.',
+      footerNote:
+        'SlágerSor collection console · SQLite catalog · Audio previews stream from Deezer',
+      nowPlaying: 'Now playing',
+      phQuery: 'e.g. Bohemian Rhapsody',
+      phArtist: 'e.g. Queen',
+      phTrack: 'e.g. Bohemian Rhapsody',
+      phPlaylist: 'e.g. magyar 80-as évek slágerek',
+      phPlaylistId: 'https://www.deezer.com/playlist/123456789',
+      phFilter: 'Search title, artist, album…',
+      statTotal: 'Total songs',
+      statPlayable: 'Playable',
+      statVerified: 'Verified',
+      statCorroborated: 'Corroborated',
+      statDisputed: 'Disputed',
+      statUnverified: 'Unverified',
+      statLocked: 'Year locked',
+      statMissingPreview: 'No preview',
+      jobDiscover: 'Deezer discovery',
+      jobPreset: 'Preset discovery',
+      jobEnrich: 'Year enrichment',
+      jobCheckAudio: 'Preview check',
+      statusQueued: 'queued',
+      statusRunning: 'running',
+      statusDone: 'done',
+      statusError: 'error',
+      jobsBadge: '{n} active',
+      discoverStarted: 'Discovery queued',
+      presetStarted: 'Preset started: {name}',
+      enrichQueued: 'Enrichment queued',
+      checkQueued: 'Preview check queued',
+      jobFinished: '{job} finished: {message}',
+      jobFailed: '{job} failed: {error}',
+      pageInfo: 'Page {page} of {pages} · {total} songs',
+      catalogCount: 'Showing {from}–{to} of {total} songs',
+      selectedCount: '{n} selected',
+      selectRow: 'Select {title} by {artist}',
+      selectPage: 'Select all songs on this page',
+      play: 'Play preview',
+      pause: 'Pause preview',
+      edit: 'Edit',
+      previewOk: 'OK',
+      previewMissing: 'Missing',
+      previewUnchecked: 'Unchecked',
+      previewBad: 'Failed',
+      bulkUpdated: '{n} songs updated',
+      selectFirst: 'Select at least one song first.',
+      verifyDone: 'Checked {checked} songs, {changed} changed.',
+      statsRefreshFailed: 'Could not refresh catalog data: {error}',
+      secOrganize: 'Organize',
+      secOverride: 'Manual year override',
+      secTracks: 'Deezer / external tracks',
+      secEvidence: 'Year evidence',
+      secAudits: 'Audit history',
+      titleLabel: 'Title',
+      artistLabel: 'Artist',
+      scopeLabel: 'Scope',
+      genresLabel: 'Genres',
+      activeLabel: 'Active (included in game selection)',
+      yearLabel: 'Year',
+      yearDateLabel: 'Date (YYYY, YYYY-MM or YYYY-MM-DD)',
+      yearStatusLabel: 'Status',
+      overrideNoteLabel: 'Reason / evidence note',
+      overrideNotePh: 'e.g. Single release 1975-11-21, confirmed on label discography',
+      sourceUrlLabel: 'Source URL (optional)',
+      saveMeta: 'Save organization',
+      saveOverride: 'Save override & lock year',
+      overrideHint:
+        'Manual overrides are locked against automatic enrichment. The year must be between 1000 and 2100.',
+      unlockYear: 'Unlock year & re-resolve',
+      refreshPreviewBtn: 'Refresh preview',
+      checkPreviewBtn: 'Check preview',
+      playPreviewBtn: 'Play preview',
+      deezerLink: 'Deezer ↗',
+      mbLink: 'MusicBrainz ↗',
+      wdLink: 'Wikidata ↗',
+      albumLabel: 'Album',
+      durationLabel: 'Duration',
+      isrcLabel: 'ISRC',
+      releaseDateLabel: 'Release date (hint)',
+      preferredYes: 'preferred track',
+      evidenceEmpty: 'No evidence rows yet. Run enrichment to query MusicBrainz.',
+      auditsEmpty: 'No admin changes recorded yet.',
+      tracksEmpty: 'No external tracks attached.',
+      fetchedLabel: 'fetched',
+      matchLabel: 'score',
+      metaSaved: 'Song organization saved',
+      overrideSaved: 'Year override saved and locked',
+      yearUnlocked: 'Year unlocked and re-resolved',
+      noteRequired: 'Add a note explaining the evidence before locking the year.',
+      yearRequired: 'A valid year is required.',
+      dateInvalid: 'Use YYYY, YYYY-MM or YYYY-MM-DD for the date.',
+      noChanges: 'Nothing changed.',
+      previewRefreshed: 'Preview refreshed from Deezer',
+      previewFailed: 'Could not refresh preview: {error}',
+      previewCheckOk: 'Preview reachable ({detail})',
+      previewCheckFail: 'Preview check failed: {detail}',
+      playError: 'Playback failed. The preview URL may have expired — try refreshing it.',
+      noPreviewPlay:
+        'This song has no Deezer preview yet. Run enrichment or refresh the preview.',
+      previewHint: 'Deezer preview (30 s) — hint date: {date}',
+      lockedBadge: 'locked',
+      rerun: '↻ Re-run',
+      rerunLoaded: 'Parameters loaded into the form',
+      runResult:
+        'found {found} · new songs {songs} · extra tracks {tracks} · skipped {skipped}',
+      runModeTracks: 'track search',
+      runModePlaylist: 'playlist',
+      runModePlaylistId: 'playlist ID',
+      runModeArtist: 'artist',
+      emptyValue: '∅',
+      yes: 'yes',
+      no: 'no',
+      auditChange: '{key}: {before} → {after}',
+      msgEnterSearch: 'Enter a search query, artist or track title.',
+      msgEnterArtist: 'Enter an artist or band name.',
+      msgEnterPlaylist: 'Enter a playlist name.',
+      msgEnterPlaylistId: 'Enter a Deezer playlist ID or URL.',
+      chooseStatus: 'Choose at least one status to enrich.',
+      loadingSong: 'Loading song…',
+      errorGeneric: 'Something went wrong: {error}',
+    },
+    hu: {
+      brandSub: 'Gyűjteményi konzol',
+      tagline:
+        'Slágerek felfedezése, évsorrend-ellenőrzés és rendszerezés – a zene közvetlenül a Deezerről szól.',
+      exportCsv: 'CSV export',
+      refresh: 'Frissítés',
+      collectTitle: 'Gyűjtés a Deezerről',
+      collectHint:
+        'Nyilvános keresés API-kulcs nélkül. A 30 másodperces előzetesek mindig a Deezerről streamelnek – nincs szükség offline csomagokra.',
+      presets: 'Válogatott sablonok',
+      noPresets: 'Nincsenek elérhető sablonok.',
+      presetRun: 'Sablon futtatása',
+      presetQueries: '{n} lista lekérdezés',
+      mode: 'Keresés típusa',
+      modeTracks: 'Dal keresése',
+      modeArtist: 'Előadó / zenekar népszerű dalai',
+      modePlaylist: 'Lejátszási lista neve',
+      modePlaylistId: 'Lejátszási lista ID vagy URL',
+      query: 'Keresőszöveg',
+      artist: 'Előadó / zenekar',
+      track: 'Dal cím kulcsszavai',
+      playlist: 'Lejátszási lista neve',
+      playlistId: 'Deezer lejátszási lista ID vagy URL',
+      limit: 'Dalok száma',
+      maxPlaylists: 'Importálandó listák',
+      genres: 'Műfajok az új dalokhoz',
+      bypassCache: 'HTTP gyorsítótár megkerülése',
+      startDiscovery: 'Gyűjtés indítása',
+      clearForm: 'Törlés',
+      hideLog: 'Napló elrejtése',
+      showLog: 'Napló mutatása',
+      verifyTitle: 'Évek ellenőrzése',
+      verifyHint:
+        'Elsődleges forrás a MusicBrainz; a Wikidata a hivatkozott MBID-ket ellenőrzi. A kézi zárolást semmi nem írja felül.',
+      scopeFilter: 'Hatókör',
+      allScopes: 'Minden hatókör',
+      wikidataCheck: 'Wikidata ellenőrzés',
+      enrichBtn: 'Dalok ellenőrzése',
+      verifyBtn: 'Státuszok újraszámolása',
+      verifyTiming:
+        'A MusicBrainz másodpercenként kb. 1 kérést enged, ezért az ellenőrzés a háttérben fut.',
+      jobsTitle: 'Háttérfeladatok',
+      noJobs: 'Ebben a munkamenetben még nincs feladat.',
+      catalogTitle: 'Dalok katalógusa',
+      searchLabel: 'Keresés a katalógusban',
+      status: 'Státusz',
+      anyStatus: 'Bármely státusz',
+      preview: 'Előzetes',
+      anyPreview: 'Bármilyen előzetes állapot',
+      withPreview: 'Van előzetes',
+      noPreview: 'Nincs előzetes',
+      playable: 'Játszható',
+      anyPlayable: 'Játszható vagy nem',
+      playableOnly: 'Csak játszható',
+      nonPlayable: 'Nem játszható',
+      active: 'Aktív',
+      anyActive: 'Aktív + archivált',
+      activeOnly: 'Aktív',
+      inactiveOnly: 'Inaktív',
+      locked: 'Zárolt',
+      anyLock: 'Bármilyen zárolás',
+      lockedOnly: 'Zárolt',
+      unlockedOnly: 'Nincs zárolva',
+      sort: 'Rendezés',
+      sortIdAsc: 'Legrégebbi elöl',
+      sortIdDesc: 'Legújabb elöl',
+      sortYearAsc: 'Év ↑',
+      sortYearDesc: 'Év ↓',
+      sortArtist: 'Előadó A–Z',
+      sortTitle: 'Cím A–Z',
+      sortStatus: 'Státusz',
+      sortUpdated: 'Legutóbb módosított',
+      perPage: 'Laponként',
+      reset: 'Alaphelyzet',
+      scope: 'Hatókör',
+      anyScope: 'Bármely hatókör',
+      genresFilter: 'Műfajok',
+      anyGenre: 'Bármely műfaj',
+      setScope: 'Hatókör beállítása',
+      addGenre: '+ Műfaj',
+      removeGenre: '− Műfaj',
+      activate: 'Aktiválás',
+      deactivate: 'Deaktiválás',
+      enrichSelected: 'Kijelöltek ellenőrzése',
+      checkSelected: 'Előzetesek ellenőrzése',
+      clearSelection: 'Kijelölés törlése',
+      thSong: 'Dal',
+      thYear: 'Év',
+      thStatus: 'Státusz',
+      thGenres: 'Műfajok',
+      thScope: 'Hatókör',
+      thPreview: 'Előzetes',
+      thActions: 'Műveletek',
+      noSongs: 'Egy dal sem felel meg a szűrőknek.',
+      noSongsHint:
+        'Importáld a régi listát a CLI-ből, futtass egy sablont, vagy tágíts a szűrőkön.',
+      loading: 'Betöltés…',
+      prev: '← Előző',
+      next: 'Következő →',
+      recentRuns: 'Legutóbbi keresések',
+      recentRunsHint:
+        'Minden Deezer keresés naplózódik a használt paraméterekkel, így bármikor megismételhető vagy módosítható.',
+      noRuns: 'Még nincs keresési előzmény.',
+      footerNote:
+        'SlágerSor gyűjteményi konzol · SQLite katalógus · A hang előzetesek a Deezerről streamelnek',
+      nowPlaying: 'Most szól',
+      phQuery: 'pl. Bohemian Rhapsody',
+      phArtist: 'pl. Queen',
+      phTrack: 'pl. Bohemian Rhapsody',
+      phPlaylist: 'pl. magyar 80-as évek slágerek',
+      phPlaylistId: 'https://www.deezer.com/playlist/123456789',
+      phFilter: 'Keresés címre, előadóra, albumra…',
+      statTotal: 'Összes dal',
+      statPlayable: 'Játszható',
+      statVerified: 'Ellenőrzött',
+      statCorroborated: 'Megerősített',
+      statDisputed: 'Vitatott',
+      statUnverified: 'Ellenőrizetlen',
+      statLocked: 'Zárolt év',
+      statMissingPreview: 'Nincs előzetes',
+      jobDiscover: 'Deezer gyűjtés',
+      jobPreset: 'Sablon gyűjtés',
+      jobEnrich: 'Év ellenőrzés',
+      jobCheckAudio: 'Előzetes ellenőrzés',
+      statusQueued: 'várakozik',
+      statusRunning: 'fut',
+      statusDone: 'kész',
+      statusError: 'hiba',
+      jobsBadge: '{n} aktív',
+      discoverStarted: 'Gyűjtés beütemezve',
+      presetStarted: 'Sablon elindítva: {name}',
+      enrichQueued: 'Ellenőrzés beütemezve',
+      checkQueued: 'Előzetes ellenőrzés beütemezve',
+      jobFinished: '{job} kész: {message}',
+      jobFailed: '{job} hiba: {error}',
+      pageInfo: '{page}. / {pages}. oldal · {total} dal',
+      catalogCount: '{total} dalból {from}–{to} látható',
+      selectedCount: '{n} kijelölve',
+      selectRow: '{title} – {artist} kijelölése',
+      selectPage: 'Az oldal összes dalának kijelölése',
+      play: 'Előzetes lejátszása',
+      pause: 'Lejátszás szüneteltetése',
+      edit: 'Szerkesztés',
+      previewOk: 'Rendben',
+      previewMissing: 'Hiányzik',
+      previewUnchecked: 'Nem ellenőrzött',
+      previewBad: 'Hibás',
+      bulkUpdated: '{n} dal frissítve',
+      selectFirst: 'Előbb jelölj ki legalább egy dalt.',
+      verifyDone: '{checked} dal ellenőrizve, {changed} változott.',
+      statsRefreshFailed: 'Nem sikerült frissíteni a katalógust: {error}',
+      secOrganize: 'Rendszerezés',
+      secOverride: 'Kézi év felülírás',
+      secTracks: 'Deezer / külső dalváltozatok',
+      secEvidence: 'Év bizonyítékok',
+      secAudits: 'Módosítási napló',
+      titleLabel: 'Cím',
+      artistLabel: 'Előadó',
+      scopeLabel: 'Hatókör',
+      genresLabel: 'Műfajok',
+      activeLabel: 'Aktív (szerepeljen a játékban)',
+      yearLabel: 'Év',
+      yearDateLabel: 'Dátum (ÉÉÉÉ, ÉÉÉÉ-HH vagy ÉÉÉÉ-HH-NN)',
+      yearStatusLabel: 'Státusz',
+      overrideNoteLabel: 'Indoklás / bizonyíték megjegyzés',
+      overrideNotePh: 'pl. Kislemez megjelenés 1975-11-21, kiadói diszkográfia alapján',
+      sourceUrlLabel: 'Forrás URL (opcionális)',
+      saveMeta: 'Rendszerezés mentése',
+      saveOverride: 'Felülírás mentése és zárolás',
+      overrideHint:
+        'A kézi felülírást zárolás védi az automatikus ellenőrzéssel szemben. Az év 1000 és 2100 között legyen.',
+      unlockYear: 'Zárolás feloldása és újraszámolás',
+      refreshPreviewBtn: 'Előzetes frissítése',
+      checkPreviewBtn: 'Előzetes ellenőrzése',
+      playPreviewBtn: 'Előzetes lejátszása',
+      deezerLink: 'Deezer ↗',
+      mbLink: 'MusicBrainz ↗',
+      wdLink: 'Wikidata ↗',
+      albumLabel: 'Album',
+      durationLabel: 'Hossz',
+      isrcLabel: 'ISRC',
+      releaseDateLabel: 'Megjelenés dátuma (tipp)',
+      preferredYes: 'elsődleges változat',
+      evidenceEmpty: 'Még nincs bizonyíték. Indíts ellenőrzést a MusicBrainz lekérdezéshez.',
+      auditsEmpty: 'Még nincs adminisztrátori módosítás.',
+      tracksEmpty: 'Nincs csatolt külső dalváltozat.',
+      fetchedLabel: 'lekérve',
+      matchLabel: 'pontszám',
+      metaSaved: 'A dal rendszerezése mentve',
+      overrideSaved: 'Az év felülírás mentve és zárolva',
+      yearUnlocked: 'A zárolás feloldva, az év újraszámolva',
+      noteRequired: 'Adj meg indoklást a bizonyítékhoz a zárolás előtt.',
+      yearRequired: 'Érvényes év szükséges.',
+      dateInvalid: 'A dátum formátuma ÉÉÉÉ, ÉÉÉÉ-HH vagy ÉÉÉÉ-HH-NN legyen.',
+      noChanges: 'Nem változott semmi.',
+      previewRefreshed: 'Előzetes frissítve a Deezerről',
+      previewFailed: 'Nem sikerült frissíteni az előzetest: {error}',
+      previewCheckOk: 'Az előzetes elérhető ({detail})',
+      previewCheckFail: 'Az előzetes ellenőrzése sikertelen: {detail}',
+      playError:
+        'A lejátszás nem sikerült. Lehet, hogy az előzetes link lejárt – próbáld frissíteni.',
+      noPreviewPlay:
+        'Ehhez a dalhoz még nincs Deezer előzetes. Indíts ellenőrzést vagy frissítsd az előzetest.',
+      previewHint: 'Deezer előzetes (30 mp) – tipp dátum: {date}',
+      lockedBadge: 'zárolva',
+      rerun: '↻ Újrafuttatás',
+      rerunLoaded: 'Paraméterek betöltve az űrlapba',
+      runResult:
+        '{found} találat · {songs} új dal · {tracks} további változat · {skipped} kihagyva',
+      runModeTracks: 'dal keresés',
+      runModePlaylist: 'lejátszási lista',
+      runModePlaylistId: 'lista ID',
+      runModeArtist: 'előadó',
+      emptyValue: '∅',
+      yes: 'igen',
+      no: 'nem',
+      auditChange: '{key}: {before} → {after}',
+      msgEnterSearch: 'Adj meg keresőszöveget, előadót vagy dalcímet.',
+      msgEnterArtist: 'Adj meg előadó- vagy zenekarnevet.',
+      msgEnterPlaylist: 'Adj meg lejátszási lista nevet.',
+      msgEnterPlaylistId: 'Adj meg Deezer lejátszási lista ID-t vagy URL-t.',
+      chooseStatus: 'Válassz legalább egy ellenőrizendő státuszt.',
+      loadingSong: 'Dal betöltése…',
+      errorGeneric: 'Hiba történt: {error}',
+    },
+  };
+
+  const PLACEHOLDERS = {
+    'disc-query': 'phQuery',
+    'disc-artist': 'phArtist',
+    'disc-track': 'phTrack',
+    'disc-playlist': 'phPlaylist',
+    'disc-playlist-id': 'phPlaylistId',
+    'f-q': 'phFilter',
+  };
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  function safeGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function safeSet(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+
+  const state = {
+    lang:
+      safeGet('slagersor.lang') ||
+      ((navigator.language || 'en').toLowerCase().startsWith('hu') ? 'hu' : 'en'),
+    meta: null,
+    stats: null,
+    statFilters: [],
+    songs: [],
+    total: 0,
+    page: 1,
+    pages: 1,
+    perPage: 25,
+    selected: new Set(),
+    filters: {
+      q: '',
+      status: '',
+      scope: '',
+      genre: '',
+      preview: '',
+      playable: '',
+      active: '',
+      locked: '',
+      sort: 'id_asc',
+    },
+    jobs: [],
+    activeJobId: null,
+    jobPoll: null,
+    jobStatuses: new Map(),
+    logCollapsed: false,
+    enrichStatuses: new Set(['unverified', 'disputed']),
+    discGenres: new Set(),
+    runs: [],
+    editingId: null,
+    detail: null,
+    modalOpen: false,
+    lastFocused: null,
+    playerSong: null,
+    audio: null,
+  };
+
+  // ---------------------------------------------------------------------
+  // Helpers
+
+  function t(key, vars = {}) {
+    const dict = I18N[state.lang] || I18N.en;
+    let text = dict[key] !== undefined ? dict[key] : I18N.en[key];
+    if (text === undefined) text = key;
+    for (const [name, value] of Object.entries(vars)) {
+      text = text.split(`{${name}}`).join(String(value));
+    }
+    return text;
+  }
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => {
+      switch (ch) {
+        case '&':
+          return '&amp;';
+        case '<':
+          return '&lt;';
+        case '>':
+          return '&gt;';
+        case '"':
+          return '&quot;';
+        default:
+          return '&#39;';
+      }
+    });
+  }
+
+  function clampInt(value, min, max, fallback) {
+    const num = parseInt(value, 10);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.min(max, Math.max(min, num));
+  }
+
+  function locale() {
+    return state.lang === 'hu' ? 'hu-HU' : 'en-GB';
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '—';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return String(iso);
+    return date.toLocaleString(locale(), {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  function fmtTime(seconds) {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  function fmtDuration(ms) {
+    if (ms === null || ms === undefined) return '—';
+    return fmtTime(Number(ms) / 1000);
+  }
+
+  function genreLabel(slug) {
+    const genre = (state.meta?.genres || []).find((g) => g.slug === slug);
+    if (!genre) return slug;
+    return state.lang === 'hu' ? genre.name_hu : genre.name_en;
+  }
+
+  function scopeLabel(value) {
+    const scope = (state.meta?.scopes || []).find((s) => s.value === value);
+    if (!scope) return value || '—';
+    return state.lang === 'hu' ? scope.label_hu : scope.label_en;
+  }
+
+  function statusLabel(value) {
+    const status = (state.meta?.statuses || []).find((s) => s.value === value);
+    if (!status) return value || '—';
+    return state.lang === 'hu' ? status.label_hu : status.label_en;
+  }
+
+  function statusBadge(status) {
+    return `<span class="badge status-${esc(status)}">${esc(statusLabel(status))}</span>`;
+  }
+
+  function runModeLabel(mode) {
+    const key = `runMode${String(mode || 'tracks')
+      .split('_')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join('')}`;
+    const text = I18N[state.lang]?.[key] ?? I18N.en[key];
+    return text || mode || '';
+  }
+
+  function jobTitle(kind) {
+    const key = `job${String(kind || '')
+      .split('_')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join('')}`;
+    return t(key);
+  }
+
+  function jobStatusLabel(status) {
+    const key = {
+      queued: 'statusQueued',
+      running: 'statusRunning',
+      done: 'statusDone',
+      error: 'statusError',
+    }[status];
+    return key ? t(key) : status;
+  }
+
+  function jobStatusClass(status) {
+    return (
+      {
+        queued: 'muted',
+        running: 'info',
+        done: 'ok',
+        error: 'danger',
+      }[status] || 'muted'
+    );
+  }
+
+  function previewInfo(song) {
+    if (!song.has_preview && !song.preview_url) {
+      return { cls: '', label: t('previewMissing'), title: t('noPreview') };
+    }
+    if (song.preview_ok === false) {
+      return { cls: 'bad', label: t('previewBad'), title: t('previewBad') };
+    }
+    if (song.preview_ok === true) {
+      return { cls: 'ok', label: t('previewOk'), title: t('previewOk') };
+    }
+    return { cls: '', label: t('previewUnchecked'), title: t('previewUnchecked') };
+  }
+
+  function canPlay(song) {
+    return Boolean(song && song.preview_url) && song.has_preview !== false;
+  }
+
+  // ---------------------------------------------------------------------
+  // API
+
+  async function api(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: {
+        Accept: 'application/json',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {}),
+      },
+    });
+    const contentType = response.headers.get('content-type') || '';
+    const data = contentType.includes('application/json')
+      ? await response.json()
+      : await response.text();
+    if (!response.ok) {
+      let message = `HTTP ${response.status}`;
+      if (data && typeof data === 'object' && data.detail) {
+        message =
+          typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+      } else if (typeof data === 'string' && data.trim()) {
+        message = data.trim().slice(0, 300);
+      }
+      throw new Error(message);
+    }
+    return data;
+  }
+
+  const postJson = (path, body = {}) =>
+    api(path, { method: 'POST', body: JSON.stringify(body) });
+  const patchJson = (path, body) =>
+    api(path, { method: 'PATCH', body: JSON.stringify(body) });
+
+  // ---------------------------------------------------------------------
+  // Toasts
+
+  function toast(message, type = '') {
+    if (!message) return;
+    const box = $('#toasts');
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    el.textContent = message;
+    box.appendChild(el);
+    while (box.children.length > 4) box.removeChild(box.firstElementChild);
+    window.setTimeout(() => el.remove(), type === 'error' ? 6500 : 4200);
+  }
+
+  // ---------------------------------------------------------------------
+  // Static i18n / option builders
+
+  function applyStaticI18n() {
+    document.documentElement.lang = state.lang;
+    document.title = `SlágerSor – ${t('brandSub')}`;
+    $$('[data-i18n]').forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    for (const [id, key] of Object.entries(PLACEHOLDERS)) {
+      const el = document.getElementById(id);
+      if (el) el.placeholder = t(key);
+    }
+    const langBtn = $('#lang-toggle');
+    if (langBtn) {
+      langBtn.textContent = state.lang === 'en' ? 'HU' : 'EN';
+      langBtn.setAttribute('aria-label', state.lang === 'en' ? 'Váltás magyarra' : 'Switch to English');
+    }
+    const perPage = $('#f-per-page');
+    if (perPage) {
+      Array.from(perPage.options).forEach((option) => {
+        option.textContent = `${option.value} / ${state.lang === 'hu' ? 'oldal' : 'page'}`;
+      });
+    }
+    const jobToggle = $('#job-toggle-logs');
+    if (jobToggle) {
+      jobToggle.textContent = state.logCollapsed ? t('showLog') : t('hideLog');
+    }
+    const selectPage = $('#select-page');
+    if (selectPage) selectPage.setAttribute('aria-label', t('selectPage'));
+    const playerSeek = $('#player-seek');
+    if (playerSeek) playerSeek.setAttribute('aria-label', state.lang === 'hu' ? 'Tecker' : 'Seek');
+  }
+
+  function fillSelect(select, options, preferred) {
+    if (!select) return;
+    select.innerHTML = options
+      .map((option) => `<option value="${esc(option.value)}">${esc(option.label)}</option>`)
+      .join('');
+    const values = options.map((option) => String(option.value));
+    if (preferred !== undefined && values.includes(String(preferred))) {
+      select.value = String(preferred);
+    } else if (options.length) {
+      select.selectedIndex = 0;
+    }
+  }
+
+  function genreOptions() {
+    return (state.meta?.genres || []).map((genre) => ({
+      value: genre.slug,
+      label: genreLabel(genre.slug),
+    }));
+  }
+
+  function scopeOptions() {
+    return (state.meta?.scopes || []).map((scope) => ({
+      value: scope.value,
+      label: scopeLabel(scope.value),
+    }));
+  }
+
+  function statusOptions() {
+    return (state.meta?.statuses || []).map((status) => ({
+      value: status.value,
+      label: statusLabel(status.value),
+    }));
+  }
+
+  function rebuildMetaControls() {
+    const meta = state.meta;
+    if (!meta) return;
+
+    const discScope = $('#disc-scope');
+    fillSelect(discScope, scopeOptions(), discScope.value || 'hu');
+
+    fillSelect($('#enrich-scope'), [
+      { value: '', label: t('allScopes') },
+      ...scopeOptions(),
+    ]);
+
+    fillSelect($('#f-status'), [{ value: '', label: t('anyStatus') }, ...statusOptions()], state.filters.status);
+    fillSelect($('#f-scope'), [{ value: '', label: t('anyScope') }, ...scopeOptions()], state.filters.scope);
+    fillSelect($('#f-genre'), [{ value: '', label: t('anyGenre') }, ...genreOptions()], state.filters.genre);
+
+    const bulkScope = $('#bulk-scope');
+    fillSelect(bulkScope, scopeOptions(), bulkScope.value || 'hu');
+    const bulkGenre = $('#bulk-genre');
+    fillSelect(bulkGenre, genreOptions(), bulkGenre.value || '');
+
+    const picks = $('#enrich-statuses');
+    if (picks) {
+      picks.innerHTML = meta.statuses
+        .map(
+          (status) =>
+            `<label><input type="checkbox" value="${esc(status.value)}" ${
+              state.enrichStatuses.has(status.value) ? 'checked' : ''
+            }> ${esc(statusLabel(status.value))}</label>`
+        )
+        .join('');
+    }
+
+    renderDiscGenres();
+  }
+
+  function renderDiscGenres() {
+    const box = $('#disc-genres');
+    if (!box || !state.meta) return;
+    box.innerHTML = state.meta.genres
+      .map(
+        (genre) =>
+          `<label class="chip"><input type="checkbox" value="${esc(genre.slug)}" ${
+            state.discGenres.has(genre.slug) ? 'checked' : ''
+          }>${esc(genreLabel(genre.slug))}</label>`
+      )
+      .join('');
+  }
+
+  // ---------------------------------------------------------------------
+  // Meta / stats / runs / jobs loading
+
+  async function loadMeta() {
+    try {
+      state.meta = await api('/api/meta');
+    } catch (err) {
+      toast(t('errorGeneric', { error: err.message }), 'error');
+    }
+  }
+
+  async function loadStats() {
+    try {
+      state.stats = await api('/api/stats');
+      renderStats();
+    } catch (err) {
+      toast(t('statsRefreshFailed', { error: err.message }), 'error');
+    }
+  }
+
+  function renderStats() {
+    const box = $('#stats');
+    const s = state.stats;
+    if (!box || !s) return;
+    const cards = [
+      { label: t('statTotal'), value: s.total, cls: '', filter: {} },
+      { label: t('statPlayable'), value: s.playable, cls: 'accent-good', filter: { playable: 'yes' } },
+      { label: t('statVerified'), value: s.verified, cls: 'accent-info', filter: { status: 'verified' } },
+      { label: t('statCorroborated'), value: s.corroborated, cls: 'accent-good', filter: { status: 'corroborated' } },
+      { label: t('statUnverified'), value: s.unverified, cls: 'accent-warn', filter: { status: 'unverified' } },
+      { label: t('statDisputed'), value: s.disputed, cls: 'accent-bad', filter: { status: 'disputed' } },
+      { label: t('statLocked'), value: s.locked, cls: 'accent-primary', filter: { locked: 'true' } },
+      { label: t('statMissingPreview'), value: s.missing_preview, cls: 'accent-bad', filter: { preview: 'no' } },
+    ];
+    state.statFilters = cards.map((card) => card.filter);
+    box.innerHTML = cards
+      .map(
+        (card, index) => `
+        <button type="button" class="stat ${card.cls}" data-stat-index="${index}">
+          <span class="stat-value">${Number(card.value || 0)}</span>
+          <span class="stat-label">${esc(card.label)}</span>
+        </button>`
+      )
+      .join('');
+  }
+
+  function renderPresets() {
+    const box = $('#presets');
+    if (!box) return;
+    const presets = state.meta?.presets || [];
+    if (!presets.length) {
+      box.innerHTML = `<p class="empty">${esc(t('noPresets'))}</p>`;
+      return;
+    }
+    box.innerHTML = presets
+      .map(
+        (preset) => `
+        <button type="button" class="preset-btn" data-preset="${esc(preset.name)}" title="${esc(t('presetRun'))}">
+          <strong>${esc(preset.name)}</strong>
+          ${preset.description ? `<span>${esc(preset.description)}</span>` : ''}
+          <span class="preset-meta">${esc(scopeLabel(preset.scope))} · ${esc(
+            t('presetQueries', { n: (preset.playlist_queries || []).length })
+          )}</span>
+        </button>`
+      )
+      .join('');
+  }
+
+  async function loadRuns() {
+    try {
+      const data = await api('/api/runs?limit=20');
+      state.runs = data.items || [];
+      renderRuns();
+    } catch (err) {
+      console.warn('loadRuns failed', err);
+    }
+  }
+
+  function renderRuns() {
+    const box = $('#runs-list');
+    if (!box) return;
+    if (!state.runs.length) {
+      box.innerHTML = `<p class="empty">${esc(t('noRuns'))}</p>`;
+      return;
+    }
+    box.innerHTML = state.runs
+      .map((run) => {
+        const params = run.params || {};
+        const result = t('runResult', {
+          found: run.found ?? 0,
+          songs: run.added_songs ?? 0,
+          tracks: run.added_tracks ?? 0,
+          skipped: run.skipped ?? 0,
+        });
+        const extras = [];
+        if (params.scope) extras.push(scopeLabel(params.scope));
+        if (Array.isArray(params.genres) && params.genres.length) {
+          extras.push(params.genres.map(genreLabel).join(', '));
+        }
+        if (params.limit) extras.push(`${state.lang === 'hu' ? 'limit' : 'limit'} ${params.limit}`);
+        const statusCls = run.status === 'done' ? 'ok' : run.status === 'error' ? 'danger' : 'info';
+        const statusText =
+          run.status === 'done'
+            ? t('statusDone')
+            : run.status === 'error'
+              ? t('statusError')
+              : t('statusRunning');
+        const errorPart =
+          run.status === 'error' && run.message
+            ? ` — ${esc(run.message.slice(0, 300))}`
+            : '';
+        return `
+          <div class="run-row">
+            <div class="run-main">
+              <span class="badge primary">${esc(runModeLabel(run.mode))}</span>
+              <span class="run-query">${esc(run.query || '—')}</span>
+              <span class="badge ${statusCls}">${esc(statusText)}</span>
+            </div>
+            <div class="run-actions">
+              <button type="button" class="btn sm" data-rerun="${esc(run.id)}">${esc(t('rerun'))}</button>
+            </div>
+            <div class="run-sub">
+              ${esc(formatDate(run.created_at))} · ${esc(result)}${
+                extras.length ? ` · ${esc(extras.join(' · '))}` : ''
+              }${errorPart}
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  // ---------------------------------------------------------------------
+  // Jobs
+
+  function jobSummary(job) {
+    const p = job.params || {};
+    if (job.kind === 'preset') return p.preset ? ` · ${p.preset}` : '';
+    if (job.kind === 'discover') {
+      const parts = [p.query, p.artist, p.track, p.playlist, p.playlist_id].filter(Boolean);
+      const text = parts.join(' · ');
+      return text ? ` · ${text.length > 56 ? `${text.slice(0, 56)}…` : text}` : '';
+    }
+    if (job.kind === 'enrich') {
+      const bits = [];
+      if (p.scope) bits.push(scopeLabel(p.scope));
+      if (p.limit) bits.push(`max ${p.limit}`);
+      return bits.length ? ` · ${bits.join(' · ')}` : '';
+    }
+    if (job.kind === 'check_audio' && p.limit) return ` · max ${p.limit}`;
+    return '';
+  }
+
+  function applyJobs(items, { notify = false } = {}) {
+    const prev = new Map(state.jobs.map((job) => [job.id, job.status]));
+    state.jobs = items || [];
+    let shouldRefresh = false;
+    for (const job of state.jobs) {
+      const before = prev.get(job.id);
+      if (
+        notify &&
+        (before === 'queued' || before === 'running') &&
+        (job.status === 'done' || job.status === 'error')
+      ) {
+        if (job.status === 'done') {
+          toast(t('jobFinished', { job: jobTitle(job.kind), message: job.message || '' }), 'ok');
+        } else {
+          toast(
+            t('jobFailed', { job: jobTitle(job.kind), error: job.error || job.message || '' }),
+            'error'
+          );
+        }
+        shouldRefresh = true;
+      }
+    }
+    renderJobsList();
+    if (state.activeJobId) {
+      const job = state.jobs.find((item) => item.id === state.activeJobId);
+      if (job) renderActiveJob(job);
+      else {
+        $('#job-panel').hidden = true;
+        state.activeJobId = null;
+      }
+    }
+    updateJobsBadge();
+    const hasActive = state.jobs.some((job) => job.status === 'queued' || job.status === 'running');
+    if (hasActive) startPolling();
+    else stopPolling();
+    if (shouldRefresh) refreshAll();
+  }
+
+  function updateJobsBadge() {
+    const badge = $('#jobs-badge');
+    if (!badge) return;
+    const active = state.jobs.filter((job) => job.status === 'queued' || job.status === 'running').length;
+    if (active > 0) {
+      badge.hidden = false;
+      badge.className = 'badge info';
+      badge.textContent = t('jobsBadge', { n: active });
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  async function loadJobs() {
+    try {
+      const data = await api('/api/jobs');
+      applyJobs(data.items || [], { notify: false });
+    } catch (err) {
+      console.warn('loadJobs failed', err);
+    }
+  }
+
+  async function pollJobs() {
+    try {
+      const data = await api('/api/jobs');
+      applyJobs(data.items || [], { notify: true });
+    } catch (err) {
+      console.warn('pollJobs failed', err);
+    }
+  }
+
+  function startPolling() {
+    if (state.jobPoll) return;
+    state.jobPoll = window.setInterval(pollJobs, 1300);
+  }
+
+  function stopPolling() {
+    if (state.jobPoll) {
+      window.clearInterval(state.jobPoll);
+      state.jobPoll = null;
+    }
+  }
+
+  function renderJobsList() {
+    const box = $('#jobs-list');
+    if (!box) return;
+    if (!state.jobs.length) {
+      box.innerHTML = `<p class="empty">${esc(t('noJobs'))}</p>`;
+      return;
+    }
+    box.innerHTML = state.jobs
+      .slice(0, 12)
+      .map((job) => {
+        const selected = job.id === state.activeJobId ? ' selected' : '';
+        return `
+          <button type="button" class="job-row${selected}" data-job-id="${esc(job.id)}">
+            <span class="job-row-top">
+              <span>${esc(jobTitle(job.kind))}${esc(jobSummary(job))}</span>
+              <span class="badge ${jobStatusClass(job.status)}">${esc(jobStatusLabel(job.status))}</span>
+            </span>
+            <span class="job-row-sub">${esc(formatDate(job.created_at))} · ${esc(job.message || '')}</span>
+          </button>`;
+      })
+      .join('');
+  }
+
+  function renderActiveJob(job) {
+    const panel = $('#job-panel');
+    if (!panel) return;
+    panel.hidden = false;
+    $('#job-title').textContent = `${jobTitle(job.kind)}${jobSummary(job)}`;
+    const badge = $('#job-status');
+    badge.textContent = jobStatusLabel(job.status);
+    badge.className = `badge ${jobStatusClass(job.status)}`;
+
+    const bar = $('#job-progress-bar');
+    const fill = $('#job-progress-fill');
+    let pct = 0;
+    if (job.total > 0) {
+      pct = Math.min(100, Math.round((job.done / job.total) * 100));
+    } else if (job.status === 'done') {
+      pct = 100;
+    }
+    fill.style.width = `${pct}%`;
+    bar.classList.toggle(
+      'indeterminate',
+      job.total === 0 && (job.status === 'queued' || job.status === 'running')
+    );
+    bar.setAttribute('aria-valuenow', String(pct));
+    $('#job-message').textContent = job.message || '';
+
+    const logEl = $('#job-log');
+    const lines = [...(job.log || [])];
+    if (job.error) lines.push(job.error);
+    logEl.textContent = lines.join('\n');
+    logEl.classList.toggle('collapsed', state.logCollapsed);
+    if (!state.logCollapsed) logEl.scrollTop = logEl.scrollHeight;
+    const toggle = $('#job-toggle-logs');
+    toggle.textContent = state.logCollapsed ? t('showLog') : t('hideLog');
+    toggle.setAttribute('aria-expanded', String(!state.logCollapsed));
+  }
+
+  function setActiveJob(jobId) {
+    state.activeJobId = jobId;
+    const job = state.jobs.find((item) => item.id === jobId);
+    if (job) renderActiveJob(job);
+    renderJobsList();
+    startPolling();
+  }
+
+  async function enqueue(requestFn) {
+    try {
+      const job = await requestFn();
+      state.jobs = [job, ...state.jobs.filter((item) => item.id !== job.id)];
+      state.activeJobId = job.id;
+      renderJobsList();
+      renderActiveJob(job);
+      updateJobsBadge();
+      startPolling();
+      return job;
+    } catch (err) {
+      toast(err.message, 'error');
+      return null;
+    }
+  }
+
+  function safeScrollTo(selector) {
+    const el = $(selector);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // ---------------------------------------------------------------------
+  // Catalog table
+
+  function updateDiscoverFields() {
+    const mode = $('#disc-mode').value;
+    $$('#discover-form [data-modes]').forEach((el) => {
+      el.hidden = !el.dataset.modes.split(' ').includes(mode);
+    });
+  }
+
+  function syncSelectPage() {
+    const selectPage = $('#select-page');
+    if (!selectPage) return;
+    const pageIds = state.songs.map((song) => song.id);
+    const checkedOnPage = pageIds.filter((id) => state.selected.has(id)).length;
+    selectPage.checked = pageIds.length > 0 && checkedOnPage === pageIds.length;
+    selectPage.indeterminate = checkedOnPage > 0 && checkedOnPage < pageIds.length;
+  }
+
+  function renderBulkBar() {
+    const bar = $('#bulk-bar');
+    if (!bar) return;
+    if (!state.selected.size) {
+      bar.hidden = true;
+      syncSelectPage();
+      return;
+    }
+    bar.hidden = false;
+    $('#bulk-count').textContent = t('selectedCount', { n: state.selected.size });
+    syncSelectPage();
+  }
+
+  function updateCatalogCount() {
+    const el = $('#catalog-count');
+    if (!el) return;
+    if (!state.total) {
+      el.textContent = t('catalogCount', { from: 0, to: 0, total: 0 });
+      return;
+    }
+    const from = (state.page - 1) * state.perPage + 1;
+    const to = Math.min(state.total, state.page * state.perPage);
+    el.textContent = t('catalogCount', { from, to, total: state.total });
+  }
+
+  function updatePagination() {
+    const info = $('#page-info');
+    if (info) {
+      info.textContent = t('pageInfo', { page: state.page, pages: state.pages, total: state.total });
+    }
+    $('#page-prev').disabled = state.page <= 1;
+    $('#page-next').disabled = state.page >= state.pages;
+  }
+
+  let songsSeq = 0;
+
+  async function loadSongs() {
+    const seq = ++songsSeq;
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(state.filters)) {
+      if (value) params.set(key, value);
+    }
+    params.set('page', String(state.page));
+    params.set('per_page', String(state.perPage));
+
+    const loading = $('#songs-loading');
+    if (loading) loading.hidden = false;
+    try {
+      const data = await api(`/api/songs?${params.toString()}`);
+      if (seq !== songsSeq) return;
+      state.songs = data.items || [];
+      state.total = data.total || 0;
+      state.page = data.page || 1;
+      state.pages = data.pages || 1;
+      renderSongs();
+      updatePagination();
+      updateCatalogCount();
+      renderBulkBar();
+    } catch (err) {
+      if (seq === songsSeq) toast(t('statsRefreshFailed', { error: err.message }), 'error');
+    } finally {
+      if (seq === songsSeq && loading) loading.hidden = true;
+    }
+  }
+
+  function renderSongs() {
+    const body = $('#songs-body');
+    const tableWrap = $('.table-wrap');
+    const empty = $('#songs-empty');
+    if (!body) return;
+    if (!state.songs.length) {
+      body.innerHTML = '';
+      if (tableWrap) tableWrap.hidden = true;
+      if (empty) empty.hidden = false;
+      return;
+    }
+    if (tableWrap) tableWrap.hidden = false;
+    if (empty) empty.hidden = true;
+
+    body.innerHTML = state.songs
+      .map((song) => {
+        const selected = state.selected.has(song.id);
+        const pi = previewInfo(song);
+        const genres = (song.genres || [])
+          .map((slug) => `<span class="genre-chip">${esc(genreLabel(slug))}</span>`)
+          .join('');
+        const yearLabelText = song.year ?? '—';
+        const precision =
+          song.year_precision === 'day' || song.year_precision === 'month'
+            ? `<span class="year-precision">${esc(song.year_precision)}</span>`
+            : '';
+        const yearTitle = song.year_date ? ` title="${esc(song.year_date)}"` : '';
+        const playDisabled = song.has_preview ? '' : 'disabled';
+        return `
+          <tr data-id="${song.id}" class="${selected ? 'selected' : ''}">
+            <td data-col="check" data-label="">
+              <input type="checkbox" class="row-check" data-id="${song.id}" ${
+                selected ? 'checked' : ''
+              } aria-label="${esc(t('selectRow', { title: song.title, artist: song.artist }))}">
+            </td>
+            <td data-col="song" data-label="${esc(t('thSong'))}">
+              <div class="song-cell">
+                <span class="song-title">${esc(song.title)}</span>
+                <span class="song-artist">${esc(song.artist)}</span>
+                ${song.status_note ? `<span class="song-note">${esc(song.status_note)}</span>` : ''}
+              </div>
+            </td>
+            <td data-col="year" data-label="${esc(t('thYear'))}">
+              <span class="year-cell"${yearTitle}>${esc(yearLabelText)}${precision}${
+                song.year_locked
+                  ? `<span class="lock-icon" title="${esc(t('lockedBadge'))}" aria-label="${esc(t('lockedBadge'))}">🔒</span>`
+                  : ''
+              }</span>
+            </td>
+            <td data-col="status" data-label="${esc(t('thStatus'))}">
+              <span class="status-cell">${statusBadge(song.year_status)}${
+                song.active ? '' : `<span class="badge muted">${esc(t('inactiveOnly'))}</span>`
+              }</span>
+            </td>
+            <td data-col="genres" data-label="${esc(t('thGenres'))}">
+              <span class="genres-cell">${genres || '<span class="hint">—</span>'}</span>
+            </td>
+            <td data-col="scope" data-label="${esc(t('thScope'))}">
+              <span class="badge muted">${esc(scopeLabel(song.scope))}</span>
+            </td>
+            <td data-col="preview" data-label="${esc(t('thPreview'))}">
+              <span class="preview-cell" title="${esc(pi.title)}"><span class="preview-dot ${pi.cls}"></span>${esc(pi.label)}</span>
+            </td>
+            <td data-col="actions" data-label="${esc(t('thActions'))}">
+              <span class="actions-cell">
+                <button type="button" class="btn sm icon primary play-btn" data-action="play" data-id="${song.id}"
+                  aria-label="${esc(t('play'))}" title="${esc(t('play'))}" ${playDisabled}>▶</button>
+                <button type="button" class="btn sm" data-action="edit" data-id="${song.id}">${esc(t('edit'))}</button>
+              </span>
+            </td>
+          </tr>`;
+      })
+      .join('');
+    syncPlayButtons();
+  }
+
+  function syncFilterControls() {
+    const map = {
+      'f-q': 'q',
+      'f-status': 'status',
+      'f-scope': 'scope',
+      'f-genre': 'genre',
+      'f-preview': 'preview',
+      'f-playable': 'playable',
+      'f-active': 'active',
+      'f-locked': 'locked',
+      'f-sort': 'sort',
+    };
+    for (const [id, key] of Object.entries(map)) {
+      const el = document.getElementById(id);
+      if (el) el.value = state.filters[key] || '';
+    }
+    const perPage = $('#f-per-page');
+    if (perPage) perPage.value = String(state.perPage);
+    const selectPage = $('#select-page');
+    if (selectPage) selectPage.checked = false;
+    syncSelectPage();
+  }
+
+  async function refreshAll() {
+    await Promise.allSettled([loadStats(), loadSongs(), loadRuns()]);
+  }
+
+  function applyStatFilter(index) {
+    const filter = state.statFilters[index] || {};
+    state.filters = {
+      q: '',
+      status: '',
+      scope: '',
+      genre: '',
+      preview: '',
+      playable: '',
+      active: '',
+      locked: '',
+      sort: state.filters.sort || 'id_asc',
+      ...filter,
+    };
+    state.page = 1;
+    syncFilterControls();
+    loadSongs();
+    safeScrollTo('#catalog');
+  }
+
+  // ---------------------------------------------------------------------
+  // Discovery
+
+  function buildDiscoverBody() {
+    const mode = $('#disc-mode').value;
+    const scope = $('#disc-scope').value || 'hu';
+    const limit = clampInt($('#disc-limit').value, 1, 100, 25);
+    const maxPlaylists = clampInt($('#disc-max-playlists').value, 1, 5, 1);
+    const body = {
+      mode,
+      scope,
+      genres: [...state.discGenres],
+      limit,
+      max_playlists: maxPlaylists,
+      refresh: $('#disc-refresh').checked,
+    };
+    if (mode === 'tracks') {
+      const query = $('#disc-query').value.trim();
+      const artist = $('#disc-artist').value.trim();
+      const track = $('#disc-track').value.trim();
+      if (!query && !artist && !track) {
+        toast(t('msgEnterSearch'), 'error');
+        return null;
+      }
+      body.query = query || null;
+      body.artist = artist || null;
+      body.track = track || null;
+    } else if (mode === 'artist') {
+      const artist = $('#disc-artist').value.trim();
+      if (!artist) {
+        toast(t('msgEnterArtist'), 'error');
+        return null;
+      }
+      body.artist = artist;
+    } else if (mode === 'playlist') {
+      const playlist = $('#disc-playlist').value.trim();
+      if (!playlist) {
+        toast(t('msgEnterPlaylist'), 'error');
+        return null;
+      }
+      body.playlist = playlist;
+    } else if (mode === 'playlist_id') {
+      const playlistId = $('#disc-playlist-id').value.trim();
+      if (!playlistId) {
+        toast(t('msgEnterPlaylistId'), 'error');
+        return null;
+      }
+      body.playlist_id = playlistId;
+    }
+    return body;
+  }
+
+  async function startDiscover(body) {
+    if (!body) return;
+    const job = await enqueue(() => postJson('/api/discover', body));
+    if (job) {
+      toast(t('discoverStarted'), 'ok');
+      safeScrollTo('#job-panel');
+    }
+  }
+
+  async function startPreset(name) {
+    const job = await enqueue(() => postJson('/api/presets/run', { preset: name }));
+    if (job) {
+      toast(t('presetStarted', { name }), 'ok');
+      safeScrollTo('#job-panel');
+    }
+  }
+
+  function resetDiscoverForm() {
+    $('#disc-mode').value = 'tracks';
+    updateDiscoverFields();
+    $('#disc-query').value = '';
+    $('#disc-artist').value = '';
+    $('#disc-track').value = '';
+    $('#disc-playlist').value = '';
+    $('#disc-playlist-id').value = '';
+    $('#disc-limit').value = '25';
+    $('#disc-max-playlists').value = '1';
+    $('#disc-refresh').checked = false;
+    const scope = $('#disc-scope');
+    if (scope) scope.value = 'hu';
+    state.discGenres.clear();
+    renderDiscGenres();
+  }
+
+  async function rerunFromRun(run) {
+    if (!run) return;
+    const p = run.params || {};
+    const allowed = ['tracks', 'playlist', 'playlist_id', 'artist'];
+    const mode = allowed.includes(run.mode) ? run.mode : 'tracks';
+    $('#disc-mode').value = mode;
+    updateDiscoverFields();
+    if (mode === 'tracks') {
+      $('#disc-query').value = p.query || '';
+      $('#disc-artist').value = p.artist || '';
+      $('#disc-track').value = p.track || '';
+    } else if (mode === 'artist') {
+      $('#disc-artist').value = p.artist || p.query || run.query || '';
+    } else if (mode === 'playlist') {
+      $('#disc-playlist').value = p.playlist || p.query || run.query || '';
+    } else if (mode === 'playlist_id') {
+      $('#disc-playlist-id').value = p.playlist_id || run.query || '';
+    }
+    const scope = $('#disc-scope');
+    if (scope && ['hu', 'intl'].includes(p.scope)) scope.value = p.scope;
+    $('#disc-limit').value = String(clampInt(p.limit, 1, 100, 25));
+    $('#disc-max-playlists').value = String(clampInt(p.max_playlists, 1, 5, 1));
+    $('#disc-refresh').checked = Boolean(p.refresh);
+    state.discGenres = new Set((p.genres || []).filter((item) => typeof item === 'string'));
+    renderDiscGenres();
+    toast(t('rerunLoaded'));
+    safeScrollTo('#collect-title');
+    const body = buildDiscoverBody();
+    if (body) await startDiscover(body);
+  }
+
+  // ---------------------------------------------------------------------
+  // Enrichment / verification
+
+  async function startEnrichFromPanel() {
+    const statuses = [...state.enrichStatuses];
+    if (!statuses.length) {
+      toast(t('chooseStatus'), 'error');
+      return;
+    }
+    const scope = $('#enrich-scope').value || null;
+    const limit = clampInt($('#enrich-limit').value, 1, 500, 25);
+    const wikidata = $('#enrich-wikidata').checked;
+    const job = await enqueue(() => postJson('/api/enrich', { statuses, scope, limit, wikidata }));
+    if (job) {
+      toast(t('enrichQueued'), 'ok');
+      safeScrollTo('#job-panel');
+    }
+  }
+
+  async function recomputeStatuses() {
+    try {
+      const result = await postJson('/api/verify', {});
+      toast(t('verifyDone', { checked: result.checked, changed: result.changed }), 'ok');
+      refreshAll();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Bulk actions
+
+  async function bulkApply(patch, { clear = true } = {}) {
+    const ids = [...state.selected];
+    if (!ids.length) {
+      toast(t('selectFirst'), 'error');
+      return;
+    }
+    try {
+      const result = await postJson('/api/songs/bulk', { song_ids: ids, patch });
+      toast(t('bulkUpdated', { n: result.count }), 'ok');
+      if (clear) {
+        state.selected.clear();
+        renderBulkBar();
+      }
+      await refreshAll();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  async function bulkEnrich() {
+    const ids = [...state.selected];
+    if (!ids.length) {
+      toast(t('selectFirst'), 'error');
+      return;
+    }
+    const job = await enqueue(() => postJson('/api/enrich', { song_ids: ids }));
+    if (job) toast(t('enrichQueued'), 'ok');
+  }
+
+  async function bulkCheckAudio() {
+    const ids = [...state.selected];
+    if (!ids.length) {
+      toast(t('selectFirst'), 'error');
+      return;
+    }
+    const job = await enqueue(() => postJson('/api/check-audio', { song_ids: ids }));
+    if (job) toast(t('checkQueued'), 'ok');
+  }
+
+  // ---------------------------------------------------------------------
+  // Player
+
+  function handlePlayRejection(err) {
+    if (!err) return;
+    if (err.name === 'AbortError' || err.name === 'NotSupportedError') return;
+    toast(t('playError'), 'error');
+  }
+
+  function updatePlayerToggle() {
+    const btn = $('#player-toggle');
+    if (!btn || !state.audio) return;
+    const paused = state.audio.paused;
+    btn.textContent = paused ? '▶' : '⏸';
+    btn.setAttribute('aria-label', paused ? t('play') : t('pause'));
+  }
+
+  function updateSeek() {
+    const audio = state.audio;
+    if (!audio) return;
+    const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
+    const current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    const seek = $('#player-seek');
+    if (seek && document.activeElement !== seek) {
+      seek.value = String(Math.min(100, (current / duration) * 100));
+    }
+    const time = $('#player-time');
+    if (time) time.textContent = `${fmtTime(current)} / ${fmtTime(duration)}`;
+  }
+
+  function closePlayer() {
+    const audio = state.audio;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    state.playerSong = null;
+    const player = $('#player');
+    if (player) player.hidden = true;
+    document.body.classList.remove('has-player');
+    updatePlayerToggle();
+    syncPlayButtons();
+  }
+
+  function playSong(song) {
+    if (!song) return;
+    if (!canPlay(song)) {
+      toast(t('noPreviewPlay'), 'error');
+      return;
+    }
+    const audio = state.audio;
+    if (state.playerSong && state.playerSong.id === song.id) {
+      if (audio.paused) audio.play().catch(handlePlayRejection);
+      else audio.pause();
+      return;
+    }
+    state.playerSong = {
+      id: song.id,
+      title: song.title,
+      artist: song.artist,
+      preview_url: song.preview_url,
+      deezer_url:
+        song.deezer_url ||
+        (song.deezer_id ? `https://www.deezer.com/track/${song.deezer_id}` : null),
+    };
+    const player = $('#player');
+    if (player) player.hidden = false;
+    document.body.classList.add('has-player');
+    $('#player-title').textContent = song.title;
+    $('#player-artist').textContent = song.artist;
+    const link = $('#player-deezer');
+    if (state.playerSong.deezer_url) {
+      link.href = state.playerSong.deezer_url;
+      link.hidden = false;
+    } else {
+      link.hidden = true;
+    }
+    audio.src = song.preview_url;
+    try {
+      audio.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+    const seek = $('#player-seek');
+    if (seek) seek.value = '0';
+    const time = $('#player-time');
+    if (time) time.textContent = '0:00 / 0:30';
+    audio.play().catch(handlePlayRejection);
+    updatePlayerToggle();
+    syncPlayButtons();
+  }
+
+  async function refreshPlayerPreview() {
+    const ps = state.playerSong;
+    if (!ps) return;
+    try {
+      const result = await postJson(`/api/songs/${ps.id}/refresh-preview`, {});
+      ps.preview_url = result.preview_url;
+      const row = state.songs.find((song) => song.id === ps.id);
+      if (row) {
+        row.preview_url = result.preview_url;
+        row.has_preview = Boolean(result.preview_url);
+        row.preview_ok = null;
+      }
+      if (result.preview_url) {
+        state.audio.src = result.preview_url;
+        state.audio.play().catch(handlePlayRejection);
+      }
+      toast(t('previewRefreshed'), 'ok');
+      refreshAll();
+      if (state.editingId === ps.id && state.modalOpen) {
+        try {
+          state.detail = await api(`/api/songs/${ps.id}`);
+          renderModal();
+        } catch (err) {
+          console.warn(err);
+        }
+      }
+    } catch (err) {
+      toast(t('previewFailed', { error: err.message }), 'error');
+    }
+  }
+
+  function syncPlayButtons() {
+    const current = state.playerSong;
+    const audio = state.audio;
+    const playing = Boolean(current && audio && !audio.paused);
+    $$('.play-btn').forEach((btn) => {
+      const id = Number(btn.dataset.id);
+      const isCurrent = Boolean(current && current.id === id);
+      const isPlaying = isCurrent && playing;
+      btn.textContent = isPlaying ? '⏸' : '▶';
+      btn.setAttribute('aria-label', isPlaying ? t('pause') : t('play'));
+      btn.title = isPlaying ? t('pause') : t('play');
+      const row = btn.closest('tr');
+      if (row) row.classList.toggle('playing', isCurrent);
+    });
+    const modalBtn = $('#modal-play');
+    if (modalBtn && state.detail) {
+      const isCurrent = Boolean(current && current.id === state.detail.id && playing);
+      modalBtn.textContent = isCurrent ? `⏸ ${t('pause')}` : `▶ ${t('playPreviewBtn')}`;
+      modalBtn.disabled = !canPlay(state.detail);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Modal / detail drawer
+
+  function auditChanges(before, after) {
+    if (!before || !after) return '';
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    const parts = [];
+    const formatValue = (value) => {
+      if (value === null || value === undefined || value === '') return t('emptyValue');
+      if (Array.isArray(value)) return value.length ? value.join(', ') : t('emptyValue');
+      if (typeof value === 'boolean') return value ? t('yes') : t('no');
+      return String(value);
+    };
+    for (const key of keys) {
+      const a = before[key];
+      const b = after[key];
+      if (JSON.stringify(a) === JSON.stringify(b)) continue;
+      parts.push(t('auditChange', { key, before: formatValue(a), after: formatValue(b) }));
+    }
+    return parts.join(' · ');
+  }
+
+  function evidenceSourceClass(source) {
+    return (
+      {
+        musicbrainz: 'info',
+        wikidata: 'ok',
+        manual: 'primary',
+        deezer_hint: 'muted',
+      }[source] || 'muted'
+    );
+  }
+
+  async function openModal(songId) {
+    state.lastFocused = document.activeElement;
+    state.editingId = songId;
+    state.detail = null;
+    state.modalOpen = true;
+    const modal = $('#modal');
+    modal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    $('#modal-title').textContent = t('loadingSong');
+    $('#modal-sub').textContent = '';
+    $('#modal-body').innerHTML = `<div class="loading"><span class="spinner"></span><span>${esc(
+      t('loadingSong')
+    )}</span></div>`;
+    const panel = $('.modal', modal);
+    if (panel) panel.focus();
+    try {
+      const detail = await api(`/api/songs/${songId}`);
+      if (state.editingId !== songId || !state.modalOpen) return;
+      state.detail = detail;
+      renderModal();
+    } catch (err) {
+      if (state.editingId !== songId || !state.modalOpen) return;
+      $('#modal-body').innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+      toast(err.message, 'error');
+    }
+  }
+
+  function closeModal() {
+    if (!state.modalOpen) return;
+    state.modalOpen = false;
+    state.editingId = null;
+    state.detail = null;
+    const modal = $('#modal');
+    modal.hidden = true;
+    document.body.style.overflow = '';
+    $('#modal-body').innerHTML = '';
+    if (state.lastFocused && typeof state.lastFocused.focus === 'function') {
+      try {
+        state.lastFocused.focus();
+      } catch {
+        /* ignore */
+      }
+    }
+    state.lastFocused = null;
+  }
+
+  function renderModal() {
+    const d = state.detail;
+    if (!d) return;
+    const modal = $('#modal');
+    $('#modal-title').textContent = `${d.artist} — ${d.title}`;
+    $('#modal-sub').innerHTML = `#${d.id} · ${esc(scopeLabel(d.scope))} · ${esc(
+      statusLabel(d.year_status)
+    )}${d.year_locked ? ` · 🔒 ${esc(t('lockedBadge'))}` : ''} · ${
+      d.playable ? esc(t('playable')) : esc(t('nonPlayable'))
+    }${d.active ? '' : ` · ${esc(t('inactiveOnly'))}`}`;
+    const pi = previewInfo(d);
+    const preferredTrack = (d.tracks || []).find((track) => track.is_preferred);
+    const previewDate =
+      (preferredTrack && preferredTrack.preview_checked_at) ||
+      preferredTrack?.release_date ||
+      '—';
+
+    const genreChips = (state.meta?.genres || [])
+      .map(
+        (genre) =>
+          `<label class="chip"><input type="checkbox" value="${esc(genre.slug)}" ${
+            (d.genres || []).includes(genre.slug) ? 'checked' : ''
+          }>${esc(genreLabel(genre.slug))}</label>`
+      )
+      .join('');
+
+    const tracksHtml = (d.tracks || []).length
+      ? d.tracks
+          .map(
+            (track) => `
+            <div class="track-row">
+              <div class="track-top">
+                <strong>${esc(track.title)}</strong>
+                ${track.is_preferred ? `<span class="badge primary">${esc(t('preferredYes'))}</span>` : ''}
+                <span class="badge muted">${esc(track.provider)}</span>
+                ${
+                  track.deezer_id
+                    ? `<a href="https://www.deezer.com/track/${esc(track.deezer_id)}" target="_blank" rel="noopener">${esc(t('deezerLink'))}</a>`
+                    : ''
+                }
+                ${
+                  track.preview_url
+                    ? `<span class="badge ${track.preview_ok === false ? 'danger' : 'ok'}">${esc(
+                        previewInfo({
+                          has_preview: true,
+                          preview_url: track.preview_url,
+                          preview_ok: track.preview_ok,
+                        }).label
+                      )}</span>`
+                    : `<span class="badge muted">${esc(t('previewMissing'))}</span>`
+                }
+              </div>
+              <div class="track-meta">${esc(track.artist)}${track.album ? ` · ${esc(track.album)}` : ''}</div>
+              <div class="track-meta">${esc(t('releaseDateLabel'))}: ${esc(
+                track.release_date || '—'
+              )} · ${esc(t('durationLabel'))}: ${esc(fmtDuration(track.duration_ms))}${
+                track.isrc ? ` · ${esc(t('isrcLabel'))}: <span class="mono">${esc(track.isrc)}</span>` : ''
+              }${track.bpm ? ` · BPM ${esc(track.bpm)}` : ''}</div>
+              ${track.discovered_via ? `<div class="track-meta">${esc(track.discovered_via)}</div>` : ''}
+            </div>`
+          )
+          .join('')
+      : `<p class="hint">${esc(t('tracksEmpty'))}</p>`;
+
+    const evidenceHtml = (d.evidence || []).length
+      ? d.evidence
+          .map(
+            (ev) => `
+            <div class="evidence-row">
+              <div class="evidence-top">
+                <span class="badge ${evidenceSourceClass(ev.source)}">${esc(ev.source)}</span>
+                <strong>${ev.proposed_year ?? '—'}${
+                  ev.proposed_date
+                    ? ` <span class="hint">(${esc(ev.proposed_date)})</span>`
+                    : ''
+                }</strong>
+                ${
+                  ev.match_score !== null && ev.match_score !== undefined
+                    ? `<span class="score-pill">${esc(t('matchLabel'))} ${Number(ev.match_score).toFixed(3)}</span>`
+                    : ''
+                }
+                ${
+                  ev.source_url
+                    ? `<a class="mono" href="${esc(ev.source_url)}" target="_blank" rel="noopener">${esc(ev.external_id)} ↗</a>`
+                    : `<span class="mono">${esc(ev.external_id)}</span>`
+                }
+                <span class="hint">${esc(t('fetchedLabel'))} ${esc(formatDate(ev.fetched_at))}</span>
+              </div>
+              ${ev.detail ? `<div class="evidence-detail">${esc(ev.detail)}</div>` : ''}
+            </div>`
+          )
+          .join('')
+      : `<p class="hint">${esc(t('evidenceEmpty'))}</p>`;
+
+    const auditsHtml = (d.audits || []).length
+      ? d.audits
+          .map((audit) => {
+            const changes = auditChanges(audit.before, audit.after);
+            return `
+            <div class="audit-row">
+              <div class="audit-top">
+                <span class="badge muted">${esc(audit.action)}</span>
+                <span class="hint">${esc(audit.actor)} · ${esc(formatDate(audit.at))}</span>
+              </div>
+              ${audit.note ? `<div>${esc(audit.note)}</div>` : ''}
+              ${changes ? `<div class="audit-meta">${esc(changes)}</div>` : ''}
+            </div>`;
+          })
+          .join('')
+      : `<p class="hint">${esc(t('auditsEmpty'))}</p>`;
+
+    const scopeOpts = (state.meta?.scopes || [])
+      .map(
+        (scope) =>
+          `<option value="${esc(scope.value)}" ${scope.value === d.scope ? 'selected' : ''}>${esc(
+            scopeLabel(scope.value)
+          )}</option>`
+      )
+      .join('');
+    const statusOpts = (state.meta?.statuses || [])
+      .map(
+        (status) =>
+          `<option value="${esc(status.value)}" ${
+            status.value === d.year_status ? 'selected' : ''
+          }>${esc(statusLabel(status.value))}</option>`
+      )
+      .join('');
+
+    $('#modal-body').innerHTML = `
+      <div class="detail-links">
+        <button type="button" class="btn sm primary" id="modal-play">▶ ${esc(t('playPreviewBtn'))}</button>
+        <button type="button" class="btn sm" id="modal-refresh-preview">↻ ${esc(t('refreshPreviewBtn'))}</button>
+        <button type="button" class="btn sm" id="modal-check-preview">✓ ${esc(t('checkPreviewBtn'))}</button>
+        ${d.deezer_url ? `<a class="btn sm" href="${esc(d.deezer_url)}" target="_blank" rel="noopener">${esc(t('deezerLink'))}</a>` : ''}
+        ${
+          d.mb_recording_id
+            ? `<a class="btn sm" href="https://musicbrainz.org/recording/${esc(d.mb_recording_id)}" target="_blank" rel="noopener">${esc(t('mbLink'))}</a>`
+            : ''
+        }
+        ${
+          d.wikidata_qid
+            ? `<a class="btn sm" href="https://www.wikidata.org/wiki/${esc(String(d.wikidata_qid).split(',')[0])}" target="_blank" rel="noopener">${esc(t('wdLink'))}</a>`
+            : ''
+        }
+      </div>
+      <p class="hint"><span class="preview-dot ${pi.cls}"></span>${esc(t('preview'))}: ${esc(
+        pi.label
+      )}${d.album ? ` · ${esc(t('albumLabel'))}: ${esc(d.album)}` : ''} · ${esc(
+        t('previewHint', { date: previewDate })
+      )}</p>
+
+      <form id="meta-form" class="modal-section" autocomplete="off">
+        <h3>${esc(t('secOrganize'))}</h3>
+        <div class="modal-grid">
+          <label class="field full">
+            <span>${esc(t('titleLabel'))}</span>
+            <input type="text" id="meta-title" maxlength="500" required value="${esc(d.title)}">
+          </label>
+          <label class="field full">
+            <span>${esc(t('artistLabel'))}</span>
+            <input type="text" id="meta-artist" maxlength="300" required value="${esc(d.artist)}">
+          </label>
+          <label class="field">
+            <span>${esc(t('scopeLabel'))}</span>
+            <select id="meta-scope">${scopeOpts}</select>
+          </label>
+          <div class="field full">
+            <span>${esc(t('genresLabel'))}</span>
+            <div class="chips" id="meta-genres">${genreChips || `<span class="hint">—</span>`}</div>
+          </div>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="meta-active" ${d.active ? 'checked' : ''}>
+          <span>${esc(t('activeLabel'))}</span>
+        </label>
+        <div class="modal-actions">
+          <button type="submit" class="btn primary">${esc(t('saveMeta'))}</button>
+          ${d.year_locked ? `<span class="badge primary">🔒 ${esc(t('lockedBadge'))}</span>` : ''}
+        </div>
+      </form>
+
+      <form id="override-form" class="modal-section" autocomplete="off">
+        <h3>${esc(t('secOverride'))} ${
+          d.year_locked ? `<span class="badge primary">🔒 ${esc(t('lockedBadge'))}</span>` : ''
+        }</h3>
+        <p class="hint">${esc(t('overrideHint'))}</p>
+        <div class="modal-grid">
+          <label class="field">
+            <span>${esc(t('yearLabel'))}</span>
+            <input type="number" id="override-year" min="1000" max="2100" step="1" required value="${d.year ?? ''}">
+          </label>
+          <label class="field">
+            <span>${esc(t('yearDateLabel'))}</span>
+            <input type="text" id="override-date" maxlength="10" placeholder="YYYY-MM-DD" value="${esc(d.year_date || '')}">
+          </label>
+          <label class="field">
+            <span>${esc(t('yearStatusLabel'))}</span>
+            <select id="override-status">${statusOpts}</select>
+          </label>
+          <label class="field full">
+            <span>${esc(t('overrideNoteLabel'))}</span>
+            <textarea id="override-note" required placeholder="${esc(t('overrideNotePh'))}"></textarea>
+          </label>
+          <label class="field full">
+            <span>${esc(t('sourceUrlLabel'))}</span>
+            <input type="url" id="override-source" placeholder="https://…">
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="submit" class="btn primary">${esc(t('saveOverride'))}</button>
+          ${d.year_locked ? `<button type="button" class="btn" id="unlock-btn">${esc(t('unlockYear'))}</button>` : ''}
+        </div>
+      </form>
+
+      <section class="modal-section">
+        <h3>${esc(t('secTracks'))} <span class="badge muted">${(d.tracks || []).length}</span></h3>
+        <div class="tracks-list">${tracksHtml}</div>
+      </section>
+
+      <section class="modal-section">
+        <h3>${esc(t('secEvidence'))} <span class="badge muted">${(d.evidence || []).length}</span></h3>
+        <div class="evidence-table">${evidenceHtml}</div>
+      </section>
+
+      <section class="modal-section">
+        <h3>${esc(t('secAudits'))} <span class="badge muted">${(d.audits || []).length}</span></h3>
+        <div class="audit-list">${auditsHtml}</div>
+      </section>
+    `;
+    bindModalEvents(modal);
+    syncPlayButtons();
+  }
+
+  function bindModalEvents() {
+    const detail = state.detail;
+    if (!detail) return;
+
+    const metaForm = $('#meta-form');
+    if (metaForm) {
+      metaForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const d = state.detail;
+        if (!d) return;
+        const title = $('#meta-title').value.trim();
+        const artist = $('#meta-artist').value.trim();
+        if (!title || !artist) {
+          toast(t('titleLabel') + ' / ' + t('artistLabel') + '?', 'error');
+          return;
+        }
+        const genres = $$('#meta-genres input:checked')
+          .map((input) => input.value)
+          .sort();
+        const active = $('#meta-active').checked;
+        const payload = {};
+        if (title !== d.title) payload.title = title;
+        if (artist !== d.artist) payload.artist = artist;
+        const scope = $('#meta-scope').value;
+        if (scope !== d.scope) payload.scope = scope;
+        if (JSON.stringify(genres) !== JSON.stringify([...d.genres].sort())) payload.genres = genres;
+        if (active !== d.active) payload.active = active;
+        if (!Object.keys(payload).length) {
+          toast(t('noChanges'));
+          return;
+        }
+        try {
+          const updated = await patchJson(`/api/songs/${d.id}`, payload);
+          state.detail = updated;
+          renderModal();
+          await refreshAll();
+          toast(t('metaSaved'), 'ok');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    }
+
+    const overrideForm = $('#override-form');
+    if (overrideForm) {
+      overrideForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const d = state.detail;
+        if (!d) return;
+        const yearRaw = $('#override-year').value.trim();
+        const year = Number(yearRaw);
+        if (!yearRaw || !Number.isInteger(year) || year < 1000 || year > 2100) {
+          toast(t('yearRequired'), 'error');
+          return;
+        }
+        const date = $('#override-date').value.trim();
+        if (date && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(date)) {
+          toast(t('dateInvalid'), 'error');
+          return;
+        }
+        const note = $('#override-note').value.trim();
+        if (!note) {
+          toast(t('noteRequired'), 'error');
+          return;
+        }
+        const payload = {
+          year,
+          year_date: date || null,
+          year_status: $('#override-status').value,
+          year_locked: true,
+          note,
+          source_url: $('#override-source').value.trim() || null,
+        };
+        try {
+          const updated = await patchJson(`/api/songs/${d.id}`, payload);
+          state.detail = updated;
+          renderModal();
+          await refreshAll();
+          toast(t('overrideSaved'), 'ok');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    }
+
+    const unlockBtn = $('#unlock-btn');
+    if (unlockBtn) {
+      unlockBtn.addEventListener('click', async () => {
+        const d = state.detail;
+        if (!d) return;
+        try {
+          const updated = await postJson(`/api/songs/${d.id}/unlock`, {});
+          state.detail = updated;
+          renderModal();
+          await refreshAll();
+          toast(t('yearUnlocked'), 'ok');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    }
+
+    const playBtn = $('#modal-play');
+    if (playBtn) {
+      playBtn.addEventListener('click', () => {
+        if (state.detail) playSong(state.detail);
+      });
+    }
+
+    const refreshBtn = $('#modal-refresh-preview');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', async () => {
+        const d = state.detail;
+        if (!d) return;
+        refreshBtn.disabled = true;
+        try {
+          const result = await postJson(`/api/songs/${d.id}/refresh-preview`, {});
+          if (state.playerSong && state.playerSong.id === d.id) {
+            state.playerSong.preview_url = result.preview_url;
+          }
+          state.detail = await api(`/api/songs/${d.id}`);
+          if (state.modalOpen) renderModal();
+          await refreshAll();
+          toast(t('previewRefreshed'), 'ok');
+        } catch (err) {
+          toast(t('previewFailed', { error: err.message }), 'error');
+          refreshBtn.disabled = false;
+        }
+      });
+    }
+
+    const checkBtn = $('#modal-check-preview');
+    if (checkBtn) {
+      checkBtn.addEventListener('click', async () => {
+        const d = state.detail;
+        if (!d) return;
+        checkBtn.disabled = true;
+        try {
+          const result = await postJson(`/api/songs/${d.id}/check-audio`, {});
+          toast(
+            result.ok
+              ? t('previewCheckOk', { detail: result.detail || 'OK' })
+              : t('previewCheckFail', { detail: result.detail || '—' }),
+            result.ok ? 'ok' : 'error'
+          );
+          state.detail = await api(`/api/songs/${d.id}`);
+          if (state.modalOpen) renderModal();
+          await loadSongs();
+        } catch (err) {
+          toast(t('previewCheckFail', { detail: err.message }), 'error');
+          checkBtn.disabled = false;
+        }
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Language switching
+
+  function toggleLang() {
+    state.lang = state.lang === 'en' ? 'hu' : 'en';
+    safeSet('slagersor.lang', state.lang);
+    applyStaticI18n();
+    if (state.meta) {
+      rebuildMetaControls();
+      renderPresets();
+    }
+    renderStats();
+    renderSongs();
+    updatePagination();
+    updateCatalogCount();
+    renderBulkBar();
+    renderJobsList();
+    renderRuns();
+    if (state.activeJobId) {
+      const job = state.jobs.find((item) => item.id === state.activeJobId);
+      if (job) renderActiveJob(job);
+    }
+    if (state.modalOpen && state.detail) renderModal();
+    syncPlayButtons();
+  }
+
+  // ---------------------------------------------------------------------
+  // Event wiring
+
+  function bindEvents() {
+    const audio = $('#audio');
+    state.audio = audio;
+    audio.addEventListener('play', () => {
+      updatePlayerToggle();
+      syncPlayButtons();
+    });
+    audio.addEventListener('pause', () => {
+      updatePlayerToggle();
+      syncPlayButtons();
+    });
+    audio.addEventListener('ended', () => {
+      updatePlayerToggle();
+      syncPlayButtons();
+    });
+    audio.addEventListener('timeupdate', updateSeek);
+    audio.addEventListener('loadedmetadata', updateSeek);
+    audio.addEventListener('durationchange', updateSeek);
+    audio.addEventListener('error', () => {
+      if (state.playerSong) toast(t('playError'), 'error');
+      updatePlayerToggle();
+      syncPlayButtons();
+    });
+
+    $('#player-toggle').addEventListener('click', () => {
+      if (!state.playerSong || !state.audio) return;
+      if (state.audio.paused) state.audio.play().catch(handlePlayRejection);
+      else state.audio.pause();
+    });
+    $('#player-close').addEventListener('click', closePlayer);
+    $('#player-refresh').addEventListener('click', refreshPlayerPreview);
+    $('#player-seek').addEventListener('input', (event) => {
+      const audioEl = state.audio;
+      if (!audioEl) return;
+      if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+        audioEl.currentTime = (Number(event.target.value) / 100) * audioEl.duration;
+      }
+    });
+
+    $('#lang-toggle').addEventListener('click', toggleLang);
+    $('#refresh-all').addEventListener('click', async () => {
+      await Promise.allSettled([refreshAll(), loadJobs()]);
+    });
+
+    // Discover form
+    $('#disc-mode').addEventListener('change', updateDiscoverFields);
+    $('#discover-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      await startDiscover(buildDiscoverBody());
+    });
+    $('#disc-reset').addEventListener('click', resetDiscoverForm);
+    $('#disc-genres').addEventListener('change', (event) => {
+      const input = event.target.closest('input[type="checkbox"]');
+      if (!input) return;
+      if (input.checked) state.discGenres.add(input.value);
+      else state.discGenres.delete(input.value);
+    });
+    $('#presets').addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-preset]');
+      if (btn) startPreset(btn.dataset.preset);
+    });
+
+    // Verify panel
+    $('#enrich-statuses').addEventListener('change', (event) => {
+      const input = event.target.closest('input[type="checkbox"]');
+      if (!input) return;
+      if (input.checked) state.enrichStatuses.add(input.value);
+      else state.enrichStatuses.delete(input.value);
+    });
+    $('#enrich-start').addEventListener('click', startEnrichFromPanel);
+    $('#verify-btn').addEventListener('click', recomputeStatuses);
+
+    // Jobs
+    $('#jobs-list').addEventListener('click', (event) => {
+      const row = event.target.closest('[data-job-id]');
+      if (row) setActiveJob(row.dataset.jobId);
+    });
+    $('#job-toggle-logs').addEventListener('click', () => {
+      state.logCollapsed = !state.logCollapsed;
+      const logEl = $('#job-log');
+      if (logEl) logEl.classList.toggle('collapsed', state.logCollapsed);
+      const toggle = $('#job-toggle-logs');
+      toggle.textContent = state.logCollapsed ? t('showLog') : t('hideLog');
+      toggle.setAttribute('aria-expanded', String(!state.logCollapsed));
+    });
+
+    // Stats shortcuts
+    $('#stats').addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-stat-index]');
+      if (btn) applyStatFilter(Number(btn.dataset.statIndex));
+    });
+
+    // Filters
+    const filterSelectMap = {
+      'f-status': 'status',
+      'f-scope': 'scope',
+      'f-genre': 'genre',
+      'f-preview': 'preview',
+      'f-playable': 'playable',
+      'f-active': 'active',
+      'f-locked': 'locked',
+      'f-sort': 'sort',
+    };
+    for (const [id, key] of Object.entries(filterSelectMap)) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.addEventListener('change', () => {
+        state.filters[key] = el.value;
+        state.page = 1;
+        loadSongs();
+      });
+    }
+    let searchTimer = null;
+    $('#f-q').addEventListener('input', (event) => {
+      window.clearTimeout(searchTimer);
+      const value = event.target.value;
+      searchTimer = window.setTimeout(() => {
+        state.filters.q = value.trim();
+        state.page = 1;
+        loadSongs();
+      }, 320);
+    });
+    $('#f-per-page').addEventListener('change', (event) => {
+      state.perPage = clampInt(event.target.value, 1, 100, 25);
+      state.page = 1;
+      loadSongs();
+    });
+    $('#filters').addEventListener('submit', (event) => event.preventDefault());
+    $('#filters-reset').addEventListener('click', () => {
+      state.filters = {
+        q: '',
+        status: '',
+        scope: '',
+        genre: '',
+        preview: '',
+        playable: '',
+        active: '',
+        locked: '',
+        sort: 'id_asc',
+      };
+      state.page = 1;
+      syncFilterControls();
+      loadSongs();
+    });
+
+    // Songs table
+    const songsBody = $('#songs-body');
+    songsBody.addEventListener('change', (event) => {
+      const checkbox = event.target.closest('.row-check');
+      if (!checkbox) return;
+      const id = Number(checkbox.dataset.id);
+      if (checkbox.checked) state.selected.add(id);
+      else state.selected.delete(id);
+      const row = checkbox.closest('tr');
+      if (row) row.classList.toggle('selected', checkbox.checked);
+      renderBulkBar();
+    });
+    songsBody.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-action]');
+      if (!btn) return;
+      const id = Number(btn.dataset.id);
+      const song = state.songs.find((item) => item.id === id);
+      if (!song) return;
+      if (btn.dataset.action === 'play') playSong(song);
+      else if (btn.dataset.action === 'edit') openModal(id);
+    });
+    $('#select-page').addEventListener('change', (event) => {
+      const checked = event.target.checked;
+      for (const song of state.songs) {
+        if (checked) state.selected.add(song.id);
+        else state.selected.delete(song.id);
+      }
+      $$('.row-check', songsBody).forEach((checkbox) => {
+        checkbox.checked = checked;
+        const row = checkbox.closest('tr');
+        if (row) row.classList.toggle('selected', checked);
+      });
+      renderBulkBar();
+    });
+
+    $('#page-prev').addEventListener('click', () => {
+      if (state.page > 1) {
+        state.page -= 1;
+        loadSongs();
+        safeScrollTo('#catalog');
+      }
+    });
+    $('#page-next').addEventListener('click', () => {
+      if (state.page < state.pages) {
+        state.page += 1;
+        loadSongs();
+        safeScrollTo('#catalog');
+      }
+    });
+
+    // Bulk actions
+    $('#bulk-scope-apply').addEventListener('click', () =>
+      bulkApply({ scope: $('#bulk-scope').value })
+    );
+    $('#bulk-genre-add').addEventListener('click', () =>
+      bulkApply({ genres_add: [$('#bulk-genre').value] })
+    );
+    $('#bulk-genre-remove').addEventListener('click', () =>
+      bulkApply({ genres_remove: [$('#bulk-genre').value] })
+    );
+    $('#bulk-activate').addEventListener('click', () => bulkApply({ active: true }));
+    $('#bulk-deactivate').addEventListener('click', () => bulkApply({ active: false }));
+    $('#bulk-enrich').addEventListener('click', bulkEnrich);
+    $('#bulk-check-audio').addEventListener('click', bulkCheckAudio);
+    $('#bulk-clear').addEventListener('click', () => {
+      state.selected.clear();
+      renderSongs();
+      renderBulkBar();
+    });
+
+    // Runs
+    $('#runs-list').addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-rerun]');
+      if (!btn) return;
+      const run = state.runs.find((item) => String(item.id) === btn.dataset.rerun);
+      if (run) rerunFromRun(run);
+    });
+
+    // Modal
+    $('#modal-close').addEventListener('click', closeModal);
+    $('#modal').addEventListener('click', (event) => {
+      if (event.target === $('#modal')) closeModal();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && state.modalOpen) {
+        event.preventDefault();
+        closeModal();
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Boot
+
+  async function init() {
+    applyStaticI18n();
+    bindEvents();
+    updateDiscoverFields();
+    await loadMeta();
+    if (state.meta) {
+      rebuildMetaControls();
+      renderPresets();
+    }
+    applyStaticI18n();
+    syncFilterControls();
+    renderBulkBar();
+    loadJobs();
+    await refreshAll();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

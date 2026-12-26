@@ -1,0 +1,1 @@
+# SlágerSor collector package

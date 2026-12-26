@@ -14,12 +14,12 @@ Each player owns a *line*: the songs they have already identified, ordered
 chronologically. A correct placement wins the song and makes the line longer (and the
 game harder). A wrong placement wins nothing.
 
-The game is played on phones as a web app. It needs no installation, works with one
-shared phone, with everyone on their own phone, or with no player phones at all (pen and
-paper / year cards). The single-phone modes can also run **without a server**: the app
-and a catalog pack are downloaded from GitHub Pages, and play continues offline. A self-
-hosted backend is optional and adds synchronized dedicated rooms, global statistics and
-a desktop interface for catalog maintenance.
+The game is played on phones as a web app served by a self-hosted backend. It needs no
+installation; it works with one shared phone, with everyone on their own phone, or with
+no player phones at all (pen and paper / year cards). The backend also hosts the catalog
+admin/collection console. **Play is always online:** the 30-second preview clips are
+streamed from Deezer at play time. There are no offline packs, no airplane-mode play and
+no downloaded audio library.
 
 ### Design pillars
 
@@ -33,9 +33,9 @@ a desktop interface for catalog maintenance.
    learn one game.
 5. **Phone first, desktop for maintenance.** Playing is portrait mobile UX; catalog
    administration and statistics are desktop-friendly.
-6. **Serverless where it matters.** Classic and single-phone Party (and the paper host)
-   run entirely in the browser from a downloaded pack, so a game works without any
-   backend. The backend is a booster, not a prerequisite for playing.
+6. **One live catalog, streamed previews.** Songs and fixes are served from one catalog
+   database; clips are the official 30 s Deezer previews streamed on demand. Offline
+   packs, embedded audio and local MP3 libraries are deliberately out of scope.
 
 ## 2. Audience and session
 
@@ -128,10 +128,10 @@ places the song.**
 Turn sequence:
 
 1. Handoff screen: "Pass the phone to *Name*". The previous player's screen is hidden.
-2. The active player taps **Start round**. A song is drawn (from the server in a room,
-   or from the downloaded pack in offline play) and its preview plays on this phone. The
-   clip can be replayed any number of times; no timer by default (optional turn timer,
-   default off).
+2. The active player taps **Start round**. A song is drawn from the catalog on the server
+   and its 30 s Deezer preview is streamed through the server audio proxy to this phone.
+   The clip can be replayed any number of times; no timer by default (optional turn
+   timer, default off).
 3. The player's own line (seed + won songs, with years) is shown. The player taps a gap
    and confirms. Placement is locked.
 4. Reveal: title, artist, year, chosen gap, result.
@@ -183,18 +183,20 @@ Round sequence:
 
 | Setup | Classic mode | Party mode |
 | --- | --- | --- |
-| **A. Single shared phone** | v1 – primary (server room or offline pack) | v1 (server room or offline pack) |
-| **B. Dedicated host device + personal phones** | not in v1 | v1 – primary (backend required) |
-| **C. Host device + pen & paper / year cards** | not applicable | v1 (backend or offline pack) |
+| **A. Single shared phone** | v1 – primary | v1 |
+| **B. Dedicated host device + personal phones** | not in v1 | v1 – primary |
+| **C. Host device + pen & paper / year cards** | not applicable | v1 |
 
-Exactly one device plays audio in each round, so there is no echo and the "what was that
-song?" question is shared. Personal phones stay silent.
+All three setups run against the self-hosted backend; every round is served from the
+catalog database and previews are streamed from Deezer. Exactly one device plays audio in
+each round, so there is no echo and the "what was that song?" question is shared. Personal
+phones stay silent.
 
 ### 6.1 Single shared phone
 
-One phone runs the whole game. No network connection between devices is needed. In the
-backend profile the phone talks to the game server; in the static profile it plays from a
-downloaded pack with no server at all (section 6.4).
+One phone runs the whole game session and talks to the game backend for the deck, secret
+song, timers and scoring; no network connection between players' devices is needed
+because there are no other devices.
 
 - **Classic mode:** as in 5.1 — the phone is handed to the active player, their line is
   shown, the clip plays, they place the song.
@@ -218,7 +220,8 @@ Flow:
 
 1. Host creates a Party room on the host device; settings are chosen on the host.
 2. Host screen shows a join code and a QR code containing the join URL. Players enter a
-   nickname once. No account, no app install required (PWA install optional).
+   nickname once. No account and no app install; players just open the join URL in their
+   phone browser.
 3. Lobby shows who has joined. Host starts the game.
 4. Round: host device loads and plays the clip and shows "Listening…" with a countdown
    and the number of locked-in players. It must **not** show title, artist or year
@@ -237,9 +240,8 @@ external voice call.
 ### 6.3 Host device + pen & paper / year cards
 
 Like dedicated mode, but players use **no phones at all**. Only the host device is
-needed (it may be offline with a downloaded pack). It plays the clip, keeps time, and
-reveals the answer. Players maintain their lines on paper, with pens and printed year
-cards.
+needed. It plays the clip, keeps time, and reveals the answer. Players maintain their
+lines on paper, with pens and printed year cards.
 
 - **Material:** each player needs a way to keep an ordered line — either write
   titles/years on paper, or arrange year cards (the catalog's revealed years can be
@@ -260,40 +262,38 @@ cards.
   song-difficulty statistics by default. A room setting "record manual results in
   statistics" can opt in; default off.
 
-### 6.4 Offline / serverless play (static profile)
+### 6.4 Streaming-only (no offline play)
 
-Single-phone Classic mode, single-phone Party mode and the paper host can run **without
-any backend**. The app is hosted as static files (for example on GitHub Pages) and is
-installed as a PWA. The player downloads a **catalog pack** once; if the pack includes
-audio clips (see the licensing note below), the game then works fully offline, including
-in airplane mode.
+All setups require the backend and an internet connection. The host/shared phone streams
+the 30 s Deezer preview of the round's song through the backend audio proxy; the backend
+refreshes expired preview URLs from the Deezer track id when needed.
 
-- No room code and no server: players, settings and packs are chosen on the device.
-- The same rules, targets, timers, scoring and sudden-death logic apply; the game engine
-  runs in the browser.
-- **Dedicated host + personal phones still needs the backend in v1** — phones do not
-  discover or synchronize with each other without a server. Peer-to-peer dedicated play
-  is a future experiment, not a v1 feature.
-- **Statistics** stay on the device (local aggregate) in offline play. Global statistics
-  and the admin UI belong to the backend profile.
-- **Audio:** a full pack carries clip files and plays offline. A metadata-only pack is
-  small but needs connectivity to fetch previews from Deezer, which are then cached on
-  the device when played.
-- **Licensing:** app and catalog metadata can be published on GitHub. Redistributing
-  copyrighted preview clips as a public download needs the rights holder's permission;
-  the default public pack is metadata-only. See
-  [05-offline-packs.md](05-offline-packs.md).
+- **No offline packs, no airplane-mode play, no embedded or downloaded audio library.**
+  The earlier serverless/static PWA profile has been dropped.
+- **No client-side statistics:** because every game runs online, attempts are recorded
+  directly by the backend (section 9). There is no local statistics store.
+- **Preview availability is part of playability:** a song without a working Deezer preview
+  is not playable and never enters a deck. If streaming fails during a round, the
+  audio-failure rule in section 10 applies (replace before any lock, abandon after a
+  lock).
+- **Catalog freshness:** curation changes take effect on the next round; nothing is
+  frozen into a downloaded catalog.
+- **Licensing:** previews are streamed from Deezer's official URLs as part of play; clips
+  are never redistributed, bundled, embedded or offered as downloads. See
+  [03-song-collection.md §12](03-song-collection.md#12-legal-and-ethical-notes) and
+  [05-streaming-and-console.md](05-streaming-and-console.md).
 
 What runs where:
 
-| Capability | Static PWA + downloaded pack | Full self-hosted instance |
-| --- | --- | --- |
-| Classic, single phone | Yes (online or offline) | Yes |
-| Party, single phone | Yes (online or offline) | Yes |
-| Party, host + paper | Yes (offline if clips in pack) | Yes |
-| Party, dedicated host + phones | No | Yes |
-| Global statistics | No (local stats only) | Yes |
-| Admin UI, collection CLI, audio proxy | No | Yes |
+| Capability | Full self-hosted instance |
+| --- | --- |
+| Classic, single phone | Yes (online) |
+| Party, single phone | Yes (online) |
+| Party, dedicated host + phones | Yes (online) |
+| Party, host + paper | Yes (online) |
+| Global statistics | Yes |
+| Admin UI, collection CLI, audio proxy | Yes |
+| Offline play / downloaded packs | No — deliberately not supported |
 
 ## 7. Game setup and content filters
 
@@ -328,8 +328,7 @@ All songs are drawn without replacement from the filtered pool, including seeds.
   runs out, the game ends with the highest line winning (shared on a tie).
 
 The setup screen always shows how many songs match the filters and why a start is
-blocked if constraints are not met. In offline play the pool is the active downloaded
-pack, so the same screen shows counts and requirements from the local pack.
+blocked if constraints are not met.
 
 ### 7.2 Deck rules
 
@@ -357,14 +356,12 @@ Home ── Create room ── Setup ── Lobby ── Round (listen → place
 
 Key moments:
 
-- **Home:** "Create game" and "Join game" (code) in the backend profile; "Play on this
-  phone" and "Packs" in the static profile. Install hint for the PWA appears once,
-  dismissible.
+- **Home:** "Create game" and "Join game" (code), served by the backend; language switch.
 - **Setup (host):** mode, setup, filters with live matching-song count, target, timer.
-  Start disabled with a clear explanation when the pool is too small or the phone lacks
+  Start disabled with a clear explanation when the pool is too small or the host lacks
   other setup requirements.
-- **Lobby:** join code, QR, player list; host sees readiness; in dedicated mode players
-  wait for the host to start. Paper mode shows the seed song/year and briefing.
+- **Lobby:** join code, QR, player list; host sees readiness; players wait for the host
+  to start. Paper mode shows the seed song/year and briefing.
 - **Listen / place:** one big play button (replay allowed), song hidden, line visible with
   gap buttons. The current selection is highlighted; **Confirm** locks it. After locking
   no changes. Timer bar is shown when a timer is active.
@@ -392,12 +389,13 @@ Key moments:
 
 ### 8.3 Audio
 
-- Source: the 30-second Deezer preview of the canonical track. In the backend profile it
-  is streamed through an opaque round-scoped URL; in offline play it comes from the
-  downloaded audio pack (or, for a metadata-only pack while online, is fetched from
-  Deezer and cached on the device — see
-  [05-offline-packs.md](05-offline-packs.md)). The selector/reveal metadata never reaches
-  a guessing client before reveal.
+- Source: the 30-second Deezer preview of the canonical track, always streamed at play
+  time. In the game the backend proxies the preview through an opaque, round-scoped URL
+  so clients never see the Deezer URL or song metadata before reveal; the collection
+  console plays the Deezer preview URL directly in an `<audio>` element. The backend
+  refreshes expired preview URLs from the Deezer track id. There is no offline playback,
+  embedded audio pack or downloaded audio library — see
+  [05-streaming-and-console.md](05-streaming-and-console.md).
 - Playback: one clip, auto-started from a user gesture (Start round / Play); replay
   button restarts from the beginning. No seeking, no skipping to identify. Playback
   stops at the end of the clip.
@@ -428,8 +426,8 @@ Key moments:
   players, seeds, aborted rounds and (by default) paper-mode manual taps are excluded.
 - Difficulty tiers and the easy/hard flags are defined in
   [04-statistics.md](04-statistics.md); the host can filter the pool by tier.
-- In the static/offline profile these statistics are kept locally on the device and are
-  not uploaded anywhere; there is no global aggregation without a backend.
+- All statistics are stored and aggregated server-side; clients never hold authoritative
+  statistics and there is no offline/local statistics store.
 
 ## 10. Edge cases and rulings
 
@@ -439,13 +437,12 @@ Key moments:
 | Several songs share a year on a line | Allowed; all gaps that keep the line sorted are correct. |
 | First song / empty line | Cannot happen: every player has a seed or common seed. |
 | Wrong placement | No line change, no point; in Classic mode the turn passes to the next player. |
-| Offline pack lacks audio for a drawn song | The song is skipped before it is revealed, returns to the pile unused, a new one is drawn; if no playable song is left the game ends by score. |
-| Offline pack does not cover the chosen filters | Setup shows the local count and blocks/warns exactly like the server-mode pool rule. |
-| Pack/audio file corrupted after download | Checksum is verified during download; broken local storage leads to a prompt to re-download the pack. |
+| Preview URL expired / missing | Backend re-fetches the track from Deezer by its track id and updates the preferred preview URL. If the preview is still unreachable before any lock, the host replaces the song. |
 | No lock before timer ends | No point. Not counted as a song attempt in statistics; recorded separately as a timeout. |
 | Seed accidentally drawn as round song | Impossible — seeds are removed from the pile. |
-| Audio fails before any lock | Host replaces the song; no round, no points, no stats. |
+| Audio fails before any lock | Host replaces the song; no round, no points, no stats. A new song is drawn and the failed song returns to the bottom of the pile unused. |
 | Audio fails after a lock | Abandoned round: no points, no stats, new song. |
+| Network connection lost | The round cannot continue without the backend; clients show "Reconnecting…" and resume from the authoritative snapshot. If the round deadline passes, normal timeout rules apply. There is no offline fallback. |
 | Timer expiry while nobody locked | No points, no placed attempts (each active player gets one timeout), song is consumed, next round. Paper mode shows the reveal automatically. |
 | Pool exhausted | Classic: cannot happen when start rule is enforced. Party: game ends, most won songs wins, shared win on tie. |
 | Several players reach target in Party | Sudden-death rounds among tied leaders (5.2). |
@@ -465,27 +462,24 @@ Key moments:
 
 - Accounts, profiles, friends, online matchmaking, chat, tournaments.
 - Remote play with built-in voice/video (an external call is fine).
-- Native app-store apps (the PWA is the product).
-- Dedicated multiplayer without a backend (peer-to-peer sync) — single-phone and paper
-  modes are the offline offering.
-- Public redistribution of copyrighted audio clips in packs (see
-  [05-offline-packs.md](05-offline-packs.md)); the pipeline supports local/private audio
-  packs and metadata-only public packs.
+- Offline play, airplane mode, downloadable catalog/audio packs, embedded clips, local MP3
+  libraries, service-worker app caching, peer-to-peer and other backend-less play, and
+  local/client-side statistics.
+- Public redistribution or bundling of preview audio clips.
 - In-game purchases, ads, subscriptions, monetisation.
 - Official questions/cards or affiliation with any commercial timeline game.
 - Importing arbitrary user audio into the shared catalog, full-length streaming, or
   downloading full tracks.
 - Cheat-proofing against people looking at each other's phones or searching the web —
   this is a social party game; the server only prevents accidental early disclosure in
-  the data it sends. Offline packs are plain local data by nature.
+  the data it sends.
 
 ## 12. Future ideas (not committed)
 
-- Dedicated-device Classic mode; peer-to-peer dedicated Party without a backend; team
-  play; "guess the year" numeric variant as a separate mode; themed/decade packs;
-  artist/theme packs; private custom packs; optional anonymous sync of offline stats;
-  leaderboards; richer difficulty model (player skill + line-context adjusted);
-  printable year-card generator for paper mode; community translations.
+- Dedicated-device Classic mode; team play; "guess the year" numeric variant as a
+  separate mode; themed/decade deck presets; artist/theme curated collections; optional
+  anonymous shareable result cards; richer difficulty model (player skill + line-context
+  adjusted); printable year-card generator for paper mode; community translations.
 
 ## 13. Decisions confirmed and open points
 
@@ -496,8 +490,11 @@ Confirmed by the product owner (2026-12):
 - **Catalog DB:** SQLite.
 - **No Discogs token:** verification uses MusicBrainz + keyless sources (Wikidata /
   manual review).
-- **Offline/serverless:** single-phone Classic/Party (and paper host) must be playable
-  from a downloadable pack without a server; static GitHub Pages is the intended hosting.
+- **Streaming-only, online play:** no offline play, no airplane mode, no downloadable or
+  embedded audio packs. Every clip is the 30 s Deezer preview streamed at play time.
+- **Web UI:** mobile-first web app served by FastAPI with plain HTML/CSS/JS assets; no
+  React/Node build step, no offline PWA/service worker. The collection console uses the
+  same approach with EN/HU toggle and dark/light theme.
 
 Recommended defaults still open for confirmation (used unless changed):
 
@@ -508,6 +505,6 @@ Recommended defaults still open for confirmation (used unless changed):
    purely free play? (Recommended: optional roster; no stats unless explicitly enabled.)
 4. **Catalog size for first playable:** 100 verified Hungarian + 100 verified
    international songs as the initial target, then grow via presets. (Recommended: yes.)
-5. **Offline audio packs:** privacy/legality approach — public packs metadata-only with
-   device-cached previews, or privately distributed audio packs where rights allow?
-   (Recommended: metadata-only public packs; `--with-audio` for private use. See doc 05.)
+5. **Admin authentication:** single admin password for the console and admin API before
+   the game backend is exposed publicly (planned phase 2 of
+   [02-software-plan.md](02-software-plan.md)).
