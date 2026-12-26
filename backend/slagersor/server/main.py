@@ -384,6 +384,7 @@ class EnrichRequest(BaseModel):
     limit: int | None = Field(default=None, ge=1, le=500)
     refresh: bool = False
     wikidata: bool = True
+    discogs: bool = True
 
 
 class CheckAudioRequest(BaseModel):
@@ -572,7 +573,7 @@ def create_app() -> FastAPI:
             "presets": presets,
             "actions": [
                 {"value": "keep", "label_en": "Year as-is", "label_hu": "Év változatlan"},
-                {"value": "enrich", "label_en": "Enrich from MB/Wikidata", "label_hu": "Ellenőrzés MB/Wikidata alapján"},
+                {"value": "enrich", "label_en": "Enrich from MB/Wikidata/Discogs", "label_hu": "Ellenőrzés MB/Wikidata/Discogs alapján"},
                 {"value": "verify", "label_en": "Recompute from evidence", "label_hu": "Újraszámolás bizonyítékból"},
             ],
             "settings": {

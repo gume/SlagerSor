@@ -110,8 +110,10 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
   discovery form: search type (track search / artist top tracks / playlist name /
   playlist ID or URL), mode-specific inputs, scope, limit, playlists-to-import, genres
   for new songs, cache-bypass checkbox, submit and clear. Submits `POST /api/discover`.
-- **Verify years:** status checkboxes, scope, limit, Wikidata toggle; buttons enqueue an
-  `enrich` job and run the synchronous `POST /api/verify` recompute.
+- **Verify years:** status checkboxes, scope, limit, Wikidata and Discogs cross-check
+  toggles; buttons enqueue an `enrich` job and run the synchronous `POST /api/verify`
+  recompute. The song dialog shows each source (MusicBrainz / Wikidata / Discogs) as an
+  evidence row.
 - **Background jobs:** active job panel with status badge, progress bar, message,
   expandable log; job history list; polled via `GET /api/jobs` every 1.3 s while a job is
   active. Jobs are FIFO on one worker (see §5).
@@ -187,7 +189,7 @@ failure on `refresh-preview`.
 | POST | `/songs/bulk` | `{song_ids: [≥1], patch: SongPatch, note?}`; reuses `update_song` per id, skips unknown ids; returns `{updated, count}`. |
 | POST | `/discover` | Enqueue `discover` job. Body: `mode` (`tracks` default, `playlist`, `playlist_id`, `artist`), `query`, `artist`, `track`, `playlist`, `playlist_id`, `scope`, `genres[]`, `limit` 1–100, `max_playlists` 1–5, `refresh`. Mode inputs validated (400). |
 | POST | `/presets/run` | Enqueue `preset` job: `{preset, refresh?, limit? (1–100)}`; 404 unknown preset. |
-| POST | `/enrich` | Enqueue `enrich` job: `{song_ids?, statuses?, scope?, limit? (1–500), refresh?, wikidata? (true)}`; 400 invalid status value. |
+| POST | `/enrich` | Enqueue `enrich` job: `{song_ids?, statuses?, scope?, limit? (1–500), refresh?, wikidata? (true), discogs? (true)}`; 400 invalid status value. |
 | POST | `/check-audio` | Enqueue `check_audio` job: `{song_ids?, limit? (1–500, default 50), only_missing?}`. |
 | POST | `/verify` | Recompute status/year from stored evidence for all or `{song_ids}`; skips locked songs; returns `{checked, changed}`. |
 | GET | `/clips/tools` | Availability of `ffmpeg`, `ffprobe` and `yt-dlp`. |

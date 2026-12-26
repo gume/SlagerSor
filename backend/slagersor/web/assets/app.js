@@ -52,6 +52,7 @@
       scopeFilter: 'Scope',
       allScopes: 'All scopes',
       wikidataCheck: 'Cross-check Wikidata',
+      discogsCheck: 'Cross-check Discogs (needs DISCOGS_PAT, free token)',
       enrichBtn: 'Enrich songs',
       verifyBtn: 'Recompute statuses',
       verifyTiming:
@@ -389,6 +390,7 @@
       scopeFilter: 'Hatókör',
       allScopes: 'Minden hatókör',
       wikidataCheck: 'Wikidata ellenőrzés',
+      discogsCheck: 'Discogs ellenőrzés (DISCOGS_PAT kell, ingyenes token)',
       enrichBtn: 'Dalok ellenőrzése',
       verifyBtn: 'Státuszok újraszámolása',
       verifyTiming:
@@ -2252,7 +2254,10 @@
     const scope = $('#enrich-scope').value || null;
     const limit = clampInt($('#enrich-limit').value, 1, 500, 25);
     const wikidata = $('#enrich-wikidata').checked;
-    const job = await enqueue(() => postJson('/api/enrich', { statuses, scope, limit, wikidata }));
+    const discogs = $('#enrich-discogs')?.checked ?? true;
+    const job = await enqueue(() =>
+      postJson('/api/enrich', { statuses, scope, limit, wikidata, discogs })
+    );
     if (job) {
       toast(t('enrichQueued'), 'ok');
       safeScrollTo('#job-panel');
@@ -2545,6 +2550,7 @@
       {
         musicbrainz: 'info',
         wikidata: 'ok',
+        discogs: 'warn',
         manual: 'primary',
         deezer_hint: 'muted',
       }[source] || 'muted'

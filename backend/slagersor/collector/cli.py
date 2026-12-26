@@ -689,9 +689,12 @@ def enrich_cmd(
     status: str = typer.Option("unverified,disputed", help="Comma-separated statuses"),
     refresh: bool = typer.Option(False, help="Bypass HTTP cache"),
     no_wikidata: bool = typer.Option(False, help="Skip Wikidata cross-check"),
+    no_discogs: bool = typer.Option(
+        False, help="Skip the Discogs cross-check (needs DISCOGS_PAT; on by default)"
+    ),
     all_songs: bool = typer.Option(False, "--all", help="Select every non-locked song"),
 ) -> None:
-    """Resolve years via MusicBrainz and cross-check Wikidata."""
+    """Resolve years via MusicBrainz; cross-check Wikidata and Discogs."""
     statuses = [s.strip() for s in status.split(",") if s.strip()]
     with session_scope() as session:
         stmt = select(Song.id).order_by(Song.id)
@@ -721,6 +724,7 @@ def enrich_cmd(
                         song,
                         refresh=refresh,
                         cross_check_wikidata=not no_wikidata,
+                        cross_check_discogs=not no_discogs,
                     )
                     results.append(result)
                     label = f"{song.artist} — {song.title}"

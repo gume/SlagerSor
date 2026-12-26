@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     # Optional personal access token (free Discogs account) for track search.
     # Read from the standard env name DISCOGS_PAT as well as SLAGERSOR_DISCOGS_PAT.
     discogs_pat: str | None = Field(default=None, validation_alias="DISCOGS_PAT")
+    # Cross-check the MusicBrainz year against the Discogs release during enrich
+    # (on by default; skipped without a token).
+    discogs_crosscheck: bool = True
     # Optional LLM reviewer (OpenAI-compatible chat completions, e.g. Gemini's
     # OpenAI endpoint). Used only to check a Discogs/YouTube identification;
     # it never sets gameplay years.

@@ -33,6 +33,22 @@ class DiscogsLookup:
     release_id: int | None = None
     formats: list[str] = field(default_factory=list)
     title_spellings: list[str] = field(default_factory=list)
+    year: int | None = None
+    released: str | None = None
+    country: str | None = None
+
+    def year_date(self) -> str | None:
+        """``YYYY``, ``YYYY-MM`` or ``YYYY-MM-DD`` from the Discogs ``released``."""
+        value = (self.released or "").strip()
+        match = re.match(r"^(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?$", value)
+        if match:
+            parts = [match.group(1)]
+            if match.group(2):
+                parts.append(match.group(2).zfill(2))
+            if match.group(3):
+                parts.append(match.group(3).zfill(2))
+            return "-".join(parts)
+        return str(self.year) if self.year else None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -41,7 +57,18 @@ class DiscogsLookup:
             "release_id": self.release_id,
             "formats": list(self.formats),
             "title_spellings": list(self.title_spellings),
+            "year": self.year,
+            "released": self.released,
+            "country": self.country,
         }
+
+
+def _year(value: Any) -> int | None:
+    try:
+        year = int(str(value).strip()[:4])
+    except (TypeError, ValueError):
+        return None
+    return year if 1850 <= year <= 2100 else None
 
 
 def _clean(value: str | None) -> str:
@@ -91,37 +118,60 @@ class DiscogsClient(JsonHttpClient):
     def release(self, release_id: int | str) -> dict[str, Any]:
         return dict(self.get_json(f"/releases/{release_id}"))
 
-    def lookup(self, title: str, artist: str, *, limit: int = 5) -> DiscogsLookup | None:
-        """Find the best release for a chart row and derive alternative spellings."""
+    def lookup(
+        self,
+        title: str,
+        artist: str,
+        *,
+        limit: int = 5,
+        year_hint: int | None = None,
+        fetch_details: bool = True,
+    ) -> DiscogsLookup | None:
+        """Find the best release for a chart row (and, optionally, derive spellings).
+
+        With a ``year_hint`` a release whose year equals the hint wins over an
+        otherwise equally good match. ``fetch_details=False`` skips the
+        ``/releases/{id}`` call (the search result is enough for a year check).
+        """
         try:
             results = self.search_releases(f"{artist} {title}", limit=limit)
         except (ProviderError, NotFoundError):
             return None
-        best: dict[str, Any] | None = None
+        from .normalization import artist_similarity, title_similarity
+
+        best: tuple[float, dict[str, Any]] | None = None
         for result in results:
             result_artists, result_title = _split_credit(str(result.get("title") or ""))
             if not result_title:
                 continue
-            from .normalization import artist_similarity, title_similarity
-
             title_sim = title_similarity(title, result_title)
             artist_sim = artist_similarity(artist, result_artists) if result_artists else 0.5
-            if title_sim >= 0.8 and artist_sim >= 0.5:
-                best = result
-                break
+            if title_sim < 0.8 or artist_sim < 0.5:
+                continue
+            score = 0.6 * title_sim + 0.4 * artist_sim
+            result_year = _year(result.get("year"))
+            if year_hint and result_year == int(year_hint):
+                score += 0.5
+            if best is None or score > best[0]:
+                best = (score, result)
         if best is None:
             return None
+        best = (best[0], best[1])
+        result = best[1]
         lookup = DiscogsLookup(
-            title=_clean(str(best.get("title") or "")),
-            artists=_split_credit(str(best.get("title") or ""))[0],
-            release_id=int(best["id"]) if str(best.get("id") or "").isdigit() else None,
+            title=_clean(str(result.get("title") or "")),
+            artists=_split_credit(str(result.get("title") or ""))[0],
+            release_id=int(result["id"]) if str(result.get("id") or "").isdigit() else None,
             formats=[
                 str(item.get("name") if isinstance(item, dict) else item)
-                for item in (best.get("format") or [])
+                for item in (result.get("format") or [])
             ],
+            year=_year(result.get("year")),
+            released=str(result.get("released") or "") or None,
+            country=str(result.get("country") or "") or None,
         )
         lookup.title_spellings = [lookup.title, _split_credit(lookup.title)[1]]
-        if lookup.release_id is not None:
+        if fetch_details and lookup.release_id is not None:
             try:
                 detail = self.release(lookup.release_id)
             except (ProviderError, NotFoundError):
@@ -149,7 +199,14 @@ def has_token(settings: Settings | None = None) -> bool:
     return bool(current.discogs_pat)
 
 
-def find(title: str, artist: str, settings: Settings | None = None) -> DiscogsLookup | None:
+def find(
+    title: str,
+    artist: str,
+    settings: Settings | None = None,
+    *,
+    year_hint: int | None = None,
+    fetch_details: bool = True,
+) -> DiscogsLookup | None:
     """Best-effort Discogs lookup; ``None`` when unconfigured or no match."""
     current = settings or get_settings()
     if not current.discogs_pat:
@@ -159,7 +216,9 @@ def find(title: str, artist: str, settings: Settings | None = None) -> DiscogsLo
     except ValueError:
         return None
     try:
-        return client.lookup(title, artist)
+        return client.lookup(
+            title, artist, year_hint=year_hint, fetch_details=fetch_details
+        )
     finally:
         client.close()
 

@@ -33,6 +33,12 @@ def db_env(tmp_path, monkeypatch):
     config.reset_settings()
     db.reset_engine()
     game.reset_for_tests()
+    # Tests must never reach the real providers (Discogs/LLM use .env tokens).
+    from slagersor.collector import discogs, llm
+
+    discogs.find = lambda *a, **k: None  # type: ignore[assignment]
+    discogs.has_token = lambda settings=None: False  # type: ignore[assignment]
+    llm.is_configured = lambda settings=None: False  # type: ignore[assignment]
     db.run_migrations(url)
     db.configure_engine(url)
     with db.session_scope() as session:

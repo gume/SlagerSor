@@ -238,7 +238,7 @@
         <section class="card" aria-labelledby="verify-title">
           <div class="card-head">
             <h2 id="verify-title" data-i18n="verifyTitle">Verify years</h2>
-            <p class="hint" data-i18n="verifyHint">MusicBrainz is the primary source; Wikidata cross-checks linked MBIDs. Manual year locks are never overwritten.</p>
+            <p class="hint" data-i18n="verifyHint">MusicBrainz is the primary source; Wikidata (linked MBIDs) and Discogs (release year) cross-check it. A Discogs year that disagrees marks the song disputed; it never sets a year alone. Manual year locks are never overwritten.</p>
           </div>
           <div class="status-picks" id="enrich-statuses"></div>
           <div class="field-row">
@@ -254,6 +254,10 @@
           <label class="check">
             <input type="checkbox" id="enrich-wikidata" checked>
             <span data-i18n="wikidataCheck">Cross-check Wikidata</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="enrich-discogs" checked>
+            <span data-i18n="discogsCheck">Cross-check Discogs (needs DISCOGS_PAT, free token)</span>
           </label>
           <div class="btn-row">
             <button type="button" class="btn primary" id="enrich-start" data-i18n="enrichBtn">Enrich songs</button>

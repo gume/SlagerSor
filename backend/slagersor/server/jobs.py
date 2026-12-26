@@ -275,6 +275,7 @@ class JobManager:
         limit = params.get("limit")
         refresh = bool(params.get("refresh"))
         cross_check = bool(params.get("wikidata", True))
+        cross_check_discogs = bool(params.get("discogs", True))
 
         with session_scope() as session:
             stmt = select(Song.id).order_by(Song.id)
@@ -296,8 +297,16 @@ class JobManager:
             job_id,
             total=len(ids),
             done=0,
-            message=f"Enriching {len(ids)} songs via MusicBrainz + Wikidata",
-            log=f"Enriching {len(ids)} songs via MusicBrainz + Wikidata",
+            message=(
+                f"Enriching {len(ids)} songs via MusicBrainz"
+                + (" + Wikidata" if cross_check else "")
+                + (" + Discogs" if cross_check_discogs else "")
+            ),
+            log=(
+                f"Enriching {len(ids)} songs via MusicBrainz"
+                + (" + Wikidata" if cross_check else "")
+                + (" + Discogs" if cross_check_discogs else "")
+            ),
         )
         with Collector() as collector:
             for index, song_id in enumerate(ids, start=1):
@@ -313,6 +322,7 @@ class JobManager:
                             song,
                             refresh=refresh,
                             cross_check_wikidata=cross_check,
+                            cross_check_discogs=cross_check_discogs,
                         )
                     status = str(result.get("skipped") or result.get("status") or "unknown")
                     summary[status] = summary.get(status, 0) + 1

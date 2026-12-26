@@ -39,7 +39,7 @@ PREVIEW_MAX_AGE_S = 10 * 60
 
 ProgressFn = Callable[[int, int, str], None]
 
-AUTO_EVIDENCE_SOURCES = ("musicbrainz", "wikidata")
+AUTO_EVIDENCE_SOURCES = ("musicbrainz", "wikidata", "discogs")
 PLAYABLE_STATUSES = ("verified", "corroborated")
 
 
@@ -225,6 +225,7 @@ def recompute_song_status(session: Session, song: Song) -> str:
         if item.source == "musicbrainz" and item.proposed_year is not None
     ]
     wd = [item for item in evidence if item.source == "wikidata"]
+    dc = [item for item in evidence if item.source == "discogs"]
 
     if mb_ok:
         chosen = max(mb_ok, key=lambda item: (item.match_score or 0.0, item.id))
@@ -236,9 +237,18 @@ def recompute_song_status(session: Session, song: Song) -> str:
             wd_years = sorted({int(item.proposed_year) for item in wd if item.proposed_year})
             qids = sorted({_wd_qid(item.external_id) for item in wd if item.external_id})
             song.wikidata_qid = ",".join(qids)
+            dc_years = {int(item.proposed_year) for item in dc if item.proposed_year}
             if wd_years == [mb_year]:
                 song.year_status = "corroborated"
                 song.status_note = None
+            elif wd_years and dc_years and dc_years <= {mb_year}:
+                # Wikidata disagrees but Discogs independently confirms the MB
+                # year: the two sources outvote the single dissenting one.
+                song.year_status = "corroborated"
+                song.status_note = (
+                    f"Wikidata year mismatch ({', '.join(map(str, wd_years))}) but "
+                    f"Discogs confirms {mb_year}"
+                )
             else:
                 song.year_status = "disputed"
                 years_text = ", ".join(str(year) for year in wd_years) or "missing"
@@ -246,9 +256,19 @@ def recompute_song_status(session: Session, song: Song) -> str:
                     f"Wikidata year mismatch: {years_text} vs MusicBrainz {mb_year}"
                 )
         else:
-            song.year_status = "verified"
+            conflicting = [item for item in dc if item.proposed_year and int(item.proposed_year) != mb_year]
+            if conflicting:
+                song.year_status = "disputed"
+                discogs_years = ", ".join(
+                    sorted({str(item.proposed_year) for item in conflicting})
+                )
+                song.status_note = (
+                    f"Discogs year mismatch: {discogs_years} vs MusicBrainz {mb_year}"
+                )
+            else:
+                song.year_status = "corroborated" if dc else "verified"
+                song.status_note = None
             song.wikidata_qid = None
-            song.status_note = None
         return song.year_status
 
     # No usable MusicBrainz year.
@@ -822,6 +842,89 @@ def _refresh_track_from_deezer(session: Session, collector: Collector, track: Ex
     return None
 
 
+def _discogs_year_matches(
+    lookup: Any, mb_year: int
+) -> bool | None:
+    """True when every Discogs year matches, False on a conflict, None if unknown."""
+    years = set()
+    if getattr(lookup, "year", None):
+        years.add(int(lookup.year))
+    date_str = lookup.year_date() if hasattr(lookup, "year_date") else None
+    if date_str:
+        parsed = year_from_date(date_str)
+        if parsed:
+            years.add(parsed)
+    if not years:
+        return None
+    return years == {int(mb_year)}
+
+
+def _add_discogs_year_evidence(
+    session: Session,
+    song: Song,
+    *,
+    title: str,
+    artist: str,
+    mb_year: int,
+    warnings: list[str],
+) -> None:
+    """Cross-check a verified year against the Discogs release (optional).
+
+    The Discogs release only *supports* or *challenges* the MusicBrainz year: a
+    matching year adds a ``discogs`` evidence row (the song becomes
+    ``corroborated``), a different year flags it ``disputed`` for a human. It never
+    sets a year on its own.
+    """
+    try:
+        from . import discogs as discogs_module
+
+        if not discogs_module.has_token():
+            return
+        lookup = discogs_module.find(
+            title, artist, year_hint=mb_year, fetch_details=False
+        )
+    except Exception as exc:  # noqa: BLE001 - optional helper
+        warnings.append(f"Discogs cross-check failed: {exc}")
+        return
+    if lookup is None:
+        return
+    matches = _discogs_year_matches(lookup, mb_year)
+    if matches is None:
+        return
+    date_value = lookup.year_date()
+    release_url = (
+        f"https://www.discogs.com/release/{lookup.release_id}" if lookup.release_id else None
+    )
+    if matches:
+        upsert_evidence(
+            session,
+            song.id,
+            source="discogs",
+            external_id=f"release:{lookup.release_id or lookup.title}:{date_value}",
+            source_url=release_url,
+            proposed_year=int(lookup.year or mb_year),
+            proposed_date=date_value,
+            detail=(
+                f"Discogs release {lookup.title} ({', '.join(lookup.formats[:3])}, "
+                f"{lookup.country or '?'}) dated {date_value} confirms the MusicBrainz year"
+            ),
+        )
+    else:
+        upsert_evidence(
+            session,
+            song.id,
+            source="discogs",
+            external_id=f"release:{lookup.release_id or lookup.title}:{date_value}",
+            source_url=release_url,
+            proposed_year=int(lookup.year or year_from_date(date_value) or mb_year),
+            proposed_date=date_value,
+            detail=(
+                f"Discogs release {lookup.title} suggests {date_value}, "
+                f"MusicBrainz says {mb_year} — review"
+            ),
+        )
+
+
 def _lookup_best_release(
     collector: Collector,
     scored: list,
@@ -885,6 +988,7 @@ def _enrich_song_network(
     *,
     refresh: bool = False,
     cross_check_wikidata: bool = True,
+    cross_check_discogs: bool = False,
 ) -> dict[str, Any]:
     if song.year_locked:
         return {"song_id": song.id, "skipped": "year_locked", "status": song.year_status}
@@ -1062,6 +1166,15 @@ def _enrich_song_network(
         match_score=selected.match_score,
         detail=detail,
     )
+    if cross_check_discogs:
+        _add_discogs_year_evidence(
+            session,
+            song,
+            title=track.title,
+            artist=track.artist,
+            mb_year=release.year,
+            warnings=warnings,
+        )
     recompute_song_status(session, song)
 
     if cross_check_wikidata:
@@ -1105,13 +1218,16 @@ def enrich_song(
     *,
     refresh: bool = False,
     cross_check_wikidata: bool = True,
+    cross_check_discogs: bool | None = None,
 ) -> dict[str, Any]:
     """Enrich a song, reusing the shared global song database before network I/O.
 
-    The first database to check a song performs the MusicBrainz / Wikidata
-    lookup and stores the result globally. Other databases containing the same
-    song then apply that cached result without repeating provider requests.
-    ``refresh=True`` deliberately bypasses the cache.
+    The first database to check a song performs the MusicBrainz / Wikidata /
+    Discogs lookup and stores the result globally. Other databases containing the
+    same song then apply that cached result without repeating provider requests.
+    ``refresh=True`` deliberately bypasses the cache. ``cross_check_discogs=None``
+    follows the setting ``discogs_crosscheck`` (on by default; skipped when no
+    Discogs token is configured).
     """
     if song.year_locked:
         return {"song_id": song.id, "skipped": "year_locked", "status": song.year_status}
@@ -1153,12 +1269,15 @@ def enrich_song(
             "global_cache": record.get("enriched_at") is not None if record else False,
         }
 
+    if cross_check_discogs is None:
+        cross_check_discogs = bool(get_settings().discogs_crosscheck)
     result = _enrich_song_network(
         session,
         collector,
         song,
         refresh=refresh,
         cross_check_wikidata=cross_check_wikidata,
+        cross_check_discogs=cross_check_discogs,
     )
     if not result.get("skipped"):
         global_store.record_song(

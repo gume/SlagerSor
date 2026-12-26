@@ -57,8 +57,12 @@ class LLMVerdict:
 
 
 def is_configured(settings: Settings | None = None) -> bool:
-    current = settings or get_settings()
-    return bool(current.llm_base_url and current.llm_model and current.llm_api_key)
+    return _config_ready(settings or get_settings())
+
+
+def _config_ready(settings: Settings) -> bool:
+    # Explicit arguments only: the module-level check must stay patchable in tests.
+    return bool(settings.llm_base_url and settings.llm_model and settings.llm_api_key)
 
 
 def _cache_path(settings: Settings, key: str) -> Any:
@@ -88,7 +92,7 @@ def complete(
 ) -> dict[str, Any]:
     """Call the chat-completions endpoint and return the parsed JSON answer."""
     current = settings or get_settings()
-    if not is_configured(current):
+    if not _config_ready(current):
         raise LLMError(
             "No LLM configured: set SLAGERSOR_LLM_BASE_URL, SLAGERSOR_LLM_MODEL and "
             "SLAGERSOR_LLM_API_KEY in .env"

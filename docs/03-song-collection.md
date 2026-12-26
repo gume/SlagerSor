@@ -138,7 +138,7 @@ track lookup. Register app credentials for production if needed; keep them in en
 | **Apple Music / iTunes Search API** | No key needed, but `releaseDate` describes a particular store release/reissue and editions differ; not authoritative for the original year. Could be a discovery hint later. |
 | **Spotify Web API** | Requires client credentials (token) and album `release_date` often reflects a reissue/compilation. Rejected. |
 | **Last.fm / Genius / TheAudioDB** | API keys/tokens required, and/or dates are user-generated or missing. Rejected. |
-| **Discogs** | Optional personal token; used only as a last-resort search hint / identification. Never for years. |
+| **Discogs** | Optional personal token; last-resort search hint / identification, **and** an optional cross-check of the MusicBrainz year (supported / disputed, never a year of its own). |
 | **Deezer album date** | Same catalog family as the track hint; compilation/reissue dates. Hint only. |
 
 If a new keyless structured source becomes available, it can be added as `other` evidence
@@ -359,6 +359,15 @@ manually (Wikipedia URL, label discography, etc.) to promote a `verified` song t
   `manual` evidence is authoritative only when a reviewer explicitly locks the year.
 - `verified` is the default minimum for play; `corroborated` is a stronger badge
   (shown in admin and available as a stricter export filter).
+- **Discogs cross-check (optional, on by default when `DISCOGS_PAT` is set):** after MusicBrainz
+  selects the release, the chart title/artist is looked up on Discogs with the MB year as a
+  hint. The chosen release's year (`released`/`year`, never the release *date* for old
+  vinyl) either confirms the MB year (`discogs` evidence row → the song becomes
+  `corroborated`) or differs from it (`discogs` row with the other year → `disputed`,
+  “Discogs year mismatch”, needs a human). A Discogs release never sets a year alone, and
+  it outvotes a lone Wikidata disagreement (MB + Discogs vs Wikidata → `corroborated`).
+  Switch: `SLAGERSOR_DISCOGS_CROSSCHECK=0`, CLI `enrich --no-discogs`, API
+  `POST /api/enrich {"discogs": false}`, console checkbox “Cross-check Discogs”.
 - Re-running enrichment is idempotent: evidence rows are upserted by
   `(song_id, source, external_id)`; unchanged results do not duplicate rows; manual locks
   are never overwritten. A later run that finds new conflicting evidence for a locked song
