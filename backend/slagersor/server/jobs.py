@@ -10,10 +10,12 @@ from typing import Any
 import yaml
 from sqlalchemy import select
 
+from .. import global_store
 from ..config import ROOT_DIR
 from ..db import session_scope
 from ..models import Song, utcnow
-from ..collector import service
+from ..collector import chart_import, charts, local_lists, service
+from ..collector.charts import ChartSourceClient
 from ..collector.service import Collector
 
 PRESETS_PATH = Path(service.__file__).with_name("presets.yaml")
@@ -160,6 +162,12 @@ class JobManager:
             return self._run_enrich(job_id, params)
         if kind == "check_audio":
             return self._run_check_audio(job_id, params)
+        if kind == "charts_import":
+            return self._run_charts_import(job_id, params)
+        if kind == "local_import":
+            return self._run_local_import(job_id, params)
+        if kind == "global_sync":
+            return self._run_global_sync(job_id, params)
         raise ValueError(f"Unknown job kind: {kind}")
 
     # -- job implementations ------------------------------------------------
@@ -377,6 +385,255 @@ class JobManager:
         summary = f"Preview check: {ok_count} OK, {len(failed)} failed"
         self._update(job_id, message=summary, log=summary)
         return {"checked": len(ids), "ok": ok_count, "failed": failed, "message": summary}
+
+
+    def _run_charts_import(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        sources = [str(item) for item in (params.get("sources") or charts.CHART_SOURCES)]
+        years = [int(item) for item in (params.get("years") or [])]
+        if not years:
+            years = list(range(charts.CHART_MIN_YEAR, charts.CHART_MAX_YEAR + 1))
+        scope = str(params.get("scope") or "hu")
+        genres = [
+            str(item)
+            for item in (params.get("genres") or chart_import.DEFAULT_CHART_GENRES)
+            if str(item).strip()
+        ]
+        refresh = bool(params.get("refresh"))
+        retry_missing = bool(params.get("retry_missing", True))
+
+        self._update(
+            job_id,
+            total=0,
+            done=0,
+            message=f"Scraping charts: {', '.join(sources)}",
+            log=f"Scraping charts: {', '.join(sources)} for {years[0]}–{years[-1]}",
+        )
+
+        def scrape_progress(done: int, total: int, message: str) -> None:
+            self._update(
+                job_id,
+                done=done,
+                total=total,
+                message=f"Scraping [{done}/{total}] {message}",
+                log=message,
+            )
+
+        with ChartSourceClient() as source_client:
+            scraped = charts.scrape_charts(
+                source_client,
+                sources=sources,
+                years=years,
+                refresh=refresh,
+                progress=scrape_progress,
+            )
+        coverage = scraped["coverage"]
+        rows = scraped["rows"]
+        for source, info in coverage["sources"].items():
+            self._update(
+                job_id,
+                log=(
+                    f"{source}: {len(info.get('fetched_years') or [])} years, "
+                    f"{info.get('entry_count', 0)} rows; missing years: "
+                    f"{_compact_years(info.get('missing_years') or []) or 'none'}"
+                ),
+            )
+        missing_all = _compact_years(coverage.get("missing_years") or [])
+        self._update(
+            job_id,
+            message=(
+                f"Scraped {len(rows)} chart rows; missing years: {missing_all or 'none'}"
+            ),
+            log=f"Missing years: {missing_all or 'none'}",
+        )
+        if not rows:
+            message = f"No chart rows scraped; missing years: {missing_all or 'none'}"
+            self._update(job_id, done=0, total=0, message=message, log=message)
+            return {
+                "coverage": coverage,
+                "import": None,
+                "message": message,
+            }
+
+        self._update(
+            job_id,
+            total=len(rows),
+            done=0,
+            message=f"Importing {len(rows)} chart rows through Deezer + catalog…",
+            log=f"Importing {len(rows)} chart rows",
+        )
+
+        def import_progress(done: int, total: int, message: str) -> None:
+            self._update(
+                job_id,
+                done=done,
+                total=total,
+                message=message,
+                log=message,
+            )
+
+        with Collector() as collector, session_scope() as session:
+            summary = chart_import.import_chart_rows(
+                session,
+                collector,
+                rows,
+                scope=scope,
+                genres=genres,
+                retry_missing=retry_missing,
+                refresh=refresh,
+                progress=import_progress,
+            )
+        for warning in summary.get("warnings") or []:
+            self._update(job_id, log=f"warning: {warning}")
+        message = summary["message"]
+        if missing_all:
+            message += f"; missing years: {missing_all}"
+        self._update(job_id, message=message, log=message)
+        return {
+            "coverage": coverage,
+            "import": summary,
+            "message": message,
+        }
+
+    def _run_local_import(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        values = [str(item) for item in (params.get("files") or []) if str(item).strip()]
+        if not values:
+            values = [
+                str(spec["filename"])
+                for spec in local_lists.available_local_files()
+                if spec["exists"]
+            ]
+        paths: list[Path] = []
+        for value in values:
+            try:
+                paths.append(local_lists.resolve_local_file(value))
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
+        if not paths:
+            raise ValueError("No local list files found")
+        scope = params.get("scope") or None
+        genres = [
+            str(item)
+            for item in (params.get("genres") or chart_import.DEFAULT_CHART_GENRES)
+            if str(item).strip()
+        ]
+        refresh = bool(params.get("refresh"))
+        retry_missing = bool(params.get("retry_missing", True))
+        enrich = bool(params.get("enrich", True))
+        self._update(
+            job_id,
+            total=len(paths),
+            done=0,
+            message=f"Importing local lists: {', '.join(path.name for path in paths)}",
+            log=f"Local list import: {', '.join(str(path) for path in paths)}",
+        )
+        with Collector() as collector, session_scope() as session:
+            result = local_lists.import_local_lists(
+                session,
+                collector,
+                paths,
+                scope=scope,
+                genres=genres,
+                refresh=refresh,
+                retry_missing=retry_missing,
+                enrich=enrich,
+                database_name=global_store.current_database_label(),
+                progress=self._progress(job_id),
+            )
+        for file_report in result.get("files") or []:
+            report = file_report.get("report") or {}
+            coverage = report.get("coverage") or {}
+            summary = file_report.get("import") or {}
+            self._update(
+                job_id,
+                log=(
+                    f"{file_report.get('filename')}: read {report.get('rows_read', 0)}, "
+                    f"valid {report.get('valid_rows', 0)}, invalid {report.get('invalid_rows', 0)}, "
+                    f"duplicates merged {report.get('duplicates_removed', 0)}"
+                ),
+            )
+            if report.get("rejected"):
+                self._update(job_id, log=f"{file_report.get('filename')} rejected: {report.get('reason')}")
+            for source, info in (coverage.get("sources") or {}).items():
+                missing = _compact_years(info.get("missing_years") or [])
+                self._update(
+                    job_id,
+                    log=(
+                        f"{source}: {info.get('entry_count', 0)} entries; "
+                        f"missing years: {missing or 'none'}"
+                    ),
+                )
+            for error in coverage.get("errors") or []:
+                self._update(job_id, log=f"warning: {error}")
+            if summary.get("entries_total"):
+                self._update(job_id, log=str(summary.get("message") or ""))
+        if result.get("enrich"):
+            enrichment = result["enrich"]
+            counts = ", ".join(
+                f"{key}={value}" for key, value in sorted((enrichment.get("summary") or {}).items())
+            )
+            self._update(
+                job_id,
+                log=(
+                    f"Enrichment: processed {enrichment.get('processed', 0)} songs"
+                    + (f" ({counts})" if counts else "")
+                ),
+            )
+        message = result["message"]
+        self._update(
+            job_id,
+            done=len(paths),
+            total=len(paths),
+            message=message,
+            log=message,
+        )
+        return result
+
+    def _run_global_sync(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        database = params.get("database") or global_store.current_database_label()
+        with session_scope() as session:
+            songs = list(session.scalars(select(Song).order_by(Song.id)).all())
+            self._update(
+                job_id,
+                total=len(songs),
+                done=0,
+                message=f"Syncing {len(songs)} songs into the global song database",
+                log=f"Global sync for {database}: {len(songs)} songs",
+            )
+            result = global_store.record_many_songs(
+                session,
+                songs,
+                database=database,
+            )
+        failed = int(result.get("failed") or 0)
+        message = f"Global sync: {result['recorded']} songs from {database}"
+        if failed:
+            message += f", {failed} failed"
+        self._update(
+            job_id,
+            done=len(songs),
+            total=len(songs),
+            message=message,
+            log=message,
+        )
+        result["total"] = len(songs)
+        result["message"] = message
+        return result
+
+
+def _compact_years(years: list[int]) -> str:
+    values = sorted({int(year) for year in years})
+    if not values:
+        return ""
+    ranges: list[str] = []
+    start = prev = values[0]
+    for year in values[1:]:
+        if year == prev + 1:
+            prev = year
+            continue
+        ranges.append(f"{start}-{prev}" if start != prev else str(start))
+        start = prev = year
+    ranges.append(f"{start}-{prev}" if start != prev else str(start))
+    return ", ".join(ranges)
 
 
 job_manager = JobManager()

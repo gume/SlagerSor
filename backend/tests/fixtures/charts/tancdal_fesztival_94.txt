@@ -1,0 +1,27 @@
+== Döntő ==
+{| class="sortable wikitable" style="text-align:center;"
+!#
+!Előadó
+!Dal
+!Pontszám
+!Helyezés
+|-
+|1.
+|Bognár Zsolt
+|Eszembe jutott
+|102
+|14.
+|-
+|- bgcolor="silver"
+|2.
+|[[Karda Beáta]]
+|Könyörgés a kedvesemért
+|138
+|2.
+|- bgcolor="gold"
+|3.
+|[[Bayer Friderika]]
+|[[Kinek mondjam el vétkeimet?]]
+|140
+|1.
+|}

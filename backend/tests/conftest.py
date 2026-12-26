@@ -26,8 +26,8 @@ def db_env(tmp_path, monkeypatch):
 
     config.reset_settings()
     db.reset_engine()
-    engine = db.configure_engine(url)
-    db.Base.metadata.create_all(engine)
+    db.run_migrations(url)
+    db.configure_engine(url)
     with db.session_scope() as session:
         service.seed_genres(session)
 

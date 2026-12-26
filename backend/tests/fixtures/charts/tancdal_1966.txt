@@ -1,0 +1,22 @@
+{{Táncdalfesztivál infobox}}
+A '''Táncdalfesztivál ’66''' döntője augusztus 20-án volt.
+
+== Döntő (augusztus 20.) ==
+: {{legend2|gold|Győztes|border=1px solid #AAAAAA}}
+{| class="wikitable sortable" style="text-align: center;width:100%;"
+!#
+!Előadó<ref name="RTV_1966">Rádió– és Televízióújság XI. évf. 33. szám, 1966. augusztus 15.</ref>
+!Dal címe<ref name="RTV_1966" />
+!Zene és szöveg
+|-
+|1.
+|[[Bakacsi Béla]]<ref>ref text</ref>
+|Bizony így van ez szívem
+|[[Aldobolyi Nagy György]]–[[Szenes Iván (zeneszerző)|Szenes Iván]]
+|- bgcolor="silver"
+|2.
+|[[Tárkányi Tamara]]
+|Idegen utakon
+|[[Fényes Szabolcs]]–[[Szenes Iván (zeneszerző)|Szenes Iván]]
+|}
+== További információk ==

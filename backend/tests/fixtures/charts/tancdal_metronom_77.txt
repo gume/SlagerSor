@@ -1,0 +1,35 @@
+'''Metronóm ’77'''
+== Döntő ==
+Kategóriáján belül: {{legend2|gold|Győztes}} | {{legend2|silver|2. helyezett}}
+{| class="wikitable sortable" style="text-align: center;width:100%;"
+!Kategória
+!#
+!Előadó
+!Dal címe
+!Zene és szöveg
+!Pontszám
+!Helyezés saját kategóriáján belül
+|- bgcolor="silver"
+! rowspan="2" |Szólisták
+|1.
+|[[Máté Péter (énekes)|Máté Péter]]<ref name="RTV1977_33">RTV 1977.</ref>
+|Együttlét
+|Máté Péter–S. Nagy István
+|263
+|2.<ref name="RTV1977_33"/>
+|-
+|3.
+|[[Bódy Magdi]]
+|Rázd meg magad
+|Szigeti Edit
+|200
+|7.
+|- bgcolor="gold"
+! rowspan="1" |Együttesek
+|1.
+|[[Piramis (együttes)|Piramis]]
+|Sose hulljon le a hajam
+|Bornai Tibor
+|270
+|1.
+|}

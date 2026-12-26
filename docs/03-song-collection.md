@@ -13,6 +13,13 @@ review with a cited source provide corroboration. The catalog database is SQLite
 **Previews are always streamed from Deezer at play time** — there are no offline packs,
 embedded audio exports or local MP3 library.
 
+**Chart and local-list imports (2026):** year-end radio charts (slagerlistak.hu),
+Táncdalfesztivál finalists (Hungarian Wikipedia) and the repository's local lists
+(Billboard, German, UK, Hungarian) are imported into separate SQLite catalogs. Multiple
+databases can be switched from the console/CLI, and a shared **global song database**
+(`data/global_songs.db`) deduplicates provider work so the same song is checked and
+enriched only once across all catalogs.
+
 ## 1. Goals
 
 1. Build a catalog of songs that are **playable** (30 s Deezer preview available),
@@ -157,6 +164,43 @@ SLAGERSOR_DATABASE_URL="sqlite:////absolute/path/to/data/slagersor.db"
   `SLAGERSOR_DEEZER_ACCESS_TOKEN` exist as reserved optional settings but are not
   required (and not sent by the current client).
 - No API key, account or token needs to be registered to start the collector.
+
+### 3.6 Chart, year-end and local-list sources
+
+The timeline party catalog is fed by historical charts and lists as well as live
+discovery. Chart data is stored in `chart_entries` (source, year, rank/placement,
+optional weeks/peak/category/source URL/raw payload) and is **not** year evidence: an
+imported song still needs MusicBrainz/Wikidata (or a manual lock) to become playable.
+Every chart row flows through the same Deezer matching and enrichment pipeline, keeps
+its rank when the source provides one, and creates an `unverified` placeholder song if
+no Deezer match is found yet.
+
+| Source key | Input / origin | Nominal years | Notes |
+| --- | --- | --- | --- |
+| `slagerlistak_radio` | `https://slagerlistak.hu` Rádiós Top 100 year-end tables | 2004–2026 | Scraped live; parser handles `td.no_sor`, `td.hetek_szama_sor`, `td.csucs_sor`, `td.lemez_sor2`. Only actually published years are imported; missing years are reported in CLI output, job results/logs, `/api/charts` and the console. |
+| `tancdalfesztival` | Hungarian Wikipedia edition pages ("Döntő" finalist tables only) | 1965–2003 | Parses finalists/placed songs with performer, title and placement when present; skips `Elődöntő`/preliminary tables, references/templates, and `n.a.` titles. Pages with no finalist table (e.g. 1965, 1970, 1993 second edition) are reported as missing years. |
+| `billboard_year_end` | `billboard_top20_1959_2026.json` (repository root) | 1959–2026 | Local JSON; ranks kept. Numeric artist names (e.g. `702`) are valid; duplicate `(year, rank)` rows merge to the first. |
+| `de_year_end` | `de_top20_1960_2026.json` | 1960–2026 | Local JSON. The supplied file starts in 1971 and its artist column is corrupted/mixed with album-chart data; the loader validates and rejects the whole unusable file instead of importing wrong "songs", reporting the reason and missing years. |
+| `uk_year_end`, `uk_top10_ranked` | `uk_top20_1960_2026.json` | 1960–2026 | Local JSON split by row `source`. Titles are cleaned (`"`, `‡`, `♦`, `(#N)`, medley slashes); known album-chart blocks (1970/1971/2016 `uk_year_end`) are skipped and reported; malformed rows are dropped and reported. |
+| `hungarian_song_list` | `hungarian.txt` (`year;artist;title`) | 1960–2026 | Local TXT; no ranks. Duplicate lines merge; conflicting years for the same normalized artist+title are kept as separate chart entries and listed in the report. |
+
+**Coverage reporting:** `slagersor-collect charts scrape` (dry run), `charts import`,
+`lists import`, the console import cards, and `GET /api/charts` all report which years
+are present and which nominal years are missing. Scraping/importing only actually
+available years is deliberate; missing years are not fabricated and need no manual
+import step. Known limits at the time of writing: 1994–2003 MAHASZ yearly lists are not
+published on slagerlistak.hu (Wayback coverage is partial), the 2026 radio chart is not
+published yet, and some Wikipedia edition pages lack finalist tables. The DE file's
+1960–1970 years are absent and 1971+ is rejected as corrupted; a reliable source can be
+supplied later through the same loader.
+
+**Idempotency and duplicate handling:** chart entry identity is
+`(chart_source, external_key)`; rerunning updates rows in place. Songs are merged onto
+an existing local `Song` when normalized artist+title match (or the matched Deezer track
+already belongs to a local song); placeholder rows without tracks/entries are reused on
+later imports, and `--retry-missing` retries Deezer matching for entries still lacking a
+preview track. Conflicting years in a list keep separate chart entries rather than
+overwriting each other.
 
 ## 4. Matching a Deezer track to an authoritative recording
 
@@ -356,6 +400,16 @@ Operator actions (CLI and the embedded collection console, see
 - Same title by different artists or different recordings (live, remix, re-recording) =
   different songs. Covers = own song with own year.
 - Legacy import dedupes by Deezer id; candidate merging later follows the MB rule.
+- **Chart/local-list imports and the global song database:** rows dedupe by normalized
+  artist+title and reuse existing local songs (or chart placeholders). Providers are not
+  queried again when the shared global DB already holds a checked/enriched record for
+  the same normalized artist+title, Deezer id, ISRC or MusicBrainz recording id.
+  `global_store.apply_record_to_song` copies the cached Deezer metadata, genres,
+  recording id and automatic evidence into a second catalog without network calls.
+  `global check` reports local duplicate groups and songs missing from the global index;
+  `global sync` registers a database's existing songs (inferring "already checked" for
+  songs with MB/Wikidata evidence, verified/corroborated/disputed status or a manual
+  year lock, so raw placeholders stay unenriched).
 
 ## 6. Database and maintenance workflow
 
@@ -385,9 +439,22 @@ legacy JSON/YAML ──import-legacy──────────────�
 ```
 
 - **Source of truth:** the SQLite DB (`data/slagersor.db` by default, via
-  `SLAGERSOR_DATABASE_URL`). No hand-edited JSON in production. `presets.yaml` is
-  code-reviewed configuration in git. The console and CLI are the editing front ends;
-  both write through `collector/service.py`.
+  `SLAGERSOR_DATABASE_URL`), or the switched database selected in the console/CLI. No
+  hand-edited JSON in production. `presets.yaml` is code-reviewed configuration in git.
+  The console and CLI are the editing front ends; both write through
+  `collector/service.py`.
+- **Database switching:** databases can live at a SQLite path/URL or as registry names
+  under `data/databases/<name>.db`. `data/active_database.json` persists the console
+  selection; switching runs migrations + genre seeding and swaps the engine (the web API
+  returns `409` while background jobs are active). CLI: `--database NAME|PATH|URL`,
+  `db list`, `db use NAME`. The web database picker also accepts a new plain name and
+  creates/migrates it.
+- **Global song database:** `data/global_songs.db` is a shared SQLite index keyed by
+  normalized title/artist plus Deezer id, ISRC and MusicBrainz recording id, storing
+  cached Deezer metadata, cached raw JSON, genres, automatic evidence, enrichment time
+  and per-database/chart-source presence. `enrich_song` consults/updates it;
+  `--refresh` / `refresh=true` bypasses the cache. It is an operational cache/index, not
+  a replacement for each catalog database.
 - **Migrations:** Alembic. `slagersor-collect db upgrade` (or `alembic upgrade head`)
   creates/updates the schema and seeds the genre vocabulary; `slagersor-web` also runs
   migrations and the genre seed at startup. Collector and server import the same models.
@@ -426,6 +493,19 @@ Console script `slagersor-collect` (Typer). Every command supports `--help`, use
 | `set-tags <song_id>` | `--title`, `--artist`, `--scope`, `--genres a,b` (replaces), `--active/--inactive`, `--note`; audit; does not lock the year. |
 | `unlock <song_id>` | Clear `year_locked` and re-resolve status/year from evidence; audit. |
 | `export` | `--format csv|json`, `--out PATH` (default stdout): catalog snapshot for review/backup. |
+| `db list` / `db use NAME` | List databases with counts and active marker; select the active database (migrates/seeds). `db upgrade` runs migrations + genre seed for `--database`. |
+| `charts scrape` | Dry-run scrape selected chart sources/years and print coverage/missing years (no DB writes): `--source all|radio|tancdal|KEY` (comma-separated), `--years e.g. 2004-2025`, `--refresh`, `--json`. |
+| `charts import` | Scrape and import chart rows through Deezer/catalog pipeline: same source/year options plus `--scope`, `--genres`, `--retry-missing/--no-retry-missing`, `--refresh`; reports missing years and warnings. |
+| `lists files` | Show the recognised repository local list files (billboard, de, uk, hungarian), existence and size. |
+| `lists import [FILES...]` | Import local JSON/TXT lists (keys, filenames or paths; default all existing) idempotently, merging duplicates, preserving ranks and reporting coverage/missing/skipped rows; options `--scope`, `--genres a,b`, `--enrich/--no-enrich`, `--retry-missing/--no-retry-missing`, `--refresh`. |
+| `global stats` | Show global song DB path, song/enriched/Deezer counts, statuses, key counts, per-database/chart-source presence and recent checks. |
+| `global sync` | Register every song of the current database in the global song DB (`--database` selects the catalog). |
+| `global check` | Offline check of the current database against the global index: local songs/keys, matches, missing examples, local duplicate groups, chart entries/sources/statuses; optionally records the check summary. |
+
+Every command accepts the global `--database NAME|PATH|URL` option (env
+`SLAGERSOR_DATABASE`); chart/list/global/db commands also support `--database` on the
+subcommand. `--database billboard`, for example, resolves to
+`data/databases/billboard.db` and migrates/seeds it on first use.
 
 Example session:
 
@@ -444,6 +524,11 @@ slagersor-collect set-year 42 1979 --status corroborated \
   --note "hu.wikipedia lists 1979 single; release group agrees" \
   --source-url "https://hu.wikipedia.org/wiki/..."
 slagersor-collect verify
+slagersor-collect --database billboard lists import billboard --scope intl --enrich
+slagersor-collect --database uk lists import uk --scope intl --enrich
+slagersor-collect --database hungarian lists import hungarian --enrich
+slagersor-collect --database billboard global check
+slagersor-collect global stats
 slagersor-web                               # http://127.0.0.1:8765
 ```
 
@@ -608,10 +693,21 @@ presets:
 - [x] Collection console serves the catalog, streams Deezer previews, exposes manual
       override, unlock, metadata/genre edits, bulk operations, discovery/enrichment jobs,
       discovery-run history and CSV export.
-- [x] Fixture tests (54 tests) cover normalisation, version tags, matching gates, MB
+- [x] Fixture tests cover normalisation, version tags, matching gates, MB
       earliest-date selection, Wikidata agreement/disagreement/absence, manual lock,
-      legacy import idempotency, HTTP retries/cache/audio check, service/API/jobs, and
-      never touch the live network.
+      legacy import idempotency, HTTP retries/cache/audio check, service/API/jobs,
+      chart scrapers/parsers and local list loaders/sanitizers, database switching,
+      chart import idempotency/placeholders/global cache, global song DB dedupe/cache
+      reuse/check/sync, and local import API/jobs; they never touch the live network.
+- [x] Chart/local-list pipeline: `slagerlistak` 2004+, Táncdalfesztivál finalists,
+      Billboard/DE/UK/Hungarian local files import with ranks/coverage/missing-year and
+      skipped-block/rejection reports; chart rows create/update `chart_entries`, feed
+      Deezer preview matching and enrichment, dedupe across databases through the
+      global song database, and keep placeholder rows retryable.
+- [x] Local import + global DB console/API: database picker/switching, chart source
+      coverage display, local list import card (files, scope, genres, enrich/retry/refresh),
+      global DB stats/sync/check card, job kinds `charts_import`, `local_import`,
+      `global_sync`, bilingual labels and tests.
 - [ ] Seed run produces the initial target (≥ 100 HU + ≥ 100 international playable
       songs) or a documented report of why a preset yielded fewer, with every playable
       song's year backed by MusicBrainz evidence (Wikidata corroboration where available).

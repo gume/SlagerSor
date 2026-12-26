@@ -11,15 +11,23 @@ from rich.console import Console
 from rich.table import Table
 from sqlalchemy import select
 
+from .. import databases, global_store
 from ..config import ROOT_DIR, get_settings
-from ..db import configure_engine, get_session_factory, session_scope
+from ..db import configure_engine, default_database_url, get_session_factory, run_migrations, session_scope
 from ..models import SCOPES, YEAR_STATUSES, Song
-from . import service
+from . import chart_import, charts, local_lists, service
+from .charts import ChartSourceClient
 from .service import Collector
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 db_app = typer.Typer(no_args_is_help=True)
+charts_app = typer.Typer(no_args_is_help=True)
+lists_app = typer.Typer(no_args_is_help=True)
+global_app = typer.Typer(no_args_is_help=True)
 app.add_typer(db_app, name="db")
+app.add_typer(charts_app, name="charts")
+app.add_typer(lists_app, name="lists")
+app.add_typer(global_app, name="global")
 console = Console()
 
 PRESETS_PATH = Path(__file__).with_name("presets.yaml")
@@ -36,25 +44,534 @@ def _load_presets() -> dict[str, Any]:
     return dict(data.get("presets") or {})
 
 
-def _run_migrations() -> None:
-    from alembic import command
-    from alembic.config import Config
+def _run_migrations(url: str | None = None) -> None:
+    run_migrations(url)
 
-    backend_dir = Path(__file__).resolve().parents[2]
-    cfg = Config(str(backend_dir / "alembic.ini"))
-    cfg.set_main_option("script_location", str(backend_dir / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
-    command.upgrade(cfg, "head")
+
+def _resolve_cli_database(ctx: typer.Context | None, value: str | None = None) -> str:
+    """Resolve --database from the command or global callback option."""
+    raw = value
+    if raw is None and ctx is not None and isinstance(ctx.obj, dict):
+        raw = ctx.obj.get("database")
+    if raw is None:
+        return default_database_url()
+    try:
+        return databases.resolve_database(raw)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/]")
+        raise typer.Exit(1) from exc
+
+
+def _prepare_database(ctx: typer.Context | None, value: str | None = None) -> str:
+    url = _resolve_cli_database(ctx, value)
+    path = url[len("sqlite:///") :] if url.startswith("sqlite:///") else None
+    if path and path != ":memory:":
+        Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+    run_migrations(url)
+    configure_engine(url)
+    with session_scope() as session:
+        service.seed_genres(session)
+    if ctx is not None:
+        ctx.ensure_object(dict)
+        ctx.obj["database"] = url
+    return url
+
+
+@app.callback()
+def main_callback(
+    ctx: typer.Context,
+    database: str | None = typer.Option(
+        None,
+        "--database",
+        "-d",
+        envvar="SLAGERSOR_DATABASE",
+        help="Database name under data/databases/, SQLite path, or URL",
+    ),
+) -> None:
+    """SlágerSor catalog collector CLI."""
+    ctx.ensure_object(dict)
+    ctx.obj["database"] = database
+    if database:
+        url = _resolve_cli_database(ctx, database)
+        ctx.obj["database"] = url
+        configure_engine(url)
 
 
 @db_app.command("upgrade")
-def db_upgrade() -> None:
+def db_upgrade(
+    ctx: typer.Context,
+    database: str | None = typer.Option(None, "--database", "-d", help="Override database name/path/URL"),
+) -> None:
     """Create/upgrade the SQLite schema with Alembic, then seed genres."""
-    _run_migrations()
-    configure_engine()
+    url = _prepare_database(ctx, database)
+    console.print(f"[green]Database ready:[/] {url}")
+
+
+@db_app.command("list")
+def db_list() -> None:
+    """List known databases and show the active selection."""
+    payload = databases.databases_payload()
+    table = Table(title=f"Databases ({payload['directory']})")
+    table.add_column("Active")
+    table.add_column("Name")
+    table.add_column("Songs", justify="right")
+    table.add_column("Charts", justify="right")
+    table.add_column("Path")
+    for item in payload["items"]:
+        table.add_row(
+            "*" if item.get("active") else "",
+            item["name"],
+            str(item.get("song_count") if item.get("song_count") is not None else "—"),
+            str(item.get("chart_entry_count") if item.get("chart_entry_count") is not None else "—"),
+            item.get("path") or item["url"],
+        )
+    console.print(table)
+
+
+@db_app.command("use")
+def db_use(
+    name: str = typer.Argument(..., help="Database name, path or URL"),
+    migrate: bool = typer.Option(True, help="Run migrations on the selected database"),
+) -> None:
+    """Select the active database for the web console and CLI."""
+    try:
+        info = databases.activate_database(name, migrate=migrate)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/]")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]Active database:[/] {info['name']} ({info['url']})")
+
+
+CHART_SOURCE_ALIASES = {
+    "all": list(charts.CHART_SOURCES),
+    "radio": [charts.SLAGERLISTAK_SOURCE],
+    "slagerlistak": [charts.SLAGERLISTAK_SOURCE],
+    "tancdal": [charts.TANCDAL_SOURCE],
+    "tanckdal": [charts.TANCDAL_SOURCE],
+    "wikipedia": [charts.TANCDAL_SOURCE],
+}
+
+
+def _parse_chart_sources(value: str | None) -> list[str]:
+    if not value or not value.strip() or value.strip().lower() == "all":
+        return list(charts.CHART_SOURCES)
+    selected: list[str] = []
+    for part in value.split(","):
+        token = part.strip().lower()
+        if not token:
+            continue
+        if token in CHART_SOURCE_ALIASES:
+            selected.extend(CHART_SOURCE_ALIASES[token])
+        elif token in charts.CHART_SOURCES:
+            selected.append(token)
+        else:
+            console.print(f"[red]Unknown chart source:[/] {part}")
+            raise typer.Exit(1)
+    if not selected:
+        console.print("[red]No chart sources selected.[/]")
+        raise typer.Exit(1)
+    return list(dict.fromkeys(selected))
+
+
+def _parse_years(value: str | None) -> list[int]:
+    if not value or not value.strip():
+        return list(range(charts.CHART_MIN_YEAR, charts.CHART_MAX_YEAR + 1))
+    years: set[int] = set()
+    for part in value.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            if "-" in token:
+                start_text, end_text = token.split("-", 1)
+                start, end = int(start_text), int(end_text)
+                if start > end:
+                    start, end = end, start
+                for year in range(start, end + 1):
+                    if year < charts.CHART_MIN_YEAR or year > charts.CHART_MAX_YEAR:
+                        raise ValueError
+                    years.add(year)
+            else:
+                year = int(token)
+                if year < charts.CHART_MIN_YEAR or year > charts.CHART_MAX_YEAR:
+                    raise ValueError
+                years.add(year)
+        except ValueError as exc:
+            console.print(
+                f"[red]Invalid year/range:[/] {token} (use {charts.CHART_MIN_YEAR}–{charts.CHART_MAX_YEAR})"
+            )
+            raise typer.Exit(1) from exc
+    if not years:
+        console.print("[red]No years selected.[/]")
+        raise typer.Exit(1)
+    return sorted(years)
+
+
+def _print_coverage(coverage: dict[str, Any]) -> None:
+    table = Table(title="Chart coverage")
+    table.add_column("Source")
+    table.add_column("Fetched years")
+    table.add_column("Missing years")
+    table.add_column("Entries", justify="right")
+    for source, info in coverage["sources"].items():
+        fetched = _compact_years(info.get("fetched_years") or [])
+        missing = _compact_years(info.get("missing_years") or [])
+        table.add_row(source, fetched or "—", missing or "—", str(info.get("entry_count", 0)))
+        for error in info.get("errors") or []:
+            console.print(f"  [yellow]{source} error:[/] {error}")
+    console.print(table)
+    missing_all = coverage.get("missing_years") or []
+    console.print(
+        f"[yellow]Missing years:[/] {_compact_years(missing_all) or 'none'}\n"
+        f"{coverage.get('note', '')}"
+    )
+
+
+def _compact_years(years: list[int]) -> str:
+    years = sorted({int(year) for year in years})
+    if not years:
+        return ""
+    ranges: list[str] = []
+    start = prev = years[0]
+    for year in years[1:]:
+        if year == prev + 1:
+            prev = year
+            continue
+        ranges.append(f"{start}-{prev}" if start != prev else str(start))
+        start = prev = year
+    ranges.append(f"{start}-{prev}" if start != prev else str(start))
+    return ", ".join(ranges)
+
+
+@charts_app.command("scrape")
+def charts_scrape_cmd(
+    source: str = typer.Option("all", "--source", "-s", help="all, radio, tancdal or comma-separated"),
+    years: str | None = typer.Option(None, "--years", "-y", help="e.g. 2004-2025 or 1966,1977,2024"),
+    refresh: bool = typer.Option(False, help="Bypass HTTP cache"),
+    json_out: bool = typer.Option(False, "--json", help="Print JSON result instead of tables"),
+) -> None:
+    """Scrape chart sources and report coverage/missing years (no database writes)."""
+    sources = _parse_chart_sources(source)
+    selected_years = _parse_years(years)
+    with ChartSourceClient() as client:
+        result = charts.scrape_charts(
+            client,
+            sources=sources,
+            years=selected_years,
+            refresh=refresh,
+            progress=lambda done, total, message: console.print(
+                f"  [{done}/{total}] {message}", highlight=False
+            ),
+        )
+    if json_out:
+        payload = {
+            "coverage": result["coverage"],
+            "entry_count": len(result["rows"]),
+            "rows": [row.as_dict() for row in result["rows"]],
+        }
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    else:
+        _print_coverage(result["coverage"])
+        console.print(f"[green]Scraped rows:[/] {len(result['rows'])} (dry run, not imported)")
+
+
+@charts_app.command("import")
+def charts_import_cmd(
+    ctx: typer.Context,
+    source: str = typer.Option("all", "--source", "-s", help="all, radio, tancdal or comma-separated"),
+    years: str | None = typer.Option(None, "--years", "-y", help="e.g. 2004-2025 or 1966,1977,2024"),
+    scope: str = typer.Option("hu", help="Scope for new songs: hu or intl"),
+    genres: str = typer.Option(
+        ",".join(chart_import.DEFAULT_CHART_GENRES),
+        help="Comma-separated default genres for new songs",
+    ),
+    refresh: bool = typer.Option(False, help="Bypass HTTP cache"),
+    retry_missing: bool = typer.Option(
+        True,
+        "--retry-missing/--no-retry-missing",
+        help="Retry Deezer matching for entries that still lack a preview track",
+    ),
+    database: str | None = typer.Option(None, "--database", "-d", help="Override database name/path/URL"),
+) -> None:
+    """Scrape charts and import them idempotently through the catalog pipeline."""
+    url = _prepare_database(ctx, database)
+    sources = _parse_chart_sources(source)
+    selected_years = _parse_years(years)
+    console.print(f"Database: [bold]{url}[/]")
+    with ChartSourceClient() as source_client:
+        try:
+            scraped = charts.scrape_charts(
+                source_client,
+                sources=sources,
+                years=selected_years,
+                refresh=refresh,
+                progress=lambda done, total, message: console.print(
+                    f"  scrape [{done}/{total}] {message}", highlight=False
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            console.print(f"[red]Chart scrape failed:[/] {exc}")
+            raise typer.Exit(1) from exc
+    coverage = scraped["coverage"]
+    _print_coverage(coverage)
+    rows = scraped["rows"]
+    if not rows:
+        console.print("[yellow]No chart rows scraped; nothing imported.[/]")
+        return
+    summary: dict[str, Any]
+    with Collector() as collector, session_scope() as session:
+        summary = chart_import.import_chart_rows(
+            session,
+            collector,
+            rows,
+            scope=scope,
+            genres=_split_list(genres),
+            retry_missing=retry_missing,
+            refresh=refresh,
+            database_name=databases._default_name(url, get_settings()),
+            progress=lambda done, total, message: (
+                console.print(f"  import {message}", highlight=False)
+                if done == total or done % 25 == 0
+                else None
+            ),
+        )
+    console.print(f"[green]{summary['message']}[/]")
+    for warning in summary.get("warnings") or []:
+        console.print(f"  [yellow]warning:[/] {warning}")
+    console.print(
+        "Next: run `slagersor-collect enrich` (or the console Verify card) to resolve years "
+        "via MusicBrainz/Wikidata from the attached Deezer tracks."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Local list files + global song database
+
+
+def _database_label(url: str) -> str:
+    return databases._default_name(url, get_settings())
+
+
+def _render_local_file_report(file_report: dict[str, Any]) -> None:
+    report = file_report.get("report") or {}
+    summary = file_report.get("import") or {}
+    console.print(
+        f"[bold]{file_report.get('filename')}[/] ({file_report.get('kind')}, "
+        f"scope={file_report.get('scope')}): "
+        f"read {report.get('rows_read', 0)}, valid {report.get('valid_rows', 0)}, "
+        f"invalid {report.get('invalid_rows', 0)}, "
+        f"duplicates merged {report.get('duplicates_removed', 0)}"
+    )
+    if report.get("rejected"):
+        console.print(f"  [red]Rejected:[/] {report.get('reason')}")
+    if report.get("conflicting_songs"):
+        console.print(
+            f"  [yellow]Conflicting years:[/] {report['conflicting_songs']} songs "
+            "(all years kept as chart entries)"
+        )
+    coverage = report.get("coverage") or {}
+    for source, info in (coverage.get("sources") or {}).items():
+        missing = _compact_years(info.get("missing_years") or [])
+        console.print(
+            f"  {source}: {info.get('entry_count', 0)} entries, "
+            f"years {_compact_years(info.get('fetched_years') or []) or '—'}, "
+            f"missing {missing or 'none'}"
+        )
+    for error in coverage.get("errors") or []:
+        console.print(f"  [yellow]{error}[/]")
+    for example in (report.get("invalid_examples") or [])[:3]:
+        console.print(f"  [dim]invalid example: {example}[/]")
+    if summary.get("entries_total"):
+        console.print(f"  import: {summary.get('message')}")
+    for warning in (summary.get("warnings") or [])[:5]:
+        console.print(f"  [yellow]warning:[/] {warning}")
+
+
+@lists_app.command("files")
+def lists_files_cmd() -> None:
+    """List local chart/list files recognised in the repository root."""
+    table = Table(title=f"Local list files ({ROOT_DIR})")
+    table.add_column("Key")
+    table.add_column("Filename")
+    table.add_column("Exists")
+    table.add_column("Bytes", justify="right")
+    for spec in local_lists.available_local_files():
+        table.add_row(
+            spec["key"],
+            spec["filename"],
+            "yes" if spec["exists"] else "no",
+            str(spec["size_bytes"]),
+        )
+    console.print(table)
+
+
+@lists_app.command("import")
+def lists_import_cmd(
+    ctx: typer.Context,
+    files: list[str] | None = typer.Argument(
+        None, help="Local files or keys (billboard, de, uk, hungarian); default: all existing"
+    ),
+    scope: str | None = typer.Option(None, help="Override scope: hu or intl (default per file)"),
+    genres: str = typer.Option(
+        ",".join(chart_import.DEFAULT_CHART_GENRES),
+        help="Comma-separated default genres for new songs",
+    ),
+    refresh: bool = typer.Option(False, help="Bypass HTTP/global cache"),
+    retry_missing: bool = typer.Option(
+        True,
+        "--retry-missing/--no-retry-missing",
+        help="Retry Deezer matching for entries that still lack a preview track",
+    ),
+    enrich: bool = typer.Option(
+        False, "--enrich/--no-enrich", help="Run MusicBrainz/Wikidata enrichment after import"
+    ),
+    database: str | None = typer.Option(None, "--database", "-d", help="Override database name/path/URL"),
+) -> None:
+    """Import local JSON/TXT chart lists idempotently and enrich through the pipeline."""
+    url = _prepare_database(ctx, database)
+    paths: list[Path] = []
+    if files:
+        for value in files:
+            try:
+                paths.append(local_lists.resolve_local_file(value, allow_path=True))
+            except ValueError as exc:
+                console.print(f"[red]{exc}[/]")
+                raise typer.Exit(1) from exc
+    else:
+        for spec in local_lists.available_local_files():
+            if spec["exists"]:
+                paths.append(Path(spec["path"]))
+    if not paths:
+        console.print("[red]No local list files found.[/]")
+        raise typer.Exit(1)
+    console.print(f"Database: [bold]{url}[/]")
+    with Collector() as collector, session_scope() as session:
+        result = local_lists.import_local_lists(
+            session,
+            collector,
+            paths,
+            scope=scope,
+            genres=_split_list(genres),
+            refresh=refresh,
+            retry_missing=retry_missing,
+            enrich=enrich,
+            database_name=_database_label(url),
+            progress=lambda done, total, message: console.print(
+                f"  [{done}/{total}] {message}", highlight=False
+            ),
+        )
+    for file_report in result["files"]:
+        _render_local_file_report(file_report)
+    if result.get("enrich"):
+        enrichment = result["enrich"]
+        console.print(
+            f"[green]Enrichment:[/] processed {enrichment['processed']} songs "
+            + ", ".join(
+                f"{key}={value}" for key, value in sorted(enrichment["summary"].items())
+            )
+        )
+        for warning in (enrichment.get("warnings") or [])[:10]:
+            console.print(f"  [yellow]warning:[/] {warning}")
+    console.print(f"[green]{result['message']}[/]")
+
+
+@global_app.command("stats")
+def global_stats_cmd() -> None:
+    """Show the shared global song database summary."""
+    payload = global_store.stats()
+    table = Table(title=f"Global song database ({payload['path']})")
+    table.add_column("Metric")
+    table.add_column("Value")
+    for key in ("total_songs", "enriched_songs", "songs_with_deezer"):
+        table.add_row(key, str(payload.get(key, 0)))
+    table.add_row("statuses", json.dumps(payload.get("statuses") or {}, ensure_ascii=False))
+    table.add_row("keys", json.dumps(payload.get("key_counts") or {}, ensure_ascii=False))
+    console.print(table)
+    if payload.get("sources"):
+        source_table = Table(title="Sources per database")
+        source_table.add_column("Database")
+        source_table.add_column("Chart source")
+        source_table.add_column("Songs", justify="right")
+        for item in payload["sources"]:
+            source_table.add_row(
+                item["database"],
+                item.get("chart_source") or "—",
+                str(item["songs"]),
+            )
+        console.print(source_table)
+
+
+@global_app.command("sync")
+def global_sync_cmd(
+    ctx: typer.Context,
+    database: str | None = typer.Option(None, "--database", "-d", help="Override database name/path/URL"),
+) -> None:
+    """Register every song of a local database in the global song database."""
+    url = _prepare_database(ctx, database)
+    label = _database_label(url)
     with session_scope() as session:
-        service.seed_genres(session)
-    console.print(f"[green]Database ready:[/] {get_settings().database_url}")
+        songs = list(session.scalars(select(Song).order_by(Song.id)).all())
+        result = global_store.record_many_songs(session, songs, database=label)
+    console.print(
+        f"[green]Global sync:[/] {result['recorded']} songs from [bold]{label}[/]"
+        + (f", {result['failed']} failed" if result["failed"] else "")
+    )
+
+
+@global_app.command("check")
+def global_check_cmd(
+    ctx: typer.Context,
+    database: str | None = typer.Option(None, "--database", "-d", help="Override database name/path/URL"),
+) -> None:
+    """Check local duplicates and global-DB coverage for a database (no network)."""
+    url = _prepare_database(ctx, database)
+    label = _database_label(url)
+    with session_scope() as session:
+        report = global_store.check_database(session, database=label)
+    table = Table(title=f"Local check: {report['database']} against global song DB")
+    table.add_column("Metric")
+    table.add_column("Value", justify="right")
+    for key in (
+        "local_songs",
+        "unique_song_keys",
+        "matched_global",
+        "missing_from_global",
+        "global_enriched_matches",
+        "local_duplicate_groups",
+        "chart_entries",
+    ):
+        table.add_row(key, str(report.get(key, 0)))
+    console.print(table)
+    if report.get("chart_sources"):
+        console.print(
+            "Chart sources: "
+            + ", ".join(
+                f"{source}={count}" for source, count in sorted(report["chart_sources"].items())
+            )
+        )
+    if report.get("local_duplicates"):
+        dup_table = Table(title="Local duplicate songs")
+        dup_table.add_column("Key")
+        dup_table.add_column("Song IDs")
+        dup_table.add_column("Labels")
+        for group in report["local_duplicates"]:
+            dup_table.add_row(
+                group["key"],
+                ", ".join(str(item) for item in group["song_ids"]),
+                " | ".join(group["labels"]),
+            )
+        console.print(dup_table)
+    if report.get("missing_from_global"):
+        console.print(
+            f"[yellow]Missing from global DB:[/] {report['missing_from_global']} "
+            "(run `slagersor-collect global sync` to register existing local songs)"
+        )
+        for item in report.get("missing_examples") or []:
+            console.print(
+                f"  {item['song_id']}: {item['artist']} — {item['title']} "
+                f"(deezer={item.get('deezer_id')})"
+            )
+    console.print(f"[green]Global check written:[/] {label}")
 
 
 @app.command("import-legacy")

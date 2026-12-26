@@ -101,6 +101,12 @@ class Song(Base):
         order_by="YearEvidence.id",
         lazy="selectin",
     )
+    chart_entries: Mapped[list["ChartEntry"]] = relationship(
+        back_populates="song",
+        cascade="all, delete-orphan",
+        order_by="ChartEntry.id",
+        lazy="selectin",
+    )
 
     @property
     def preferred_track(self) -> "ExternalTrack | None":
@@ -178,6 +184,40 @@ class YearEvidence(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     song: Mapped[Song] = relationship(back_populates="evidence")
+
+
+class ChartEntry(Base):
+    """A scraped year-end chart / festival placement for a song.
+
+    Chart rows are source data for the catalog: they are never overwritten by
+    MusicBrainz enrichment and a song may hold entries from several charts.
+    """
+
+    __tablename__ = "chart_entries"
+    __table_args__ = (
+        UniqueConstraint("chart_source", "external_key", name="uq_chart_entry_source_key"),
+        Index("ix_chart_entries_year_source", "chart_year", "chart_source"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    song_id: Mapped[int] = mapped_column(
+        ForeignKey("songs.id", ondelete="CASCADE"), index=True
+    )
+    chart_source: Mapped[str] = mapped_column(String(48), index=True)
+    chart_name: Mapped[str] = mapped_column(String(300))
+    chart_year: Mapped[int] = mapped_column(Integer, index=True)
+    category: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    placement_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    weeks_on_chart: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    peak_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_key: Mapped[str] = mapped_column(String(400))
+    raw: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    song: Mapped[Song] = relationship(back_populates="chart_entries")
 
 
 class AdminAudit(Base):

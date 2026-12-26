@@ -1563,3 +1563,92 @@ a {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Database picker & chart import ---------- */
+
+.db-picker select {
+  min-height: 36px;
+  max-width: 210px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.db-picker select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.chart-card {
+  display: grid;
+  gap: 4px;
+}
+
+.chart-sources {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.chart-card .field-row {
+  margin-top: 4px;
+}
+
+.chart-card .check {
+  margin-top: 6px;
+  align-items: flex-start;
+}
+
+.chart-card .check input {
+  margin-top: 2px;
+  flex: none;
+}
+
+.chart-summary {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 0.79rem;
+  color: var(--muted);
+}
+
+.chart-summary-row {
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.charts-list {
+  display: grid;
+  gap: 8px;
+}
+
+.chart-row {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-2);
+  padding: 9px 11px;
+  display: grid;
+  gap: 3px;
+  font-size: 0.82rem;
+  min-width: 0;
+}
+
+.chart-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.chart-meta {
+  color: var(--muted);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,17 @@
+== II. Egri Táncdalfesztivál (1993) ==
+=== A versenydalok ===
+{| class="wikitable"
+!Előadó
+!Dal
+|-
+|Valaki
+|Valami
+|}
+=== Díjazottak ===
+{| class="wikitable"
+!Díj
+!Előadó
+|-
+|Nagydíj
+|Valaki
+|}

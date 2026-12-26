@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
@@ -38,10 +39,20 @@ def _make_engine(url: str) -> Engine:
     return engine
 
 
+def default_database_url() -> str:
+    """Resolve the active database URL (persisted console selection or env)."""
+    try:
+        from .databases import effective_database_url
+
+        return effective_database_url(get_settings())
+    except Exception:  # noqa: BLE001 - never block engine setup on selection state
+        return get_settings().database_url
+
+
 def configure_engine(url: str | None = None) -> Engine:
     """Create (or reuse) the engine for a database URL. Mainly used by tests."""
     global _engine, _session_factory, _configured_url
-    target = url or get_settings().database_url
+    target = url or default_database_url()
     if _engine is not None and target == _configured_url:
         return _engine
     if _engine is not None:
@@ -56,6 +67,11 @@ def get_engine() -> Engine:
     if _engine is None:
         return configure_engine()
     return _engine
+
+
+def current_database_url() -> str:
+    """URL of the currently configured engine (or the active default)."""
+    return _configured_url or default_database_url()
 
 
 def get_session_factory() -> sessionmaker[Session]:
@@ -76,6 +92,33 @@ def session_scope() -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+def run_migrations(url: str | None = None) -> None:
+    """Run Alembic migrations to head against a specific database URL."""
+    from alembic import command
+    from alembic.config import Config
+
+    target = url or default_database_url()
+    backend_dir = Path(__file__).resolve().parents[1]
+    cfg = Config(str(backend_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend_dir / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", target.replace("%", "%%"))
+    cfg.attributes["database_url"] = target
+    command.upgrade(cfg, "head")
+
+
+def database_path(url: str | None = None) -> Path | None:
+    """Return the local file path for a SQLite URL, or None for other backends."""
+    target = url or get_settings().database_url
+    if not target.startswith("sqlite:///"):
+        return None
+    raw = target[len("sqlite:///") :]
+    if not raw or raw == ":memory:":
+        return None
+    if raw.startswith("/"):
+        return Path("/" + raw.lstrip("/"))
+    return Path(raw)
 
 
 def reset_engine() -> None:

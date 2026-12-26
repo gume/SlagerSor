@@ -20,6 +20,10 @@
       </div>
     </div>
     <div class="top-actions">
+      <label class="db-picker">
+        <span class="sr-only" data-i18n="database">Database</span>
+        <select id="db-select" aria-label="Database"></select>
+      </label>
       <button id="lang-toggle" class="btn ghost" type="button" aria-label="Switch language">HU</button>
       <a class="btn ghost" href="/api/export.csv" download data-i18n="exportCsv">Export CSV</a>
       <button id="refresh-all" class="btn ghost" type="button">↻ <span data-i18n="refresh">Refresh</span></button>
@@ -121,6 +125,103 @@
       </section>
 
       <div class="side-stack">
+        <section class="card chart-card" aria-labelledby="chart-title">
+          <div class="card-head">
+            <h2 id="chart-title" data-i18n="chartTitle">Year-end charts</h2>
+            <p class="hint" data-i18n="chartHint">Import Rádiós Top 100 year-end charts (2004+) and Táncdalfesztivál finalists, with missing years reported.</p>
+          </div>
+          <div class="chart-sources" id="chart-sources">
+            <label class="check">
+              <input type="checkbox" id="chart-src-radio" value="slagerlistak_radio" checked>
+              <span data-i18n="chartSrcRadio">Rádiós Top 100 (slagerlistak.hu)</span>
+            </label>
+            <label class="check">
+              <input type="checkbox" id="chart-src-tancdal" value="tancdalfesztival" checked>
+              <span data-i18n="chartSrcTancdal">Táncdalfesztivál finalists (Wikipedia)</span>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="chartFromYear">From year</span>
+              <input id="chart-year-from" type="number" min="1965" max="2026" value="1965" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span data-i18n="chartToYear">To year</span>
+              <input id="chart-year-to" type="number" min="1965" max="2026" value="2026" inputmode="numeric">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="scope">Scope</span>
+              <select id="chart-scope"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="chartGenre">Default genre</span>
+              <select id="chart-genre"></select>
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="chart-refresh">
+            <span data-i18n="bypassCache">Bypass HTTP cache</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="chart-retry-missing" checked>
+            <span data-i18n="chartRetryMissing">Retry Deezer matching for entries still missing a track</span>
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn primary" id="chart-import-btn" data-i18n="chartImportBtn">Scrape &amp; import charts</button>
+          </div>
+          <div id="chart-summary" class="chart-summary"></div>
+        </section>
+
+        <section class="card chart-card" aria-labelledby="local-title">
+          <div class="card-head">
+            <h2 id="local-title" data-i18n="localTitle">Local chart lists</h2>
+            <p class="hint" data-i18n="localHint">Import the repository JSON/TXT lists (Billboard, DE, UK, Hungarian) with ranks, duplicate merging and optional enrichment.</p>
+          </div>
+          <div class="chart-sources" id="local-files">
+            <p class="hint" data-i18n="localNoFiles">No local list files found.</p>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="scope">Scope</span>
+              <select id="local-scope"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="chartGenre">Default genre</span>
+              <select id="local-genre"></select>
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="local-enrich" checked>
+            <span data-i18n="localEnrich">Enrich imported songs (reuses the global song database cache)</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="local-retry-missing" checked>
+            <span data-i18n="chartRetryMissing">Retry Deezer matching for entries still missing a track</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="local-refresh">
+            <span data-i18n="bypassCache">Bypass HTTP cache</span>
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn primary" id="local-import-btn" data-i18n="localImportBtn">Import local lists</button>
+          </div>
+          <div id="local-summary" class="chart-summary"></div>
+        </section>
+
+        <section class="card chart-card" aria-labelledby="global-title">
+          <div class="card-head">
+            <h2 id="global-title" data-i18n="globalTitle">Global song database</h2>
+            <p class="hint" data-i18n="globalHint">Shared deduplicated cache so each song is checked and enriched once across catalogs.</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn" id="global-sync-btn" data-i18n="globalSyncBtn">Sync current database</button>
+            <button type="button" class="btn primary" id="global-check-btn" data-i18n="globalCheckBtn">Check current database</button>
+          </div>
+          <div id="global-summary" class="chart-summary"></div>
+        </section>
+
         <section class="card" aria-labelledby="verify-title">
           <div class="card-head">
             <h2 id="verify-title" data-i18n="verifyTitle">Verify years</h2>

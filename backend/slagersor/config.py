@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     deezer_base_url: str = "https://api.deezer.com"
     musicbrainz_base_url: str = "https://musicbrainz.org/ws/2"
     wikidata_endpoint: str = "https://query.wikidata.org/sparql"
+    slagerlistak_base_url: str = "https://slagerlistak.hu"
+    wikipedia_api_url: str = "https://hu.wikipedia.org/w/api.php"
 
     request_timeout_s: float = 20.0
 
@@ -39,6 +41,7 @@ class Settings(BaseSettings):
     deezer_min_interval_s: float = 0.15
     musicbrainz_min_interval_s: float = 1.1
     wikidata_min_interval_s: float = 1.1
+    chart_min_interval_s: float = 0.5
     http_max_retries: int = 7
 
 

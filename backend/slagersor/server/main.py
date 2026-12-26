@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
 
+from .. import databases, global_store
 from ..config import get_settings
 from ..db import session_scope
 from ..models import (
@@ -17,12 +18,13 @@ from ..models import (
     SCOPES,
     YEAR_STATUSES,
     AdminAudit,
+    ChartEntry,
     DiscoveryRun,
     ExternalTrack,
     Genre,
     Song,
 )
-from ..collector import service
+from ..collector import chart_import, charts, local_lists, service
 from ..collector.http import ProviderError
 from ..collector.service import Collector
 from .jobs import job_manager, load_presets
@@ -76,6 +78,26 @@ def _evidence_dict(item: Any) -> dict[str, Any]:
     }
 
 
+def _chart_dict(item: ChartEntry) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "song_id": item.song_id,
+        "source": item.chart_source,
+        "chart_name": item.chart_name,
+        "chart_year": item.chart_year,
+        "category": item.category,
+        "rank": item.rank,
+        "placement_label": item.placement_label,
+        "weeks_on_chart": item.weeks_on_chart,
+        "peak_rank": item.peak_rank,
+        "source_url": item.source_url,
+        "external_key": item.external_key,
+        "raw": item.raw,
+        "created_at": _iso(item.created_at),
+        "updated_at": _iso(item.updated_at),
+    }
+
+
 def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
     track = song.preferred_track
     data: dict[str, Any] = {
@@ -107,6 +129,7 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
             else None
         ),
         "evidence_count": len(song.evidence),
+        "chart_count": len(song.chart_entries),
         "created_at": _iso(song.created_at),
         "updated_at": _iso(song.updated_at),
     }
@@ -114,6 +137,13 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
         audits = []
         data["tracks"] = [_track_dict(item) for item in song.external_tracks]
         data["evidence"] = [_evidence_dict(item) for item in song.evidence]
+        data["charts"] = [
+            _chart_dict(item)
+            for item in sorted(
+                song.chart_entries,
+                key=lambda entry: (entry.chart_year, entry.chart_source, entry.id),
+            )
+        ]
         data["audits"] = audits
     return data
 
@@ -249,6 +279,28 @@ class BulkRequest(BaseModel):
     song_ids: list[int] = Field(min_length=1)
     patch: SongPatch
     note: str | None = None
+
+
+class DatabaseSelectRequest(BaseModel):
+    database: str = Field(min_length=1, max_length=500)
+
+
+class ChartImportRequest(BaseModel):
+    sources: list[str] | None = None
+    years: list[int] | None = None
+    scope: Literal["hu", "intl"] = "hu"
+    genres: list[str] = Field(default_factory=lambda: ["pop"])
+    refresh: bool = False
+    retry_missing: bool = True
+
+
+class LocalImportRequest(BaseModel):
+    files: list[str] | None = None
+    scope: Literal["hu", "intl"] | None = None
+    genres: list[str] = Field(default_factory=lambda: ["pop"])
+    refresh: bool = False
+    retry_missing: bool = True
+    enrich: bool = True
 
 
 # ---------------------------------------------------------------------------
@@ -575,6 +627,200 @@ def create_app() -> FastAPI:
                 select(DiscoveryRun).order_by(DiscoveryRun.id.desc()).limit(limit)
             ).all()
             return {"items": [_run_dict(run) for run in runs]}
+
+    # -- databases ----------------------------------------------------------
+
+    @app.get("/api/databases")
+    def list_databases() -> dict[str, Any]:
+        return databases.databases_payload()
+
+    @app.post("/api/databases/select")
+    def select_database(body: DatabaseSelectRequest) -> dict[str, Any]:
+        if job_manager.active_count() > 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Wait for running background jobs to finish before switching databases.",
+            )
+        known_names = {
+            item["name"]
+            for item in databases.list_databases(include_counts=False)
+        }
+        if body.database not in known_names and not databases.is_valid_database_name(
+            body.database
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Invalid database name. Use a plain name (letters, digits, "
+                    "'.', '_' or '-') or choose one of the listed databases."
+                ),
+            )
+        try:
+            databases.activate_database(body.database)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - database file/migration errors
+            raise HTTPException(status_code=500, detail=f"Switch failed: {exc}") from exc
+        return databases.databases_payload()
+
+    # -- charts -------------------------------------------------------------
+
+    @app.get("/api/charts")
+    def charts_overview(limit: int = Query(default=50, ge=1, le=500)) -> dict[str, Any]:
+        with session_scope() as session:
+            grouped = session.execute(
+                select(
+                    ChartEntry.chart_source,
+                    ChartEntry.chart_year,
+                    func.count(ChartEntry.id),
+                ).group_by(ChartEntry.chart_source, ChartEntry.chart_year)
+            ).all()
+            years_by_source: dict[str, dict[int, int]] = {}
+            for source, year, count in grouped:
+                years_by_source.setdefault(source, {})[int(year)] = int(count)
+            source_items = []
+            for source in (*charts.CHART_SOURCES, *charts.LOCAL_SOURCES):
+                meta = charts.SOURCE_META.get(source, {})
+                start = int(meta.get("start_year", charts.CHART_MIN_YEAR))
+                end = int(meta.get("end_year", charts.CHART_MAX_YEAR))
+                present_map = years_by_source.get(source, {})
+                present = sorted(present_map)
+                missing = [year for year in range(start, end + 1) if year not in present_map]
+                source_items.append(
+                    {
+                        "source": source,
+                        "label_en": meta.get("label_en", source),
+                        "label_hu": meta.get("label_hu", source),
+                        "kind": meta.get("kind", "scraped"),
+                        "nominal": {"start": start, "end": end},
+                        "present_years": present,
+                        "missing_years": missing,
+                        "year_counts": {str(year): count for year, count in sorted(present_map.items())},
+                        "entry_count": sum(present_map.values()),
+                    }
+                )
+            total = int(session.scalar(select(func.count(ChartEntry.id))) or 0)
+            entries = session.scalars(
+                select(ChartEntry)
+                .order_by(ChartEntry.chart_year.desc(), ChartEntry.chart_source, ChartEntry.id)
+                .limit(limit)
+            ).all()
+            return {
+                "total": total,
+                "sources": source_items,
+                "entries": [
+                    {**_chart_dict(entry), "title": entry.song.title, "artist": entry.song.artist}
+                    for entry in entries
+                ],
+            }
+
+    @app.post("/api/charts/import")
+    def start_chart_import(body: ChartImportRequest) -> dict[str, Any]:
+        known = set(charts.CHART_SOURCES)
+        sources = list(charts.CHART_SOURCES) if body.sources is None else body.sources
+        aliases = {
+            "radio": charts.SLAGERLISTAK_SOURCE,
+            "slagerlistak": charts.SLAGERLISTAK_SOURCE,
+            "tancdal": charts.TANCDAL_SOURCE,
+            "wikipedia": charts.TANCDAL_SOURCE,
+        }
+        normalized: list[str] = []
+        for item in sources:
+            value = aliases.get(str(item).strip().lower(), str(item).strip())
+            if value not in known:
+                raise HTTPException(status_code=400, detail=f"Unknown chart source: {item}")
+            if value not in normalized:
+                normalized.append(value)
+        if not normalized:
+            raise HTTPException(status_code=400, detail="Choose at least one chart source")
+        if body.years is not None:
+            if not body.years:
+                raise HTTPException(status_code=400, detail="Choose at least one year")
+            invalid = [
+                year
+                for year in body.years
+                if year < charts.CHART_MIN_YEAR or year > charts.CHART_MAX_YEAR
+            ]
+            if invalid:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Years must be between {charts.CHART_MIN_YEAR} and {charts.CHART_MAX_YEAR}: {invalid}",
+                )
+            years = sorted(set(int(year) for year in body.years))
+        else:
+            years = list(range(charts.CHART_MIN_YEAR, charts.CHART_MAX_YEAR + 1))
+        params = {
+            "sources": normalized,
+            "years": years,
+            "scope": body.scope,
+            "genres": [str(item) for item in body.genres or [] if str(item).strip()],
+            "refresh": body.refresh,
+            "retry_missing": body.retry_missing,
+        }
+        return job_manager.enqueue("charts_import", params)
+
+    # -- local list files + global song database ---------------------------
+
+    @app.get("/api/lists")
+    def list_local_lists() -> dict[str, Any]:
+        return {"items": local_lists.available_local_files()}
+
+    @app.post("/api/lists/import")
+    def start_local_import(body: LocalImportRequest) -> dict[str, Any]:
+        available = local_lists.available_local_files()
+        by_key = {str(spec["key"]): spec for spec in available}
+        by_name = {str(spec["filename"]): spec for spec in available}
+        chosen: list[str] = []
+        if body.files:
+            for raw in body.files:
+                value = str(raw).strip()
+                spec = by_key.get(value) or by_name.get(value)
+                if spec is None:
+                    raise HTTPException(
+                        status_code=400, detail=f"Unknown local list file: {raw}"
+                    )
+                if not spec["exists"]:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Local list file is missing: {spec['filename']}",
+                    )
+                if spec["filename"] not in chosen:
+                    chosen.append(str(spec["filename"]))
+        else:
+            chosen = [
+                str(spec["filename"]) for spec in available if spec["exists"]
+            ]
+            if not chosen:
+                raise HTTPException(
+                    status_code=400, detail="No local list files found in the repository root."
+                )
+        params = {
+            "files": chosen,
+            "scope": body.scope,
+            "genres": [str(item) for item in body.genres or [] if str(item).strip()],
+            "refresh": body.refresh,
+            "retry_missing": body.retry_missing,
+            "enrich": body.enrich,
+        }
+        return job_manager.enqueue("local_import", params)
+
+    @app.get("/api/global")
+    def global_stats() -> dict[str, Any]:
+        return global_store.stats()
+
+    @app.post("/api/global/sync")
+    def start_global_sync() -> dict[str, Any]:
+        return job_manager.enqueue(
+            "global_sync", {"database": global_store.current_database_label()}
+        )
+
+    @app.post("/api/global/check")
+    def global_check() -> dict[str, Any]:
+        with session_scope() as session:
+            return global_store.check_database(
+                session,
+                database=global_store.current_database_label(),
+            )
 
     # -- export -------------------------------------------------------------
 

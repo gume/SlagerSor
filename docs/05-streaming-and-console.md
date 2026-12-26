@@ -23,7 +23,11 @@ background jobs, and the curation workflow. Related: rules in
    ranged GET.
 4. Keep all mutations audited in `admin_audit` and all discovery calls in
    `discovery_runs`.
-5. Support Hungarian and English UI, light/dark themes, keyboard/mobile accessibility.
+5. Import year-end charts, Táncdalfesztivál finalists and repository local lists with
+   rank/placement and missing-year coverage reporting; switch between catalog databases
+   from the top bar; show and operate the shared global song database (stats, sync,
+   local duplicate/coverage check).
+6. Support Hungarian and English UI, light/dark themes, keyboard/mobile accessibility.
 
 **Non-goals**
 
@@ -81,8 +85,12 @@ background jobs, and the curation workflow. Related: rules in
 Assets: `backend/slagersor/web/index.html`, `assets/styles.css`, `assets/app.js` served
 by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framework.
 
-- **Top bar:** brand/tagline, EN/HU toggle persisted in `localStorage`
-  (`slagersor.lang`), CSV export link `/api/export.csv`, refresh-all button.
+- **Top bar:** brand/tagline, **database selector** (`GET /api/databases`,
+  `POST /api/databases/select`; lists registered databases with song/chart counts and
+  accepts a new plain name to create/migrate; disabled/blocked with a message while jobs
+  run, and clearing catalog selection/global check state after a switch), EN/HU toggle
+  persisted in `localStorage` (`slagersor.lang`), CSV export link `/api/export.csv`,
+  refresh-all button.
 - **Stat cards:** total, per status, playable, locked, missing preview, inactive and per
   scope counts; clicking a card applies the matching catalog filter.
 - **Collect from Deezer:** curated preset buttons (background `preset` jobs) and a
@@ -96,6 +104,21 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
   active. Jobs are FIFO on one worker (see §5).
 - **Recent search runs:** durable `discovery_runs` history with parameters/counts and a
   "run again" action that prefills the discovery form.
+- **Year-end charts card:** source checkboxes (`slagerlistak_radio`,
+  `tancdalfesztival`), year range, scope, default genre, cache-bypass and retry-missing
+  options, "Scrape & import charts" (`POST /api/charts/import`, `charts_import` job);
+  renders `GET /api/charts` source coverage (present/missing years, entry counts, kind)
+  and recent chart entries (year, source, rank/placement, title, artist, link).
+- **Local chart lists card:** file list from `GET /api/lists` (checkbox per file;
+  missing files shown disabled/marked missing), optional scope override, default genre,
+  enrich / retry-missing / refresh options, "Import local lists"
+  (`POST /api/lists/import`, `local_import` job); summary display area for results and
+  rejected/missing/skipped reports.
+- **Global song database card:** "Sync current database" (`POST /api/global/sync`,
+  `global_sync` job) and "Check current database" (`POST /api/global/check`); shows
+  stats from `GET /api/global` (total/enriched/with-Deezer, status/key summaries,
+  per-database/chart-source presence) and the latest check result (local songs, matches,
+  duplicate groups, missing examples).
 - **Song catalog:** debounced search (`q`), filters for status, scope, genre, preview,
   playable, active, locked and sort, per-page selector, reset; row selection with
   select-page/select-all; bulk bar (set scope, add/remove genres, activate/deactivate,
@@ -141,6 +164,15 @@ failure on `refresh-preview`.
 | GET | `/jobs` | `{items: [...]}` in-memory jobs, newest first. |
 | GET | `/jobs/{id}` | One job with progress/log/result/error; 404 unknown. |
 | GET | `/runs` | Recent `discovery_runs` (`limit` 1–100, default 20), newest first, with params and counts. |
+| GET | `/databases` | Active database plus known databases (default, registry under `data/databases/`, active selection): name/url/path/exists/size/song/chart counts/directory. |
+| POST | `/databases/select` | `{database}` known name or plain new name (letters/digits/`._-`, no paths or `.db` suffix). Returns `409` while jobs are active, `400` invalid, `500` migration/switch failure; on success runs migrations + genre seed, swaps engine, persists `data/active_database.json`, returns the databases payload. |
+| GET | `/charts` | `limit` 1–500 (default 50). Returns total chart entries, `sources[]` for every scraped + local source (`source`, bilingual labels, `kind` `scraped|local`, `nominal {start,end}`, `present_years`, `missing_years`, `year_counts`, `entry_count`) and recent entries (`chart_source`, `chart_year`, `rank`, `placement_label`, `category`, weeks/peak, raw/source URL, song title/artist). |
+| POST | `/charts/import` | Enqueue `charts_import` job: `{sources? (default all CHART_SOURCES; aliases radio/slagerlistak/tancdal/wikipedia), years? (list 1965–2026; default all), scope hu|intl (default hu), genres[] (default pop), refresh?, retry_missing? (true)}`; 400 unknown source/empty/invalid years. |
+| GET | `/lists` | Recognised local list files (`key`, `filename`, `kind`, bilingual labels, default scope, path/exists/size). |
+| POST | `/lists/import` | Enqueue `local_import` job: `{files? (keys or filenames; default all existing), scope? (default per list), genres[] (default pop), refresh?, retry_missing? (true), enrich? (true)}`; 400 unknown/missing file or none found. |
+| GET | `/global` | Global song DB stats: path, total/enriched/with-Deezer songs, status/key counts, per-database+chart-source presence, recent checks. |
+| POST | `/global/sync` | Enqueue `global_sync` job for the current database label: register all local songs in the global DB (inferring checked for already-enriched songs). |
+| POST | `/global/check` | Synchronous offline check of current database vs global DB; returns local songs/keys, matched/missing examples, global-enriched matches, local duplicate groups, chart entries/sources/statuses and records a `global_checks` row. |
 | GET | `/export.csv` | Attachment `slagersor-catalog-YYYYMMDD.csv`; columns `id,title,artist,year,year_status,year_locked,scope,genres,active,deezer_id,album,preview_url,status_note,mb_recording_id,wikidata_qid`. |
 
 ## 5. Background jobs
@@ -158,6 +190,9 @@ limits serialized across jobs. Restart clears jobs/logs; catalog, `admin_audit` 
 | `preset` | `POST /api/presets/run` | Loads preset from `presets.yaml`; runs `service.discover(mode="playlist")` for each `playlist_queries` entry with preset scope/genres/limits; each query writes its own run. | `preset`, `added`, `runs[]`, message. |
 | `enrich` | `POST /api/enrich` | Selects explicit ids or unlocked songs filtered by statuses/scope up to `limit`; calls `service.enrich_song` per song (MusicBrainz + optional Wikidata). Locked songs report `year_locked` skip. | `processed`, `summary` by status/skip, `errors`, message. |
 | `check_audio` | `POST /api/check-audio` | Explicit ids or first songs (optionally `only_missing`), ranged GET each preferred preview URL, update preview state. | `checked`, `ok`, `failed[]`, message. |
+| `charts_import` | `POST /api/charts/import` | Scrapes selected chart sources/years with `charts.scrape_charts`, logs coverage/missing years, imports rows via `chart_import.import_chart_rows` (Deezer match + local dedupe + global cache + placeholders) and optionally retries missing matches. | `coverage`, `import` summary, message including missing years. |
+| `local_import` | `POST /api/lists/import` | Resolves selected repository local list files, calls `local_lists.import_local_lists` (loaders/sanitizers/reports, chart import, optional enrichment of newly imported unverified/disputed songs in imported sources), logs per-file coverage/errors/warnings. | `files[]` reports+import summaries, `import` aggregate, `enrich` summary, message. |
+| `global_sync` | `POST /api/global/sync` | Calls `global_store.record_many_songs` for all songs of the current database, preserving previously enriched cache entries. | `recorded`, `failed`, `database`, `total`, message. |
 
 ## 6. Curated presets
 
@@ -181,9 +216,14 @@ accepts repeatable `--preset`; the console lists them from `/api/meta`.
 1. **Seed:** copy `.env.example` to `.env` (User-Agent + optional DB URL), run
    `slagersor-collect db upgrade`, `import-legacy`, then presets via CLI or console
    preset buttons. No API token is required.
-2. **Search:** use track search (query, artist, track title), artist top tracks, playlist
-   name or playlist ID/URL; choose scope, genres, limit, playlists to import and optional
-   cache bypass. Track the job panel or recent runs.
+2. **Search / import:** use track search (query, artist, track title), artist top
+   tracks, playlist name or playlist ID/URL; choose scope, genres, limit, playlists to
+   import and optional cache bypass. Track the job panel or recent runs. For historical
+   catalogs, pick/create a database in the top bar, then use the year-end charts card
+   (source-checked scrape with year range, scope/genre, retry-missing; missing years
+   reported) or the local chart lists card (import repository Billboard/DE/UK/Hungarian
+   files idempotently with ranks, dedupe and optional enrichment). Use the global song
+   database card to sync/check the current database and reuse cached enrichment.
 3. **Enrich:** run `enrich` for `unverified`/`disputed` songs (MusicBrainz rate limit
    ~1 req/s; runs in background). Review `disputed` songs, check evidence side by side.
 4. **Check previews:** use `check_audio` on all/selected songs or per-song buttons;
@@ -205,6 +245,12 @@ slagersor-collect check-audio --limit 50
 slagersor-collect list --status disputed --limit 10
 slagersor-collect set-year 42 1979 --status corroborated --note "source agrees" --source-url "https://…"
 slagersor-collect unlock 42
+slagersor-collect --database billboard lists import billboard --scope intl --genres pop,rock --enrich
+slagersor-collect --database hungarian lists import hungarian --enrich
+slagersor-collect charts scrape --source radio --years 2004-2026
+slagersor-collect charts import --source radio --years 2004-2026 --scope hu
+slagersor-collect --database billboard global check
+slagersor-collect global stats
 slagersor-web   # http://127.0.0.1:8765
 ```
 
@@ -236,7 +282,7 @@ slagersor-web   # http://127.0.0.1:8765
 
 ## 9. Testing
 
-- `pytest backend/tests` → 54 fixture-based tests, no live network:
+- `pytest backend/tests` → 85 fixture-based tests, no live network:
   - normalization/matching, MusicBrainz earliest-release selection, HTTP retries/cache/
     audio check;
   - service (ingest, discovery modes, enrichment with ISRC/title fallback, Wikidata
@@ -244,7 +290,11 @@ slagersor-web   # http://127.0.0.1:8765
     bulk updates, preview refresh/check, CSV, genre seed);
   - API/TestClient (health/meta/stats, filters/sort/pagination, detail, PATCH errors,
     bulk, verify, runs, discover validation, background jobs with monkeypatched
-    collector, sync preview endpoints, static assets/favicon).
+    collector, sync preview endpoints, static assets/favicon);
+  - chart scrapers and Wikipedia/radio parsers (fixtures), chart import idempotency/
+    placeholder retry/local dedupe/global cache, database switching, local list
+    loaders/sanitizers/reports, global song DB cache reuse/check/sync inference, local
+    import + global API endpoints/jobs and console markup/JS wiring.
 - `node --check backend/slagersor/web/assets/app.js` validates console syntax.
 - Existing test warnings are deprecation notices from opentelemetry logs and Starlette
   TestClient/httpx, not failures.

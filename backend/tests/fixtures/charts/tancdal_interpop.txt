@@ -1,0 +1,51 @@
+== Interpop Fesztivál ’86 ==
+=== Elődöntők ===
+==== 1. elődöntő ====
+{| class="wikitable"
+!Előadó
+!Dal címe
+|-
+|Citrom
+|n.a.
+|}
+=== Döntő (július 19.) ===
+{| class="wikitable"
+|-
+!Előadó<ref name="som">forrás</ref>
+!Dal címe
+!Kategória
+|-
+|Bagány Anikó
+|A csönd éve
+! rowspan="2" style="text-align:center;" |Magyar
+|-
+|[[Balogh Ferenc (énekes)|Balogh Ferenc]]
+|Ő
+|-
+! colspan="3" |
+|-
+|{{zászló|Belgium}} Alex Busanel
+| rowspan="1" |n.a.
+! rowspan="1" |Nemzetközi
+|-
+|{{zászló|Olaszország}} [[Giorgia Fiorio]]
+|n.a.
+|}
+
+== Interpop Fesztivál ’88 ==
+=== Döntő (július 23.) ===
+{| class="wikitable"
+!#
+!Előadó
+!Dal címe
+!Kategória
+|- bgcolor="gold"
+|1.
+|Anita ([[Sárközi Anita]])
+|Maradj meg nekem!
+! rowspan="2" |Magyar
+|-
+|2.
+|Casablanca
+|Harcolj értem<ref name="casa" />
+|}

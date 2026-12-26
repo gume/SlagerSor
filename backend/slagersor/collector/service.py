@@ -18,6 +18,7 @@ from ..models import (
     SCOPES,
     YEAR_STATUSES,
     AdminAudit,
+    ChartEntry,
     DiscoveryRun,
     ExternalTrack,
     Genre,
@@ -167,6 +168,14 @@ def upsert_evidence(
     evidence.detail = detail
     evidence.fetched_at = now
     session.flush()
+    # If the Song relationship collection was already loaded, expire it so
+    # callers see the newly inserted evidence row (e.g. manual audit entries).
+    song = session.get(Song, song_id)
+    if song is not None:
+        from sqlalchemy import inspect as sa_inspect
+
+        if "evidence" not in sa_inspect(song).unloaded:
+            session.expire(song, ["evidence"])
     return evidence
 
 
@@ -849,7 +858,7 @@ def _lookup_best_release(
     return selected, None, None
 
 
-def enrich_song(
+def _enrich_song_network(
     session: Session,
     collector: Collector,
     song: Song,
@@ -1067,6 +1076,91 @@ def enrich_song(
         "note": song.status_note,
         "warnings": warnings,
     }
+
+
+def enrich_song(
+    session: Session,
+    collector: Collector,
+    song: Song,
+    *,
+    refresh: bool = False,
+    cross_check_wikidata: bool = True,
+) -> dict[str, Any]:
+    """Enrich a song, reusing the shared global song database before network I/O.
+
+    The first database to check a song performs the MusicBrainz / Wikidata
+    lookup and stores the result globally. Other databases containing the same
+    song then apply that cached result without repeating provider requests.
+    ``refresh=True`` deliberately bypasses the cache.
+    """
+    if song.year_locked:
+        return {"song_id": song.id, "skipped": "year_locked", "status": song.year_status}
+
+    from .. import global_store
+
+    track = song.preferred_track
+    raw = track.raw if track is not None and isinstance(track.raw, dict) else {}
+    record = global_store.lookup(
+        title=song.title,
+        artist=song.artist,
+        deezer_id=track.external_id if track is not None and track.provider == "deezer" else None,
+        isrc=raw.get("isrc"),
+        mb_recording_id=song.mb_recording_id,
+    )
+    applied: dict[str, Any] | None = None
+    if record is not None:
+        applied = global_store.apply_record_to_song(session, song, record)
+        if record.get("enriched_at") and not refresh:
+            return {
+                "song_id": song.id,
+                "status": song.year_status,
+                "year": song.year,
+                "mb_recording_id": song.mb_recording_id,
+                "wikidata_qid": song.wikidata_qid,
+                "note": song.status_note,
+                "warnings": [],
+                "global_cache": True,
+                "global_cache_applied": applied,
+            }
+
+    if song.preferred_track is None:
+        return {
+            "song_id": song.id,
+            "status": "unverified",
+            "error": "no external track",
+            "note": "No external audio track",
+            "warnings": [],
+            "global_cache": record.get("enriched_at") is not None if record else False,
+        }
+
+    result = _enrich_song_network(
+        session,
+        collector,
+        song,
+        refresh=refresh,
+        cross_check_wikidata=cross_check_wikidata,
+    )
+    if not result.get("skipped"):
+        global_store.record_song(
+            session,
+            song,
+            checked=song.preferred_track is not None,
+        )
+        # Keep the global cache result comparable across databases.
+        updated = global_store.lookup(
+            title=song.title,
+            artist=song.artist,
+            deezer_id=(
+                song.preferred_track.external_id
+                if song.preferred_track is not None
+                and song.preferred_track.provider == "deezer"
+                else None
+            ),
+            mb_recording_id=song.mb_recording_id,
+        )
+        if updated is not None:
+            global_store.apply_record_to_song(session, song, updated)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1325,5 +1419,11 @@ def catalog_counts(session: Session) -> dict[str, int]:
         )
     counts["locked"] = int(
         session.scalar(select(func.count(Song.id)).where(Song.year_locked.is_(True))) or 0
+    )
+    counts["chart_entries"] = int(
+        session.scalar(select(func.count(ChartEntry.id))) or 0
+    )
+    counts["songs_with_charts"] = int(
+        session.scalar(select(func.count(func.distinct(ChartEntry.song_id)))) or 0
     )
     return counts
