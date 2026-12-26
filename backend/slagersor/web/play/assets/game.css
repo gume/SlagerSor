@@ -802,3 +802,62 @@ details.details[open] summary { margin-bottom: 8px; }
   font-size: 0.74rem;
   font-weight: 400;
 }
+
+/* ---------- Reveal: "how sure is this year?" ---------- */
+
+.check-panel {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  margin-top: 8px;
+  text-align: left;
+}
+
+.song-check {
+  display: grid;
+  gap: 6px;
+  font-size: 0.86rem;
+}
+
+.song-check .check-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.song-check .check-status {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.song-check .check-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.song-check .check-row {
+  display: grid;
+  grid-template-columns: 110px auto 1fr;
+  gap: 6px;
+  align-items: baseline;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.song-check .check-loading {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+}
+
+@media (max-width: 420px) {
+  .song-check .check-row {
+    grid-template-columns: 1fr;
+  }
+}

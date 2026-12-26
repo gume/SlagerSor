@@ -18,6 +18,17 @@
       statusDisputed: 'Disputed',
       statusDisputedHint: 'sources disagree, the year is uncertain',
       songDetails: 'Song details',
+      checkSong: 'How sure is this year?',
+      checkLoading: 'Loading the evidence…',
+      checkNoEvidence: 'No stored evidence rows for this song.',
+      checkAlternatives: 'Identification candidates (never used for the year)',
+      checkFailed: 'Could not load the evidence: {error}',
+      statusVerifiedShort: 'verified (MusicBrainz)',
+      statusCorroboratedShort: 'corroborated (MusicBrainz + second source)',
+      statusDisputedShort: 'disputed — sources disagree',
+      statusUnverifiedShort: 'unverified — the year is only a hint',
+      statusRejectedShort: 'rejected',
+
       correctAnswer: 'Correct answer',
       answerNewer: 'The song IS newer than the shown year.',
       answerOlder: 'The song is older than the shown year.',
@@ -185,6 +196,17 @@
       statusDisputed: 'Kétes',
       statusDisputedHint: 'a források ellentmondanak, bizonytalan év',
       songDetails: 'Dal részletei',
+      checkSong: 'Mennyire biztos az év?',
+      checkLoading: 'Bizonyítékok betöltése…',
+      checkNoEvidence: 'Nincs tárolt bizonyíték ehhez a dalhoz.',
+      checkAlternatives: 'Azonosítási jelöltek (az évet soha nem döntik el)',
+      checkFailed: 'Nem sikerült betölteni a bizonyítékokat: {error}',
+      statusVerifiedShort: 'ellenőrzött (MusicBrainz)',
+      statusCorroboratedShort: 'megerősített (MusicBrainz + második forrás)',
+      statusDisputedShort: 'vitatott – a források ellentmondanak',
+      statusUnverifiedShort: 'ellenőrizetlen – az év csak tipp',
+      statusRejectedShort: 'elutasított',
+
       correctAnswer: 'Helyes válasz',
       answerNewer: 'A dal ÚJABB, mint a mutatott év.',
       answerOlder: 'A dal RÉGEBBI, mint a mutatott év.',
@@ -348,6 +370,7 @@
     audio: null,
     step: 1,
     poolSeq: 0,
+    lastReveal: null,
     pool: null,
     settings: {
       // name -> {enabled, top, from, to, sources: Set}
@@ -1088,8 +1111,10 @@
             : `<span class="song-year">${esc(formatYear(song.date))}</span>
                <span class="song-date">${esc(formatDate(song.date))}</span>`
         }
+        ${renderCheckPanel()}
       </div>`;
     }
+    $('#song-check-btn')?.addEventListener('click', loadSongCheck);
     const hasMore = session.rounds.length < session.rounds_total;
     actions.innerHTML = `<button class="btn primary big" id="sort-next" type="button">${esc(
       hasMore ? t('sortNext') : t('replay')
@@ -1105,10 +1130,69 @@
         body: {},
       });
       state.session = result.game;
+      state.lastReveal = {
+        song: result.result?.song || null,
+        number: result.result?.number || null,
+        correct: null,
+      };
       renderSortSession();
     } catch (error) {
       toast(t('guessError', { error: error.message }), 'error');
     }
+  }
+
+  // "How sure is this song?" – the year plus the evidence sources the catalog
+  // has for it (MusicBrainz, Wikidata, manual lock…). Identification rows
+  // (Discogs/YouTube/LLM) are listed separately and never decide the year.
+  async function loadSongCheck() {
+    const reveal = state.lastReveal;
+    const box = $('#song-check');
+    if (!reveal || !reveal.song || !box) return;
+    const songId = reveal.song.id;
+    box.innerHTML = `<span class="check-loading"><span class="spinner"></span> ${esc(t('checkLoading'))}</span>`;
+    try {
+      const detail = await api(`/api/songs/${songId}`);
+      if (!state.lastReveal || state.lastReveal.song.id !== songId) return;
+      const yearRows = (detail.evidence || []).filter((item) => item.kind !== 'identification');
+      const identification = (detail.evidence || []).filter((item) => item.kind === 'identification');
+      const statusNote = {
+        verified: t('statusVerifiedShort'),
+        corroborated: t('statusCorroboratedShort'),
+        disputed: t('statusDisputedShort'),
+        unverified: t('statusUnverifiedShort'),
+        rejected: t('statusRejectedShort'),
+      }[detail.year_status] || detail.year_status;
+      const rows = yearRows
+        .map(
+          (item) => `<li class="check-row"><strong>${esc(item.source)}</strong>
+            <span>${esc(item.proposed_year ?? '—')}${
+              item.proposed_date ? ` · ${esc(item.proposed_date)}` : ''
+            }</span>
+            <span class="hint">${esc((item.detail || '').slice(0, 160))}</span></li>`
+        )
+        .join('');
+      const alt = identification
+        .map((item) => `<li class="check-row hint">${esc(item.source)}: ${esc((item.detail || '').slice(0, 120))}</li>`)
+        .join('');
+      box.innerHTML = `<div class="check-summary">
+          <span class="year-big">${esc(detail.year ?? '—')}</span>
+          <span class="check-status">${esc(statusNote)}</span>
+          ${detail.year_locked ? `<span class="tag">${esc(t('lockedBadge'))}</span>` : ''}
+        </div>
+        ${rows ? `<ul class="check-list">${rows}</ul>` : `<p class="hint">${esc(t('checkNoEvidence'))}</p>`}
+        ${alt ? `<p class="tag">${esc(t('checkAlternatives'))}</p><ul class="check-list">${alt}</ul>` : ''}`;
+    } catch (error) {
+      box.innerHTML = `<p class="hint">${esc(t('checkFailed', { error: error.message }))}</p>`;
+    }
+  }
+
+  function renderCheckPanel() {
+    const reveal = state.lastReveal;
+    if (!reveal || !reveal.song) return '';
+    return `<div class="check-panel">
+        <button type="button" class="btn ghost small" id="song-check-btn">${esc(t('checkSong'))}</button>
+        <div id="song-check" class="song-check"></div>
+      </div>`;
   }
 
   function renderActiveRound(round) {
@@ -1217,6 +1301,9 @@
   }
 
   function renderRevealed(round) {
+    if (round) {
+      state.lastReveal = { song: round.song, number: round.number, correct: round.correct };
+    }
     const slot = $('#round-slot');
     const actions = $('#actions');
     if (!round) {
@@ -1246,7 +1333,9 @@
       }
       <span class="correct-answer">${esc(t('correctAnswer'))}: ${esc(answerLine(round))}</span>
       ${placementsList(song)}
+      ${renderCheckPanel()}
     </div>`;
+    $('#song-check-btn')?.addEventListener('click', loadSongCheck);
     const hasMore = state.session.rounds.length < state.session.rounds_total;
     actions.innerHTML = `<button class="btn primary big" id="next-round" type="button">${esc(
       hasMore ? t('nextRound') : t('seeResults')
