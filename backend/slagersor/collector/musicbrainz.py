@@ -26,7 +26,10 @@ def _escape_lucene(value: str) -> str:
 
 
 def date_precision(date_str: str) -> tuple[int, str] | None:
-    match = re.match(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?", date_str or "")
+    # MusicBrainz occasionally contains partial/placeholder dates such as
+    # "1994-10-??"; only accept well-formed ISO prefixes, not a valid-looking
+    # prefix followed by garbage.
+    match = re.match(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$", date_str or "")
     if not match:
         return None
     year = int(match.group(1))
@@ -53,7 +56,12 @@ class EarliestRelease:
 
 
 def _date_sort_key(release: EarliestRelease) -> tuple:
-    parts = [int(p) if p else 99 for p in (release.date.split("-") + ["99", "99"])[:3]]
+    parts: list[int] = []
+    for raw in (release.date.split("-") + ["99", "99"])[:3]:
+        try:
+            parts.append(int(raw))
+        except (TypeError, ValueError):
+            parts.append(99)
     precision_rank = {"day": 0, "month": 1, "year": 2}.get(release.precision, 3)
     return (parts[0], precision_rank, parts[1], parts[2])
 

@@ -10,6 +10,10 @@ def test_date_precision():
     assert date_precision("1975") == (1975, "year")
     assert date_precision("") is None
     assert date_precision("unknown") is None
+    # Partial placeholder dates from upstream must not crash sorting or
+    # produce invalid stored dates.
+    assert date_precision("1994-10-??") is None
+    assert date_precision("1994-10-29T00:00:00") is None
 
 
 def test_earliest_release_skips_bootleg_and_live():
@@ -109,3 +113,19 @@ def test_earliest_release_falls_back_to_recording_first_release_date():
 def test_earliest_release_returns_none_without_dates():
     assert extract_earliest_release({"id": "rec-1", "title": "Song", "releases": []}) is None
     assert extract_earliest_release({"releases": [mb_release(date="")]}) is None
+
+
+def test_earliest_release_skips_malformed_placeholder_dates():
+    lookup = mb_lookup(
+        "rec-1",
+        "Song",
+        [
+            mb_release(release_id="bad", date="1994-10-??"),
+            mb_release(release_id="good", date="1994-10-29"),
+        ],
+    )
+    release = extract_earliest_release(lookup)
+    assert release is not None
+    assert release.release_id == "good"
+    assert release.date == "1994-10-29"
+    assert release.precision == "day"
