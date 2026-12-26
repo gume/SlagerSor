@@ -818,6 +818,61 @@ a {
   flex: 0 1 120px;
 }
 
+.filters .filter-group {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-3);
+  border: 1px dashed var(--border-strong);
+}
+
+.filters .filter-group .field {
+  flex: 1 1 120px;
+}
+
+.filters .filter-group-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.chart-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chart-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.chart-badge.ranked {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--warn);
+}
+
+.chart-badge.duration {
+  border-style: dashed;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 .filters select,
 .filters input {
   min-height: 36px;

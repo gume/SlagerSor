@@ -29,6 +29,7 @@ CHART_SOURCES = (SLAGERLISTAK_SOURCE, TANCDAL_SOURCE)
 
 BILLBOARD_SOURCE = "billboard_year_end"
 DE_SOURCE = "de_year_end"
+DE_NUMBER_ONES_SOURCE = "de_number_ones"
 UK_YEAR_END_SOURCE = "uk_year_end"
 UK_TOP10_SOURCE = "uk_top10_ranked"
 HUNGARIAN_SOURCE = "hungarian_song_list"
@@ -38,6 +39,7 @@ LOCAL_SOURCES = (
     UK_YEAR_END_SOURCE,
     UK_TOP10_SOURCE,
     HUNGARIAN_SOURCE,
+    DE_NUMBER_ONES_SOURCE,
 )
 
 SOURCE_META: dict[str, dict[str, Any]] = {
@@ -75,6 +77,14 @@ SOURCE_META: dict[str, dict[str, Any]] = {
     UK_YEAR_END_SOURCE: {
         "label_en": "UK year-end singles (Top 20)",
         "label_hu": "Brit év végi kislemezlista (Top 20)",
+        "nominal_years": "1960-2026",
+        "start_year": 1960,
+        "end_year": 2026,
+        "kind": "local",
+    },
+    DE_NUMBER_ONES_SOURCE: {
+        "label_en": "German number-one hits by chart duration (Wikipedia)",
+        "label_hu": "Német listavezető dalok listás időtartam szerint (Wikipédia)",
         "nominal_years": "1960-2026",
         "start_year": 1960,
         "end_year": 2026,
@@ -135,6 +145,9 @@ class ChartRow:
     peak_rank: int | None = None
     source_url: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    # Numeric chart position when it is a real chart rank (year-end singles
+    # lists). ``rank`` stays the display order within the provided list.
+    chart_rank: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

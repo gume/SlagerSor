@@ -27,6 +27,10 @@ from ..models import (
 from ..collector import chart_import, charts, local_lists, service
 from ..collector.http import ProviderError
 from ..collector.service import Collector
+
+# Charts sorted by play duration rather than by a year-end position. Their
+# entries have no numeric rank; the list order lives in ``raw.list_position``.
+DURATION_ORDER_SOURCES = (charts.DE_NUMBER_ONES_SOURCE, charts.UK_TOP10_SOURCE)
 from .jobs import job_manager, load_presets
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -79,6 +83,8 @@ def _evidence_dict(item: Any) -> dict[str, Any]:
 
 
 def _chart_dict(item: ChartEntry) -> dict[str, Any]:
+    raw = item.raw if isinstance(item.raw, dict) else {}
+    duration_order = item.chart_source in DURATION_ORDER_SOURCES
     return {
         "id": item.id,
         "song_id": item.song_id,
@@ -87,7 +93,11 @@ def _chart_dict(item: ChartEntry) -> dict[str, Any]:
         "chart_year": item.chart_year,
         "category": item.category,
         "rank": item.rank,
+        "chart_rank": item.rank,
         "placement_label": item.placement_label,
+        "duration_order": duration_order,
+        "list_position": raw.get("list_position"),
+        "rank_note": raw.get("rank_note"),
         "weeks_on_chart": item.weeks_on_chart,
         "peak_rank": item.peak_rank,
         "source_url": item.source_url,
@@ -96,6 +106,59 @@ def _chart_dict(item: ChartEntry) -> dict[str, Any]:
         "created_at": _iso(item.created_at),
         "updated_at": _iso(item.updated_at),
     }
+
+
+def _chart_sources_for_category(
+    category: str | None, chart_source: str | None
+) -> list[str] | None:
+    """Expand a category filter (``local``/``scraped``) into chart source keys."""
+    if chart_source and chart_source not in {"local", "scraped"}:
+        return [chart_source]
+    if category or chart_source in {"local", "scraped"}:
+        wanted = category or chart_source
+        pool = charts.LOCAL_SOURCES if wanted == "local" else charts.CHART_SOURCES
+        return list(pool)
+    return None
+
+
+def _placement_from_entry(entry: ChartEntry) -> dict[str, Any]:
+    raw = entry.raw if isinstance(entry.raw, dict) else {}
+    duration_order = entry.chart_source in DURATION_ORDER_SOURCES
+    list_position = (
+        raw.get("list_position")
+        if duration_order and raw.get("list_position") is not None
+        else None
+    )
+    return {
+        "source": entry.chart_source,
+        "year": entry.chart_year,
+        "rank": entry.rank,
+        "placement_label": entry.placement_label,
+        "duration_order": duration_order,
+        "list_position": list_position,
+        "rank_note": raw.get("rank_note"),
+    }
+
+
+def _song_with_chart_placement(song: Song, chart_year: int) -> dict[str, Any]:
+    """Song dict augmented with its best placement in the requested chart year."""
+    data = song_to_dict(song)
+    year_entries = [entry for entry in song.chart_entries if entry.chart_year == chart_year]
+    data["chart_placements"] = [_placement_from_entry(entry) for entry in year_entries]
+    ranked = sorted(
+        (entry for entry in year_entries if entry.rank is not None),
+        key=lambda entry: (entry.rank, entry.chart_source),
+    )
+    data["chart_best_rank"] = ranked[0].rank if ranked else None
+    ordered = sorted(
+        year_entries,
+        key=lambda entry: (
+            entry.rank if entry.rank is not None else 10**6,
+            (entry.raw or {}).get("list_position") or 10**6,
+        ),
+    )
+    data["chart_best"] = _placement_from_entry(ordered[0]) if ordered else None
+    return data
 
 
 def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
@@ -130,6 +193,23 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
         ),
         "evidence_count": len(song.evidence),
         "chart_count": len(song.chart_entries),
+        "chart_best_rank": min(
+            (entry.rank for entry in song.chart_entries if entry.rank is not None),
+            default=None,
+        ),
+        # Compact placement summary used by the catalog table.
+        "charts": [
+            {
+                "source": entry.chart_source,
+                "year": entry.chart_year,
+                "rank": entry.rank,
+                "list_position": (entry.raw or {}).get("list_position"),
+            }
+            for entry in sorted(
+                song.chart_entries,
+                key=lambda entry: (entry.chart_year, entry.rank or 10**6, entry.id),
+            )[:12]
+        ],
         "created_at": _iso(song.created_at),
         "updated_at": _iso(song.updated_at),
     }
@@ -392,6 +472,11 @@ def create_app() -> FastAPI:
         locked: str | None = None,
         preview: str | None = None,
         playable: str | None = None,
+        chart_source: str | None = None,
+        chart_year: int | None = Query(default=None, ge=1850, le=2100),
+        chart_rank: int | None = Query(default=None, ge=1, le=500),
+        chart_rank_max: int = Query(default=5, ge=1, le=500),
+        chart_category: Literal["local", "scraped"] | None = None,
         sort: str = "id_asc",
         page: int = Query(default=1, ge=1),
         per_page: int = Query(default=25, ge=1, le=100),
@@ -433,6 +518,23 @@ def create_app() -> FastAPI:
                     & Song.year_status.in_(service.PLAYABLE_STATUSES)
                 )
                 conditions.append(is_playable if playable == "yes" else ~is_playable)
+            # Chart scene as a party-game scope: e.g. Billboard songs from 1975.
+            if chart_year is not None:
+                conditions.append(
+                    Song.chart_entries.any(ChartEntry.chart_year == chart_year)
+                )
+            if chart_rank is not None:
+                if chart_rank_max < chart_rank:
+                    raise HTTPException(
+                        status_code=400, detail="chart_rank_max must be >= chart_rank"
+                    )
+                ranked = ChartEntry.rank.between(chart_rank, chart_rank_max)
+                if chart_source:
+                    ranked = ranked & (ChartEntry.chart_source == chart_source)
+                conditions.append(Song.chart_entries.any(ranked))
+            sources = _chart_sources_for_category(chart_category, chart_source)
+            if sources is not None:
+                conditions.append(Song.chart_entries.any(ChartEntry.chart_source.in_(sources)))
 
             def filtered(stmt):
                 return stmt.where(*conditions) if conditions else stmt
@@ -445,6 +547,12 @@ def create_app() -> FastAPI:
                 "id_desc": (Song.id.desc(),),
                 "year_asc": (Song.year.is_(None), Song.year.asc(), Song.id.asc()),
                 "year_desc": (Song.year.is_(None), Song.year.desc(), Song.id.desc()),
+                "chart_year_desc": (
+                    Song.year.is_(None), Song.year.desc(), func.lower(Song.artist).asc()
+                ),
+                "chart_year_asc": (
+                    Song.year.is_(None), Song.year.asc(), func.lower(Song.artist).asc()
+                ),
                 "artist_asc": (func.lower(Song.artist).asc(), func.lower(Song.title).asc()),
                 "title_asc": (func.lower(Song.title).asc(), func.lower(Song.artist).asc()),
                 "updated_desc": (Song.updated_at.desc(), Song.id.desc()),
@@ -458,8 +566,12 @@ def create_app() -> FastAPI:
                 .offset((page - 1) * per_page)
                 .limit(per_page)
             ).all()
+            if chart_year is not None:
+                items = [_song_with_chart_placement(song, chart_year) for song in songs]
+            else:
+                items = [song_to_dict(song) for song in songs]
             return {
-                "items": [song_to_dict(song) for song in songs],
+                "items": items,
                 "total": total,
                 "page": page,
                 "per_page": per_page,

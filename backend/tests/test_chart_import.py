@@ -24,6 +24,7 @@ def chart_row(**overrides):
         "peak_rank": 1,
         "source_url": "https://slagerlistak.hu/archivum/eves-osszesitett-slagerlistak/radios/2004",
         "raw": {"label": "EMI"},
+        "chart_rank": 1,
     }
     defaults.update(overrides)
     return charts.ChartRow(**defaults)
@@ -85,11 +86,13 @@ def test_import_chart_row_matches_deezer_and_is_idempotent(db_env):
         assert entry.weeks_on_chart == 52
         assert entry.peak_rank == 1
         assert entry.external_key == row.external_key
-        assert entry.raw == {"label": "EMI"}
+        assert entry.raw == {"label": "EMI", "list_position": 1}
         song_id, entry_id = song.id, entry.id
 
     # Re-import updates the same entry in place and does not duplicate the song/track.
-    updated_row = replace(row, rank=2, weeks_on_chart=50, raw={"label": "EMI"})
+    updated_row = replace(
+        row, rank=2, chart_rank=2, weeks_on_chart=50, raw={"label": "EMI"}
+    )
     with session_scope() as session:
         stats2 = chart_import.import_chart_rows(
             session, collector, [updated_row], scope="hu", genres=["pop"]
@@ -328,3 +331,52 @@ def test_find_deezer_match_scores_search_stubs_before_fetching_track(db_env):
     assert info is not None
     assert info["deezer_id"] == "201" or info["deezer_id"] == 201
     assert deezer.track_calls == ["201"]
+
+
+def test_import_duration_order_entry_has_no_rank_but_keeps_list_position(db_env):
+    deezer = FakeDeezer(
+        search_track_ids=[301],
+        tracks={
+            "301": make_deezer_detail(
+                track_id=301, title="Sacramento", artist="Middle of the Road"
+            )
+        },
+    )
+    row = chart_row(
+        chart_source=charts.DE_NUMBER_ONES_SOURCE,
+        chart_name="German number-one hits by chart duration",
+        chart_year=1972,
+        artist="Middle of the Road",
+        title="Sacramento",
+        external_key="de_number_ones:1972:middle of the road:sacramento",
+        rank=2,
+        placement_label="2.",
+        chart_rank=None,
+        weeks_on_chart=None,
+        peak_rank=None,
+        raw={"rank_note": "ordered by weeks at number one"},
+    )
+    with session_scope() as session:
+        stats = chart_import.import_chart_rows(
+            session, FakeCollector(deezer=deezer), [row], scope="intl"
+        )
+        assert stats["entries_created"] == 1
+        entry = session.scalar(select(ChartEntry))
+        assert entry is not None
+        assert entry.chart_source == charts.DE_NUMBER_ONES_SOURCE
+        assert entry.rank is None
+        assert entry.raw["list_position"] == 2
+        assert entry.raw["rank_note"].startswith("ordered by weeks")
+
+    ranked = chart_row(chart_rank=7, rank=7, external_key="billboard_year_end:1975:queen:bohemian rhapsody")
+    ranked = replace(ranked, chart_source=charts.BILLBOARD_SOURCE, chart_year=1975)
+    with session_scope() as session:
+        chart_import.import_chart_rows(
+            session, FakeCollector(deezer=deezer), [ranked], scope="intl"
+        )
+        entry = session.scalar(
+            select(ChartEntry).where(ChartEntry.chart_source == charts.BILLBOARD_SOURCE)
+        )
+        assert entry is not None
+        assert entry.rank == 7
+        assert entry.placement_label == "7."

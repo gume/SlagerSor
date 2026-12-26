@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#2b1b4a">
   <title>SlágerSor – Collection Console</title>
-  <link rel="stylesheet" href="/assets/styles.css">
+  <link rel="stylesheet" href="/assets/styles.css?v=chart-rankings">
 </head>
 <body>
   <a class="skip-link" href="#catalog">Skip to catalog</a>
@@ -327,10 +327,27 @@
             <option value="year_desc" data-i18n="sortYearDesc">Year ↓</option>
             <option value="artist_asc" data-i18n="sortArtist">Artist A–Z</option>
             <option value="title_asc" data-i18n="sortTitle">Title A–Z</option>
+            <option value="chart_year_asc" data-i18n="sortChartYearAsc">Gameplay year ↑ (by title)</option>
+            <option value="chart_year_desc" data-i18n="sortChartYearDesc">Gameplay year ↓ (by title)</option>
             <option value="status_asc" data-i18n="sortStatus">Status</option>
             <option value="updated_desc" data-i18n="sortUpdated">Recently changed</option>
           </select>
         </label>
+        <div class="filter-group" role="group" aria-labelledby="chart-filter-label">
+          <span class="filter-group-label" id="chart-filter-label" data-i18n="chartFilters">Chart rankings</span>
+          <label class="field">
+            <span class="sr-only" data-i18n="chartSource">Chart / list</span>
+            <select id="f-chart-source"></select>
+          </label>
+          <label class="field">
+            <span class="sr-only" data-i18n="chartYear">Chart year</span>
+            <input id="f-chart-year" type="number" min="1850" max="2100" inputmode="numeric" placeholder="year">
+          </label>
+          <label class="field">
+            <span class="sr-only" data-i18n="chartTop">Top placement</span>
+            <select id="f-chart-top"></select>
+          </label>
+        </div>
         <label class="field per-page-field">
           <span class="sr-only" data-i18n="perPage">Per page</span>
           <select id="f-per-page">
@@ -374,6 +391,7 @@
                 <th scope="col" data-i18n="thSong">Song</th>
                 <th scope="col" data-i18n="thYear">Year</th>
                 <th scope="col" data-i18n="thStatus">Status</th>
+                <th scope="col" data-i18n="thChart">Chart</th>
                 <th scope="col" data-i18n="thGenres">Genres</th>
                 <th scope="col" data-i18n="thScope">Scope</th>
                 <th scope="col" data-i18n="thPreview">Preview</th>
@@ -448,6 +466,6 @@
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/assets/app.js" defer></script>
+  <script src="/assets/app.js?v=chart-rankings" defer></script>
 </body>
 </html>

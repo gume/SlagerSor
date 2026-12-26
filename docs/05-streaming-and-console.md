@@ -135,6 +135,13 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
   playable, active, locked and sort, per-page selector, reset; row selection with
   select-page/select-all; bulk bar (set scope, add/remove genres, activate/deactivate,
   enrich selected, check previews, clear); rows with play/edit; pagination; empty state.
+- **Chart rankings filter row:** chart/list (any, all scraped charts, all local lists, or
+  one source such as Billboard), chart year (any year covered by the imported charts; the
+  field tooltip lists the available years) and top placement (Top 5/10/20/50). Together
+  they give party-game scenes such as "Billboard 1975 top 5". The Chart column shows the
+  song's placement badges for the selected chart year (ranked charts show "#3"; lists
+  ordered by weeks at #1 or list order show "list order 4" because they are not
+  year-end ranks).
 - **Detail dialog:** external links (Deezer, MusicBrainz recording, Wikidata), play /
   refresh-preview / check-preview buttons and state, metadata form (title, artist,
   scope, genres, active), manual override form (year, date, status, required note,
@@ -161,7 +168,7 @@ failure on `refresh-preview`.
 | GET | `/health` | `{status, db}` liveness plus `SELECT 1` DB check (`degraded` if failed). |
 | GET | `/meta` | App/version, bilingual scopes, statuses, genres, presets (description, scope, genres, playlist queries), action labels and settings (`user_agent`, not secret). |
 | GET | `/stats` | `catalog_counts` plus `missing_preview` and `inactive` counts. |
-| GET | `/songs` | Paginated catalog: `q`, comma-separated `status`, `scope`, `genre`, `preview=yes\|no`, `playable=yes\|no`, `active=true\|false`, `locked=true\|false`, `sort` (`id_asc` default, `id_desc`, `year_asc`, `year_desc`, `artist_asc`, `title_asc`, `updated_desc`, `status_asc`), `page` ≥ 1, `per_page` 1–100 (page clamped to range). Returns `{items, total, page, per_page, pages}`. |
+| GET | `/songs` | Paginated catalog: `q`, comma-separated `status`, `scope`, `genre`, `preview=yes\|no`, `playable=yes\|no`, `active=true\|false`, `locked=true\|false`, `sort` (`id_asc` default, `id_desc`, `year_asc`, `year_desc`, `chart_year_asc`, `chart_year_desc`, `artist_asc`, `title_asc`, `updated_desc`, `status_asc`), `page` ≥ 1, `per_page` 1–100 (page clamped to range). Chart filters: `chart_year` 1850–2100 (any chart entry that year), `chart_rank`/`chart_rank_max` 1–500 (default `chart_rank_max=5`; 400 when max < min), `chart_source` (one source key, or `local`/`scraped` for the groups), `chart_category=local\|scraped`. Each item carries `charts[]` (`source`, `year`, `rank`, `list_position`) and `chart_best_rank`; with `chart_year` it also carries `chart_placements[]` and `chart_best` (with `duration_order`, `list_position`, `rank_note`). Returns `{items, total, page, per_page, pages}`. |
 | GET | `/songs/{id}` | Full detail: base fields plus `tracks[]`, `evidence[]`, `audits[]` (latest 40). 404 unknown. |
 | PATCH | `/songs/{id}` | Partial edit via `SongPatch`: `title`, `artist`, `scope`, `genres` (replace), `genres_add`, `genres_remove`, `active`, `status_note`, `year` 1000–2100, `year_date` `YYYY[-MM[-DD]]`, `year_status`, `year_locked`, `source_url`, `note`. Metadata-only edits do not lock the year; changing year/date or explicitly passing year status/lock/source/note writes manual evidence and locks per service rules. Audit-logged; returns detail. |
 | POST | `/songs/{id}/unlock` | Clear `year_locked`, re-resolve year/status from remaining evidence, audit; returns detail. |
@@ -294,7 +301,7 @@ slagersor-web   # http://127.0.0.1:8765
 
 ## 9. Testing
 
-- `pytest backend/tests` → 88 fixture-based tests, no live network:
+- `pytest backend/tests` → 91 fixture-based tests, no live network:
   - normalization/matching, MusicBrainz earliest-release selection (including
     malformed placeholder date handling), HTTP retries/cache/audio check;
   - service (ingest, discovery modes, enrichment with ISRC/title fallback, Wikidata
@@ -304,9 +311,12 @@ slagersor-web   # http://127.0.0.1:8765
     bulk, verify, runs, discover validation, background jobs with monkeypatched
     collector, sync preview endpoints, static assets/favicon);
   - chart scrapers and Wikipedia/radio parsers (fixtures), chart import idempotency/
-    placeholder retry/local dedupe/global cache, database switching, local list
-    loaders/sanitizers/reports, global song DB cache reuse/check/sync inference, local
-    import + global API endpoints/jobs and console markup/JS wiring.
+    placeholder retry/local dedupe/global cache, chart placement storage (year-end
+    ranks vs duration-only list order), `/api/songs` chart-scene filters (year/top N/
+    source/category), database switching, local list loaders/sanitizers/reports
+    (including the German number-one/duration file), global song DB cache reuse/check/
+    sync inference, local import + global API endpoints/jobs, console markup/JS wiring
+    and the chart rankings filter row.
 - `node --check backend/slagersor/web/assets/app.js` validates console syntax.
 - Existing test warnings are deprecation notices from opentelemetry logs and Starlette
   TestClient/httpx, not failures.

@@ -53,6 +53,25 @@
       status: 'Status',
       anyStatus: 'Any status',
       preview: 'Preview',
+      chartFilters: 'Chart rankings',
+      chartSource: 'Chart / list',
+      chartAnySource: 'Any chart / list',
+      chartGroupScraped: 'Scraped charts (slagerlistak, Táncdalfesztivál)',
+      chartGroupLocal: 'Local lists (Billboard, DE, UK, HU)',
+      chartYear: 'Chart year',
+      chartAnyYear: 'Any year',
+      chartTop: 'Top placement',
+      chartAnyRank: 'Any placement',
+      chartTop5: 'Top 5',
+      chartTop10: 'Top 10',
+      chartTop20: 'Top 20',
+      chartTop50: 'Top 50',
+      thChart: 'Chart',
+      chartNoRank: 'unranked',
+      chartDuration: 'order #{n}',
+      chartBest: '#{rank}',
+      chartYearsLabel: 'Chart years: {years}',
+      chartFilterHint: 'e.g. Billboard from 1975, top 5',
       anyPreview: 'Any preview state',
       withPreview: 'Has preview',
       noPreview: 'No preview',
@@ -75,6 +94,8 @@
       sortYearDesc: 'Year ↓',
       sortArtist: 'Artist A–Z',
       sortTitle: 'Title A–Z',
+      sortChartYearAsc: 'Gameplay year ↑ (by title)',
+      sortChartYearDesc: 'Gameplay year ↓ (by title)',
       sortStatus: 'Status',
       sortUpdated: 'Recently changed',
       perPage: 'Per page',
@@ -327,6 +348,25 @@
       status: 'Státusz',
       anyStatus: 'Bármely státusz',
       preview: 'Előzetes',
+      chartFilters: 'Slágerlistás helyezések',
+      chartSource: 'Slágerlista',
+      chartAnySource: 'Bármely slágerlista',
+      chartGroupScraped: 'Gyűjtött listák (slagerlistak, Táncdalfesztivál)',
+      chartGroupLocal: 'Helyi listák (Billboard, DE, UK, HU)',
+      chartYear: 'Lista éve',
+      chartAnyYear: 'Bármely év',
+      chartTop: 'Legjobb helyezés',
+      chartAnyRank: 'Bármely helyezés',
+      chartTop5: 'Top 5',
+      chartTop10: 'Top 10',
+      chartTop20: 'Top 20',
+      chartTop50: 'Top 50',
+      thChart: 'Lista',
+      chartNoRank: 'helyezés nélkül',
+      chartDuration: '{n}. a listán',
+      chartBest: '#{rank}',
+      chartYearsLabel: 'Listás évek: {years}',
+      chartFilterHint: 'pl. Billboard 1975-ből, top 5',
       anyPreview: 'Bármilyen előzetes állapot',
       withPreview: 'Van előzetes',
       noPreview: 'Nincs előzetes',
@@ -349,6 +389,8 @@
       sortYearDesc: 'Év ↓',
       sortArtist: 'Előadó A–Z',
       sortTitle: 'Cím A–Z',
+      sortChartYearAsc: 'Év ↑ (cím szerint)',
+      sortChartYearDesc: 'Év ↓ (cím szerint)',
       sortStatus: 'Státusz',
       sortUpdated: 'Legutóbb módosított',
       perPage: 'Laponként',
@@ -610,6 +652,9 @@
       playable: '',
       active: '',
       locked: '',
+      chart_category: 'all',
+      chart_year: '',
+      chart_top: '',
       sort: 'id_asc',
     },
     jobs: [],
@@ -731,6 +776,103 @@
     const scope = (state.meta?.scopes || []).find((s) => s.value === value);
     if (!scope) return value || '—';
     return state.lang === 'hu' ? scope.label_hu : scope.label_en;
+  }
+
+  function chartKind(source) {
+    const item = (state.chartsOverview?.sources || []).find((entry) => entry.source === source);
+    return item?.kind || 'local';
+  }
+
+  function chartYearTotals() {
+    const totals = {};
+    for (const item of state.chartsOverview?.sources || []) {
+      for (const [year, count] of Object.entries(item.year_counts || {})) {
+        totals[year] = (totals[year] || 0) + Number(count || 0);
+      }
+    }
+    return totals;
+  }
+
+  const CHART_TOP_VALUES = [5, 10, 20, 50];
+
+  function chartTopOptions() {
+    return [
+      { value: '', label: t('chartAnyRank') },
+      ...CHART_TOP_VALUES.map((value) => ({ value: String(value), label: t(`chartTop${value}`) })),
+    ];
+  }
+
+  function chartSourceOptions() {
+    const items = [...(state.chartsOverview?.sources || [])];
+    items.sort((a, b) => {
+      const kindA = a.kind === 'scraped' ? 0 : 1;
+      const kindB = b.kind === 'scraped' ? 0 : 1;
+      if (kindA !== kindB) return kindA - kindB;
+      return String(a.label_en).localeCompare(String(b.label_en));
+    });
+    const options = [
+      { value: '', label: t('chartAnySource') },
+      { value: 'scraped', label: t('chartGroupScraped') },
+      { value: 'local', label: t('chartGroupLocal') },
+    ];
+    let currentKind = null;
+    for (const item of items) {
+      if (item.kind !== currentKind) {
+        currentKind = item.kind;
+      }
+      options.push({
+        value: item.source,
+        label: `${item.kind === 'scraped' ? '·  ' : '·  '}${
+          state.lang === 'hu' ? item.label_hu : item.label_en
+        } (${item.entry_count || 0})`,
+      });
+    }
+    return options;
+  }
+
+  function chartPlacementBadges(song) {
+    const placements = song.chart_placements || [];
+    const category = $('#f-chart-source')?.value || '';
+    if (!placements.length && (category === 'local' || category === 'scraped')) {
+      // The API filters by scene; show every entry of the selected years.
+      const entries = (song.charts || []).filter(
+        (entry) => chartKind(entry.source) === category
+      );
+      const html = entries
+        .slice(0, 3)
+        .map((entry) => {
+          const label = chartSourceLabel(entry.source).split(/[(/(]/)[0].trim();
+          const value =
+            entry.rank === null
+              ? t('chartDuration', { n: entry.list_position ?? '–' })
+              : t('chartBest', { rank: entry.rank });
+          return `<span class="chart-badge ${entry.rank === null ? 'duration' : 'ranked'}" title="${esc(
+            `${label} · ${entry.year}`
+          )}">${esc(compactYears([entry.year]))} ${esc(value)}</span>`;
+        })
+        .join('');
+      return html || '<span class="hint">—</span>';
+    }
+    if (!placements.length) return '<span class="hint">—</span>';
+    const view = placements.slice(0, 3);
+    const rest = placements.length - view.length;
+    const html = view
+      .map((placement) => {
+        const label = chartSourceLabel(placement.source);
+        const short = label.split(/[(/(]/)[0].trim();
+        if (placement.duration_order && placement.rank === null) {
+          return `<span class="chart-badge duration" title="${esc(
+            `${label}: ${placement.rank_note || t('chartNoRank')}`
+          )}">${esc(short)} · ${esc(
+            t('chartDuration', { n: placement.list_position ?? '–' })
+          )}</span>`;
+        }
+        return `<span class="chart-badge ranked" title="${esc(`${label} ${placement.year}`)}">${esc(
+          short
+        )} ${esc(t('chartBest', { rank: placement.rank ?? '–' }))}</span>`;
+      })
+      .join('');
+    return `${html}${rest > 0 ? `<span class="chart-badge">+${rest}</span>` : ''}`;
   }
 
   function statusLabel(value) {
@@ -962,6 +1104,24 @@
     const localGenre = $('#local-genre');
     fillSelect(localGenre, genreOptions(), localGenre ? localGenre.value || 'pop' : 'pop');
 
+    fillSelect($('#f-chart-source'), chartSourceOptions(), state.filters.chart_category);
+    fillSelect($('#f-chart-top'), chartTopOptions(), state.filters.chart_top);
+    const chartYear = $('#f-chart-year');
+    if (chartYear) {
+      const totals = chartYearTotals();
+      chartYear.value = state.filters.chart_year || '';
+      chartYear.title = Object.keys(totals).length
+        ? t('chartYearsLabel', {
+            years: compactYears(
+              Object.keys(totals)
+                .map((year) => Number(year))
+                .sort((a, b) => a - b)
+            ),
+          })
+        : t('chartFilterHint');
+      chartYear.placeholder = t('chartYear');
+    }
+
     renderDiscGenres();
   }
 
@@ -1047,6 +1207,18 @@
     try {
       state.chartsOverview = await api('/api/charts?limit=1');
       renderChartsSummary();
+      fillSelect($('#f-chart-source'), chartSourceOptions(), state.filters.chart_category);
+      fillSelect($('#f-chart-top'), chartTopOptions(), state.filters.chart_top);
+      const chartYear = $('#f-chart-year');
+      if (chartYear) {
+        chartYear.title = t('chartYearsLabel', {
+          years: compactYears(
+            Object.keys(chartYearTotals())
+              .map((year) => Number(year))
+              .sort((a, b) => a - b)
+          ),
+        });
+      }
     } catch (err) {
       console.warn('loadCharts failed', err);
     }
@@ -1616,7 +1788,15 @@
     const seq = ++songsSeq;
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(state.filters)) {
-      if (value) params.set(key, value);
+      if (!value) continue;
+      if (key === 'chart_category') {
+        if (value && value !== 'all') params.set('chart_category', value);
+      }
+      else if (key === 'chart_year') params.set('chart_year', value);
+      else if (key === 'chart_top') {
+        params.set('chart_rank', '1');
+        params.set('chart_rank_max', value);
+      } else params.set(key, value);
     }
     params.set('page', String(state.page));
     params.set('per_page', String(state.perPage));
@@ -1695,6 +1875,9 @@
                 song.active ? '' : `<span class="badge muted">${esc(t('inactiveOnly'))}</span>`
               }</span>
             </td>
+            <td data-col="chart" data-label="${esc(t('thChart'))}">
+              <span class="chart-badges">${chartPlacementBadges(song)}</span>
+            </td>
             <td data-col="genres" data-label="${esc(t('thGenres'))}">
               <span class="genres-cell">${genres || '<span class="hint">—</span>'}</span>
             </td>
@@ -1727,6 +1910,9 @@
       'f-playable': 'playable',
       'f-active': 'active',
       'f-locked': 'locked',
+      'f-chart-source': 'chart_category',
+      'f-chart-year': 'chart_year',
+      'f-chart-top': 'chart_top',
       'f-sort': 'sort',
     };
     for (const [id, key] of Object.entries(map)) {
@@ -1755,6 +1941,9 @@
       playable: '',
       active: '',
       locked: '',
+      chart_category: 'all',
+      chart_year: '',
+      chart_top: '',
       sort: state.filters.sort || 'id_asc',
       ...filter,
     };
@@ -2895,6 +3084,9 @@
         playable: '',
         active: '',
         locked: '',
+        chart_category: 'all',
+        chart_year: '',
+        chart_top: '',
         sort: 'id_asc',
       };
       state.page = 1;

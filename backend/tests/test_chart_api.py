@@ -217,3 +217,150 @@ def test_static_console_has_database_picker_and_chart_controls(client):
     assert "/api/charts/import" in js
     assert "jobChartsImport" in js
     assert "db-select" in js
+
+
+def test_songs_api_filters_and_reports_chart_placements(client, monkeypatch):
+    from slagersor.collector import chart_import, charts
+    from slagersor.db import session_scope
+    from slagersor.models import ChartEntry
+    from slagersor.collector.charts import ChartRow
+    from tests.conftest import make_deezer_detail
+
+    deezer = FakeDeezer(
+        tracks={
+            "401": make_deezer_detail(track_id=401, title="Mack the Knife", artist="Bobby Darin"),
+            "402": make_deezer_detail(track_id=402, title="Dream Lover", artist="Bobby Darin"),
+            "403": make_deezer_detail(track_id=403, title="Venus", artist="Frankie Avalon"),
+        },
+        search_track_ids=[401, 402, 403],
+    )
+
+    class PerQueryDeezer(FakeDeezer):
+        def search_tracks(self, query, *, limit=25, index=0):
+            if "Mack" in query:
+                return [{"id": 401}]
+            if "Dream" in query:
+                return [{"id": 402}]
+            if "Venus" in query:
+                return [{"id": 403}]
+            return []
+
+    deezer = PerQueryDeezer(tracks=deezer.tracks)
+
+    rows = [
+        ChartRow(
+            chart_source=charts.BILLBOARD_SOURCE,
+            chart_name="Billboard Year-End Hot 100 (top 20)",
+            chart_year=1959,
+            artist="Bobby Darin",
+            title="Mack the Knife",
+            external_key="billboard_year_end:1959:bobby darin:mack the knife",
+            rank=2,
+            chart_rank=2,
+            placement_label="2.",
+            raw={},
+        ),
+        ChartRow(
+            chart_source=charts.BILLBOARD_SOURCE,
+            chart_name="Billboard Year-End Hot 100 (top 20)",
+            chart_year=1959,
+            artist="Frankie Avalon",
+            title="Venus",
+            external_key="billboard_year_end:1959:frankie avalon:venus",
+            rank=4,
+            chart_rank=4,
+            placement_label="4.",
+            raw={},
+        ),
+        ChartRow(
+            chart_source=charts.BILLBOARD_SOURCE,
+            chart_name="Billboard Year-End Hot 100 (top 20)",
+            chart_year=1959,
+            artist="Bobby Darin",
+            title="Dream Lover",
+            external_key="billboard_year_end:1959:bobby darin:dream lover",
+            rank=6,
+            chart_rank=6,
+            placement_label="6.",
+            raw={},
+        ),
+        ChartRow(
+            chart_source=charts.DE_NUMBER_ONES_SOURCE,
+            chart_name="German number-one hits by chart duration",
+            chart_year=1959,
+            artist="Bobby Darin",
+            title="Dream Lover",
+            external_key="de_number_ones:1959:bobby darin:dream lover",
+            rank=1,
+            chart_rank=None,
+            placement_label="1.",
+            raw={"rank_note": "ordered by weeks at number one"},
+        ),
+    ]
+    with session_scope() as session:
+        summary = chart_import.import_chart_rows(
+            session, FakeCollector(deezer=deezer), rows, scope="intl", genres=["pop"]
+        )
+    assert summary["entries_created"] == 4
+
+    # Top 2 of Billboard 1959: only the #2 entry (not the duration-ordered one).
+    response = client.get(
+        "/api/songs",
+        params={
+            "chart_year": 1959,
+            "chart_rank": 1,
+            "chart_rank_max": 2,
+            "chart_source": charts.BILLBOARD_SOURCE,
+            "sort": "chart_year_desc",
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total"] == 1
+    item = payload["items"][0]
+    assert item["title"] == "Mack the Knife"
+    assert item["chart_best_rank"] == 2
+    assert item["chart_best"]["rank"] == 2
+    assert {entry["source"] for entry in item["chart_placements"]} == {charts.BILLBOARD_SOURCE}
+
+    # Without a chart year the song keeps its overall best rank.
+    plain = client.get("/api/songs", params={"q": "Mack"}).json()["items"][0]
+    assert plain["chart_best_rank"] == 2
+    assert plain["chart_count"] == 1
+
+    # Top-5 without a source includes all ranked year-end entries, not the
+    # duration-ordered German list (rank is NULL there).
+    top5 = client.get(
+        "/api/songs",
+        params={"chart_year": 1959, "chart_rank": 1, "chart_rank_max": 5},
+    ).json()
+    assert {item["title"] for item in top5["items"]} == {"Mack the Knife", "Venus"}
+
+    # The 1959 scene lists every song of that year with its placements.
+    scene = client.get("/api/songs", params={"chart_year": 1959}).json()
+    assert scene["total"] == 3
+    dream = next(item for item in scene["items"] if item["title"] == "Dream Lover")
+    placements = {entry["source"]: entry for entry in dream["chart_placements"]}
+    assert placements[charts.BILLBOARD_SOURCE]["rank"] == 6
+    assert placements[charts.DE_NUMBER_ONES_SOURCE]["rank"] is None
+    assert placements[charts.DE_NUMBER_ONES_SOURCE]["list_position"] == 1
+    assert placements[charts.DE_NUMBER_ONES_SOURCE]["duration_order"] is True
+    assert dream["chart_best_rank"] == 6
+
+    bad = client.get(
+        "/api/songs",
+        params={"chart_year": 1959, "chart_rank": 5, "chart_rank_max": 1},
+    )
+    assert bad.status_code == 400
+
+    assert session_entries_count() == 4
+
+
+def session_entries_count() -> int:
+    from sqlalchemy import func, select
+
+    from slagersor.db import session_scope
+    from slagersor.models import ChartEntry
+
+    with session_scope() as session:
+        return int(session.scalar(select(func.count(ChartEntry.id))) or 0)

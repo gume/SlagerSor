@@ -435,12 +435,21 @@ def import_chart_rows(
         entry.chart_name = row.chart_name
         entry.chart_year = row.chart_year
         entry.category = row.category
-        entry.rank = row.rank
-        entry.placement_label = row.placement_label
+        # The rank column only holds a real chart position (year-end lists);
+        # order-only lists (e.g. weeks at #1) keep their place in ``raw``.
+        entry.rank = row.chart_rank
+        entry.placement_label = (
+            f"{row.chart_rank}." if row.chart_rank is not None else row.placement_label
+        )
+        entry.raw = {
+            "list_position": row.rank,
+            **(row.raw or {}),
+        }
         entry.weeks_on_chart = row.weeks_on_chart
         entry.peak_rank = row.peak_rank
         entry.source_url = row.source_url
-        entry.raw = row.raw or None
+        if entry.raw == {}:
+            entry.raw = None
         entry.updated_at = utcnow()
         if created_entry:
             session.add(entry)

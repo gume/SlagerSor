@@ -180,7 +180,8 @@ no Deezer match is found yet.
 | `slagerlistak_radio` | `https://slagerlistak.hu` Rádiós Top 100 year-end tables | 2004–2026 | Scraped live; parser handles `td.no_sor`, `td.hetek_szama_sor`, `td.csucs_sor`, `td.lemez_sor2`. Only actually published years are imported; missing years are reported in CLI output, job results/logs, `/api/charts` and the console. |
 | `tancdalfesztival` | Hungarian Wikipedia edition pages ("Döntő" finalist tables only) | 1965–2003 | Parses finalists/placed songs with performer, title and placement when present; skips `Elődöntő`/preliminary tables, references/templates, and `n.a.` titles. Pages with no finalist table (e.g. 1965, 1970, 1993 second edition) are reported as missing years. |
 | `billboard_year_end` | `billboard_top20_1959_2026.json` (repository root) | 1959–2026 | Local JSON; ranks kept. Numeric artist names (e.g. `702`) are valid; duplicate `(year, rank)` rows merge to the first. |
-| `de_year_end` | `de_top20_1960_2026.json` | 1960–2026 | Local JSON. The supplied file starts in 1971 and its artist column is corrupted/mixed with album-chart data; the loader validates and rejects the whole unusable file instead of importing wrong "songs", reporting the reason and missing years. |
+| `de_year_end` | `de_top20_1960_2026.json` rows marked `de_year_end_old` | 1960–2026 | Local JSON. Real year-end positions keep their official rank. The old file's numeric-artist/album corruption is still detected and rejected. |
+| `de_number_ones` | `de_top20_1960_2026.json` rows from the Wikipedia yearly "number-one hits" lists | 1960–2026 | Local JSON. Sorted by **weeks at number one**, so these rows are *not* year-end ranks: `rank` stays `NULL`, the list order is stored in `raw.list_position`, and the console shows them as "unranked". Rows with `de_year_end_old` in the same file keep their real year-end position. |
 | `uk_year_end`, `uk_top10_ranked` | `uk_top20_1960_2026.json` | 1960–2026 | Local JSON split by row `source`. Titles are cleaned (`"`, `‡`, `♦`, `(#N)`, medley slashes); known album-chart blocks (1970/1971/2016 `uk_year_end`) are skipped and reported; malformed rows are dropped and reported. |
 | `hungarian_song_list` | `hungarian.txt` (`year;artist;title`) | 1960–2026 | Local TXT; no ranks. Duplicate lines merge; conflicting years for the same normalized artist+title are kept as separate chart entries and listed in the report. |
 
@@ -193,6 +194,18 @@ published on slagerlistak.hu (Wayback coverage is partial), the 2026 radio chart
 published yet, and some Wikipedia edition pages lack finalist tables. The DE file's
 1960–1970 years are absent and 1971+ is rejected as corrupted; a reliable source can be
 supplied later through the same loader.
+
+**Placements are queryable:** `chart_entries.rank` only holds a real chart
+position (Billboard, German year-end, UK year-end, slagerlistak); order-only lists
+(`de_number_ones`, `uk_top10_ranked`) have `rank = NULL` and keep their place in
+`raw.list_position`. The `GET /api/songs` endpoint can therefore filter the catalog by
+chart scene: `chart_year=1975` (any chart entry in that year), `chart_rank=1&chart_rank_max=5`
+(top 5), `chart_source=billboard_year_end` (one chart) or `chart_category=local|scraped`
+(all local lists / all scraped charts). Songs get `charts[]`/`chart_best_rank` in the list
+response and `chart_placements[]`/`chart_best` when `chart_year` is supplied. The console
+has a **Chart rankings** filter row (chart/list, chart year, top N) and a Chart column
+showing "#3"-style badges for ranked placements and "list order" badges for duration-only
+lists.
 
 **Idempotency and duplicate handling:** chart entry identity is
 `(chart_source, external_key)`; rerunning updates rows in place. Songs are merged onto

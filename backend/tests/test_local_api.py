@@ -215,5 +215,21 @@ def test_local_list_console_controls_are_wired(client):
         "jobGlobalSync",
         "localTitle",
         "globalTitle",
+        # Chart rankings filter row (top N of a chart year).
+        "f-chart-source",
+        "f-chart-year",
+        "f-chart-top",
+        "chart_rank_max",
+        "chartPlacementBadges",
+        "thChart",
+        "chartTop5",
     ):
         assert marker in js
+    for marker in (
+        'id="f-chart-source"',
+        'id="f-chart-year"',
+        'id="f-chart-top"',
+        'data-i18n="thChart"',
+        'data-i18n="chartFilters"',
+    ):
+        assert marker in index

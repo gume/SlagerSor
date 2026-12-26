@@ -28,6 +28,7 @@ from ..models import ChartEntry, Song
 from . import chart_import, charts, service
 from .charts import (
     BILLBOARD_SOURCE,
+    DE_NUMBER_ONES_SOURCE,
     DE_SOURCE,
     HUNGARIAN_SOURCE,
     LOCAL_SOURCES,
@@ -211,10 +212,15 @@ def build_coverage(
     if "billboard" in sources or BILLBOARD_SOURCE in sources:
         # Global missing-year union is useful even with multiple sources.
         pass
-    nominal_years: set[int] = set()
+    # Missing years are the intersection of the nominal ranges: a year counts
+    # as present when at least one source in the file covers it (e.g. the
+    # German file mixes a real 1971 year-end list with Wikipedia number-one
+    # hits for the other years).
+    nominal_years: set[int] | None = None
     for source in sources:
         start, end = _source_bounds(source)
-        nominal_years.update(range(start, end + 1))
+        years = set(range(start, end + 1))
+        nominal_years = years if nominal_years is None else nominal_years & years
     if nominal_years:
         output["missing_years"] = sorted(nominal_years - all_present)
     else:
@@ -271,6 +277,7 @@ def _make_local_row(
     scope_meta: dict[str, Any],
     raw: dict[str, Any] | None = None,
     source_url: str | None = None,
+    chart_rank: int | None = None,
 ) -> ChartRow:
     norm_artist = normalize_text(artist)
     norm_title = normalize_text(title)
@@ -285,6 +292,7 @@ def _make_local_row(
         rank=rank,
         placement_label=f"{rank}." if rank is not None else None,
         source_url=source_url,
+        chart_rank=chart_rank,
         raw={
             **(raw or {}),
             "local_file": scope_meta.get("filename"),
@@ -335,6 +343,7 @@ def load_billboard(path: Path, spec: dict[str, str] | None = None) -> LocalLoadR
                     f"https://en.wikipedia.org/wiki/"
                     f"Billboard_Year-End_Hot_100_singles_of_{year}"
                 ),
+                chart_rank=rank,
             )
         )
     deduped, duplicates = _dedupe_rows(rows)
@@ -354,6 +363,33 @@ def load_billboard(path: Path, spec: dict[str, str] | None = None) -> LocalLoadR
         ),
     }
     return LocalLoadResult(path=path, kind="billboard", rows=deduped, report=report)
+
+
+# German Wikipedia yearly "number-one hits" lists are sorted by how long a
+# song stayed at number one (longest first). The rank inside the file is that
+# duration order, not a year-end singles position.
+DE_DURATION_RANKS = "de_number_ones"
+DE_YEAR_END_RANKS = "de_year_end"
+
+
+def _de_rank_kind(items: list[dict[str, Any]]) -> str:
+    """Decide whether DE file ranks are year-end positions or duration order.
+
+    ``de_number_ones`` (Wikipedia number-one hits per year) ranks by weeks at
+    number one. The filename in ``source`` names the list; the current file
+    mixes ``de_year_end_old`` (a real top-20 year-end list for a few years) and
+    ``de_number_ones``.
+    """
+    hints = {str(item.get("source") or "").strip().lower() for item in items}
+    hints.discard("")
+    duration_hints = hints & {"de_number_ones", "de_number_ones_old"}
+    year_end_hints = hints & {"de_year_end", "de_year_end_old"}
+    if duration_hints and not year_end_hints:
+        return DE_DURATION_RANKS
+    if year_end_hints and duration_hints:
+        # Mixed file: decide per row (see ``load_de``).
+        return DE_DURATION_RANKS
+    return DE_YEAR_END_RANKS
 
 
 def load_de(path: Path, spec: dict[str, str] | None = None) -> LocalLoadResult:
@@ -405,48 +441,108 @@ def load_de(path: Path, spec: dict[str, str] | None = None) -> LocalLoadResult:
         }
         return LocalLoadResult(path=path, kind="de", rows=[], report=report)
 
+    rank_kind = _de_rank_kind(items)
+    duration_order = rank_kind == DE_DURATION_RANKS
     rows: list[ChartRow] = []
     invalid = 0
+    invalid_examples: list[str] = []
+    year_end_years: set[int] = set()
+    duration_years: set[int] = set()
     for index, item in enumerate(items, start=1):
         year = _int_value(item.get("year"))
         rank = _int_value(item.get("rank"))
         artist = clean_artist(item.get("artist"))
         title = clean_title(item.get("title"))
+        original_source = str(item.get("source") or "").strip()
         if (
             year is None
             or not (1850 <= year <= 2100)
             or rank is None
             or rank < 1
             or not _valid_artist(artist)
-            or not _valid_title(title)
         ):
             invalid += 1
+            if len(invalid_examples) < 10:
+                invalid_examples.append(
+                    f"row {index}: {item.get('year')!r} #{item.get('rank')!r} "
+                    f"{item.get('artist')!r} / {item.get('title')!r}"
+                )
             continue
+        if not _valid_title(title):
+            # German song titles can legitimately be numeric ("19", "90-60-111").
+            if not title or len(title) > 500 or _looks_like_date(title):
+                invalid += 1
+                if len(invalid_examples) < 10:
+                    invalid_examples.append(
+                        f"row {index}: {item.get('year')!r} #{item.get('rank')!r} "
+                        f"{item.get('artist')!r} / {item.get('title')!r}"
+                    )
+                continue
+        # The old DE fill script used ``de_year_end_old`` for real year-end
+        # top-20 rows even inside a duration-ordered file.
+        row_is_year_end = original_source in {
+            "de_year_end_old",
+            "de_year_end",
+        } or not duration_order
+        if row_is_year_end:
+            source = DE_SOURCE
+            chart_name = "German year-end singles (top 20)"
+            chart_rank = rank
+            year_end_years.add(year)
+            source_url = f"https://de.wikipedia.org/wiki/Liste_der_Nummer-eins-Hits_in_Deutschland_({year})"
+            rank_note = "official year-end position from the supplied list"
+        else:
+            source = DE_NUMBER_ONES_SOURCE
+            chart_name = "German number-one hits by chart duration"
+            # Weeks at #1 come from the list order such as "4 Wochen" -> 4.
+            weeks = _int_value(item.get("weeks"))
+            chart_rank = None
+            duration_years.add(year)
+            source_url = f"https://de.wikipedia.org/wiki/Liste_der_Nummer-eins-Hits_in_Deutschland_({year})"
+            rank_note = (
+                "ordered by weeks at number one in the yearly Wikipedia list; "
+                "not a year-end top-20 ranking"
+            )
+            if weeks is not None:
+                rank_note += f" ({weeks} weeks at #1)"
         rows.append(
             _make_local_row(
-                source=DE_SOURCE,
-                chart_name="German year-end singles (top 20)",
+                source=source,
+                chart_name=chart_name,
                 year=year,
                 rank=rank,
                 artist=artist,
                 title=title,
                 scope_meta=spec,
-                raw={"file_row": index, "original_source": item.get("source")},
+                raw={
+                    "file_row": index,
+                    "original_source": original_source or None,
+                    "rank_note": rank_note,
+                },
+                source_url=source_url,
+                chart_rank=chart_rank,
             )
         )
     deduped, duplicates = _dedupe_rows(rows)
     report = {
         "file": str(path),
         "kind": "de",
+        "rank_kind": rank_kind,
         "rows_read": len(items),
         "valid_rows": len(deduped),
         "invalid_rows": invalid,
         "duplicates_removed": duplicates,
+        "invalid_examples": invalid_examples,
         "rejected": False,
         "coverage": build_coverage(
             deduped,
-            expected_sources=[DE_SOURCE],
+            expected_sources=[DE_SOURCE, DE_NUMBER_ONES_SOURCE],
             errors=[f"skipped invalid rows: {invalid}"] if invalid else [],
+            note=(
+                "German number-one hits from Wikipedia, ordered by weeks at #1 "
+                "(duration order, not a year-end top list). Real year-end rows keep "
+                "their official positions."
+            ),
         ),
     }
     return LocalLoadResult(path=path, kind="de", rows=deduped, report=report)
@@ -522,6 +618,9 @@ def load_uk(path: Path, spec: dict[str, str] | None = None) -> LocalLoadResult:
                     if list_order
                     else f"https://en.wikipedia.org/wiki/{year}_in_British_music"
                 ),
+                # uk_top10_ranked "ranks" are row order in an alphabetical
+                # list table, so only year-end rows carry a real chart rank.
+                chart_rank=None if list_order else rank,
             )
         )
     deduped, duplicates = _dedupe_rows(rows)

@@ -137,7 +137,71 @@ def test_de_loader_rejects_corrupted_album_scrape_and_accepts_valid_rows(tmp_pat
     assert loaded_valid.report["invalid_rows"] == 1
     assert loaded_valid.rows[0].chart_source == charts.DE_SOURCE
     assert loaded_valid.rows[0].rank == 1
+    assert loaded_valid.rows[0].chart_rank == 1
     assert loaded_valid.rows[0].artist == "Matthias Reim"
+    assert loaded_valid.report["rank_kind"] == "de_year_end"
+
+
+def test_de_number_one_file_keeps_duration_order_and_real_year_end_rows(tmp_path):
+    path = _write_json(
+        tmp_path / "de_top20_1960_2026.json",
+        [
+            {
+                "year": 1971,
+                "rank": 1,
+                "artist": "Danyel Gérard",
+                "title": "Butterfly",
+                "source": "de_year_end_old",
+            },
+            {
+                "year": 1972,
+                "rank": 1,
+                "artist": "Tony Christie",
+                "title": "(Is This the Way to) Amarillo",
+                "source": "de_number_ones",
+            },
+            {
+                "year": 1972,
+                "rank": 2,
+                "artist": "Middle of the Road",
+                "title": "Sacramento",
+                "source": "de_number_ones",
+            },
+            {
+                "year": 1985,
+                "rank": 8,
+                "artist": "Paul Hardcastle",
+                "title": "19",
+                "source": "de_number_ones",
+            },
+        ],
+    )
+    loaded = local_lists.load_de(path, {"filename": path.name})
+    report = loaded.report
+    assert report["rejected"] is False
+    assert report["rank_kind"] == "de_number_ones"
+    assert report["valid_rows"] == 4
+    assert report["invalid_rows"] == 0
+    by_key = {(row.chart_year, row.title): row for row in loaded.rows}
+    # Real year-end rows keep their official position.
+    year_end = by_key[(1971, "Butterfly")]
+    assert year_end.chart_source == charts.DE_SOURCE
+    assert year_end.chart_rank == 1
+    # Duration-ordered rows are not year-end ranks: place only in list order.
+    duration = by_key[(1972, "(Is This the Way to) Amarillo")]
+    assert duration.chart_source == charts.DE_NUMBER_ONES_SOURCE
+    assert duration.chart_rank is None
+    assert duration.rank == 1
+    assert "weeks at number one" in duration.raw["rank_note"]
+    # Numeric song titles are legitimate ("19", "90-60-111").
+    assert by_key[(1985, "19")].chart_source == charts.DE_NUMBER_ONES_SOURCE
+    coverage = report["coverage"]
+    assert coverage["sources"][charts.DE_SOURCE]["fetched_years"] == [1971]
+    assert coverage["sources"][charts.DE_NUMBER_ONES_SOURCE]["fetched_years"] == [1972, 1985]
+    # Global missing years are the union of the covered years, not per-source gaps.
+    assert 1971 not in coverage["missing_years"]
+    assert 1972 not in coverage["missing_years"]
+    assert 1960 in coverage["missing_years"]
 
 
 def test_uk_loader_cleans_titles_skips_album_blocks_and_drops_malformed_rows(tmp_path):
