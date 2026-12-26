@@ -27,7 +27,7 @@ Discogs token is only a search helper for songs Deezer cannot find; it never set
 | 0. Concept, rules, plans | **Documented** (`docs/`) |
 | 1. Keyless collection pipeline + collection console | **Implemented** (v0.1: multi-database catalogs, chart placements, global song DB) |
 | 2. Game API, admin auth, statistics, audio proxy | Planned |
-| 3. Single-phone Classic mode (online web game) | **Playable playground** at `/play` — see `docs/06-party-game.md` |
+| 3. Single-phone game (online web game) | **Playable playground** at `/play`: variants SlágerLánc and SlágerSor — see `docs/06-party-game.md` |
 | 4. Single-phone Party mode (online web game) | Planned |
 | 5. Dedicated host + personal phones | Planned |
 | 6. Host + paper / year cards | Planned |
@@ -119,7 +119,7 @@ Read in this order:
 | Frontend | Mobile-first web app served by FastAPI as plain HTML/CSS/JS assets (`backend/slagersor/web/`). No React/Node build step, no service worker, no offline mode. Dark/light via `color-scheme`; EN/HU toggle persisted in `localStorage`. |
 | Collection console | Embedded in the backend at `/`; browse, play previews, edit/lock years, run discovery/enrichment jobs, export CSV. Unauthenticated in v0.1 (localhost/trusted network); admin auth planned for phase 2. |
 | Statistics | Anonymous attempt events aggregated per song on the server. There are no local/client-side statistics because there is no offline play. |
-| API keys | None required. MusicBrainz/Wikidata use a meaningful `SLAGERSOR_USER_AGENT`; Deezer public endpoints work without credentials. Optional: `DISCOGS_PAT` (free Discogs token) only helps disambiguate songs for the search; no token is needed for years. |
+| API keys | None required. MusicBrainz/Wikidata use a meaningful `SLAGERSOR_USER_AGENT`; Deezer public endpoints work without credentials. Optional: `DISCOGS_PAT` (free Discogs token) only helps disambiguate songs for the search; no token is needed for years. Planned (concept, `docs/06-party-game.md` §7): an LLM reviewer with an operator-provided key/endpoint to confirm Discogs/YouTube identifications — it never sets years either. |
 
 ## Working name / trademark note
 

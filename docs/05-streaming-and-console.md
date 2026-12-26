@@ -103,7 +103,7 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
   accepts a new plain name to create/migrate; disabled/blocked with a message while jobs
   run, and clearing catalog selection/global check state after a switch), EN/HU toggle
   persisted in `localStorage` (`slagersor.lang`), CSV export link `/api/export.csv`,
-  refresh-all button.
+  refresh-all button and a **▶ Play** link to the single-phone game (`/play`).
 - **Stat cards:** total, per status, playable, locked, missing preview, inactive and per
   scope counts; clicking a card applies the matching catalog filter.
 - **Collect from Deezer:** curated preset buttons (background `preset` jobs) and a
@@ -132,6 +132,15 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
   stats from `GET /api/global` (total/enriched/with-Deezer, status/key summaries,
   per-database/chart-source presence) and the latest check result (local songs, matches,
   duplicate groups, missing examples).
+- **Find missing Deezer links card:** `POST /api/game/deezer-gaps/scan` shows how many
+  songs of the active database have no Deezer track (and how many were already tried);
+  "Repair in background" queues a `deezer_gaps` job that re-runs the staged Deezer
+  search and writes found tracks into the catalog (doc 06 §4.1).
+- **Song dialog – preview clip section:** for songs without a Deezer preview the
+  dialog offers "Find video" (`POST /api/songs/{id}/clip/search`, scored YouTube
+  candidates), "Download preview clip" (`POST /api/songs/{id}/clip`, downloads and cuts
+  a ~30 s excerpt into `data/clips/`), an audition link, the YouTube link and "Delete
+  clip". A ready clip makes the song playable (doc 06 §6).
 - **Song catalog:** debounced search (`q`), filters for status, scope, genre, preview,
   playable, active, locked and sort, per-page selector, reset; row selection with
   select-page/select-all; bulk bar (set scope, add/remove genres, activate/deactivate,
@@ -170,10 +179,10 @@ failure on `refresh-preview`.
 | GET | `/meta` | App/version, bilingual scopes, statuses, genres, presets (description, scope, genres, playlist queries), action labels and settings (`user_agent`, not secret). |
 | GET | `/stats` | `catalog_counts` plus `missing_preview` and `inactive` counts. |
 | GET | `/songs` | Paginated catalog: `q`, comma-separated `status`, `scope`, `genre`, `preview=yes\|no`, `playable=yes\|no`, `active=true\|false`, `locked=true\|false`, `sort` (`id_asc` default, `id_desc`, `year_asc`, `year_desc`, `chart_year_asc`, `chart_year_desc`, `artist_asc`, `title_asc`, `updated_desc`, `status_asc`), `page` ≥ 1, `per_page` 1–100 (page clamped to range). Chart filters: `chart_year` 1850–2100 (any chart entry that year), `chart_rank`/`chart_rank_max` 1–500 (default `chart_rank_max=5`; 400 when max < min), `chart_source` (one source key, or `local`/`scraped` for the groups), `chart_category=local\|scraped`. Each item carries `charts[]` (`source`, `year`, `rank`, `list_position`) and `chart_best_rank`; with `chart_year` it also carries `chart_placements[]` and `chart_best` (with `duration_order`, `list_position`, `rank_note`). Returns `{items, total, page, per_page, pages}`. |
-| GET | `/songs/{id}` | Full detail: base fields plus `tracks[]`, `evidence[]`, `audits[]` (latest 40). 404 unknown. |
+| GET | `/songs/{id}` | Full detail: base fields plus `tracks[]`, `clips[]` (preview clips), `evidence[]`, `audits[]` (latest 40). List/detail items also carry `clip` (status, video URL, audition URL) and `has_preview` is true for a ready clip. 404 unknown. |
 | PATCH | `/songs/{id}` | Partial edit via `SongPatch`: `title`, `artist`, `scope`, `genres` (replace), `genres_add`, `genres_remove`, `active`, `status_note`, `year` 1000–2100, `year_date` `YYYY[-MM[-DD]]`, `year_status`, `year_locked`, `source_url`, `note`. Metadata-only edits do not lock the year; changing year/date or explicitly passing year status/lock/source/note writes manual evidence and locks per service rules. Audit-logged; returns detail. |
 | POST | `/songs/{id}/unlock` | Clear `year_locked`, re-resolve year/status from remaining evidence, audit; returns detail. |
-| POST | `/songs/{id}/refresh-preview` | Re-fetch preferred Deezer track with cache bypass; returns `{song_id, preview_url}`. |
+| POST | `/songs/{id}/refresh-preview` | Re-fetch preferred Deezer track with a forced cache bypass (fresh signed preview URL); returns `{song_id, preview_url}`. |
 | POST | `/songs/{id}/check-audio` | Synchronous ranged preview check; `{song_id, ok, detail}`. |
 | POST | `/songs/bulk` | `{song_ids: [≥1], patch: SongPatch, note?}`; reuses `update_song` per id, skips unknown ids; returns `{updated, count}`. |
 | POST | `/discover` | Enqueue `discover` job. Body: `mode` (`tracks` default, `playlist`, `playlist_id`, `artist`), `query`, `artist`, `track`, `playlist`, `playlist_id`, `scope`, `genres[]`, `limit` 1–100, `max_playlists` 1–5, `refresh`. Mode inputs validated (400). |
@@ -181,6 +190,13 @@ failure on `refresh-preview`.
 | POST | `/enrich` | Enqueue `enrich` job: `{song_ids?, statuses?, scope?, limit? (1–500), refresh?, wikidata? (true)}`; 400 invalid status value. |
 | POST | `/check-audio` | Enqueue `check_audio` job: `{song_ids?, limit? (1–500, default 50), only_missing?}`. |
 | POST | `/verify` | Recompute status/year from stored evidence for all or `{song_ids}`; skips locked songs; returns `{checked, changed}`. |
+| GET | `/clips/tools` | Availability of `ffmpeg`, `ffprobe` and `yt-dlp`. |
+| POST | `/songs/{id}/clip/search` | YouTube candidates for the song (score, channel, duration, URL). 502 when the search fails. |
+| POST | `/songs/{id}/clip` | `{video_url?, start_s?, instrumental?}`: download, analyse and cut the ~30 s clip (synchronous, ~30 s); stores a `song_clips` row; 502 with a readable error. |
+| GET | `/songs/{id}/clip` | The stored clip as `audio/mp4` (`?download=1` adds an attachment name); 404 when there is none. |
+| DELETE | `/songs/{id}/clip` | Remove the clip row and file. |
+| POST | `/game/deezer-gaps/scan` | Count songs of a catalog without a Deezer track (`{database?}` defaults to the active one). |
+| POST | `/game/deezer-gaps/repair` | Retry the staged Deezer search; `{database?, limit?}` — with `limit` synchronous, otherwise a `deezer_gaps` job. The party game's own endpoints are listed in [06-party-game.md §4](06-party-game.md#4-http-api-prefix-apigame). |
 | GET | `/jobs` | `{items: [...]}` in-memory jobs, newest first. |
 | GET | `/jobs/{id}` | One job with progress/log/result/error; 404 unknown. |
 | GET | `/runs` | Recent `discovery_runs` (`limit` 1–100, default 20), newest first, with params and counts. |
@@ -212,6 +228,7 @@ limits serialized across jobs. Restart clears jobs/logs; catalog, `admin_audit` 
 | `check_audio` | `POST /api/check-audio` | Explicit ids or first songs (optionally `only_missing`), ranged GET each preferred preview URL, update preview state. | `checked`, `ok`, `failed[]`, message. |
 | `charts_import` | `POST /api/charts/import` | Scrapes selected chart sources/years with `charts.scrape_charts`, logs coverage/missing years, imports rows via `chart_import.import_chart_rows` (Deezer match + local dedupe + global cache + placeholders) and optionally retries missing matches. | `coverage`, `import` summary, message including missing years. |
 | `local_import` | `POST /api/lists/import` | Resolves selected repository local list files, calls `local_lists.import_local_lists` (loaders/sanitizers/reports, chart import, optional enrichment of newly imported unverified/disputed songs in imported sources), logs per-file coverage/errors/warnings. | `files[]` reports+import summaries, `import` aggregate, `enrich` summary, message. |
+| `deezer_gaps` | `POST /api/game/deezer-gaps/repair` | Re-runs the staged Deezer search for catalog songs that have no Deezer track (skipping ones already tried), writes found tracks into the active catalog and warms the shared global index. | `database`, `missing`, `already_checked`, `attempted`, `repaired[]`, `failed[]`, message. |
 | `global_sync` | `POST /api/global/sync` | Calls `global_store.record_many_songs` for all songs of the current database, preserving previously enriched cache entries. | `recorded`, `failed`, `database`, `total`, message. |
 
 ## 6. Curated presets
@@ -308,6 +325,9 @@ slagersor-web   # http://127.0.0.1:8765
   - service (ingest, discovery modes, enrichment with ISRC/title fallback, Wikidata
     agree/mismatch/absent, near-tied releases, locks/override/unlock, metadata edits,
     bulk updates, preview refresh/check, CSV, genre seed);
+  - party game (catalog pool merge/filters, chain flow with the moving reference,
+    sort variant dealing, reveal details, preview tokens/clips, Deezer gap repair),
+    preview clips (tool detection, video scoring, ffmpeg excerpt + API);
   - API/TestClient (health/meta/stats, filters/sort/pagination, detail, PATCH errors,
     bulk, verify, runs, discover validation, background jobs with monkeypatched
     collector, sync preview endpoints, static assets/favicon);

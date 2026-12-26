@@ -7,8 +7,9 @@ songs come from, how the gameplay year is verified, how the catalog database is
 maintained, and what the collector CLI does. Rules that reference the year live in
 [01-concept.md §4.2](01-concept.md#42-year-rule-what-year-is-shown-and-played).
 
-**Confirmed decisions (2026-12):** no Discogs API token will be used and no token-gated
-source is required. MusicBrainz is the primary authority; Wikidata (keyless) and manual
+**Confirmed decisions (2026-12):** no token-gated source is required for verification.
+The optional Discogs token (and the planned LLM reviewer, doc 06 §7) only help to
+identify songs and pick a clip; they never set the year. MusicBrainz is the primary authority; Wikidata (keyless) and manual
 review with a cited source provide corroboration. The catalog database is SQLite.
 **Previews are always streamed from Deezer at play time** — there are no offline packs,
 embedded audio exports or local MP3 library.
@@ -65,7 +66,8 @@ international songs** across several decades and genres, then grow via presets a
 | **Manual admin/CLI** | Local | Final arbiter | Resolving disputes, fixing names/tags, approving/rejecting second-source corroboration, adding evidence URL | – |
 | Legacy `hungarian_songs.json/yaml` | – | Import seed only | Deezer ids/titles/source playlist as unverified candidates | Year truth |
 
-**Not used:** Discogs (search requires a token; excluded by decision). Other token-gated
+**Not used for years:** Discogs (optional token; identification only) and LLMs (planned
+review, never authority). Other token-gated
 or weak sources were evaluated and rejected for automatic verification — see §3.4.
 
 ### 3.1 Deezer endpoints used
@@ -136,7 +138,7 @@ track lookup. Register app credentials for production if needed; keep them in en
 | **Apple Music / iTunes Search API** | No key needed, but `releaseDate` describes a particular store release/reissue and editions differ; not authoritative for the original year. Could be a discovery hint later. |
 | **Spotify Web API** | Requires client credentials (token) and album `release_date` often reflects a reissue/compilation. Rejected. |
 | **Last.fm / Genius / TheAudioDB** | API keys/tokens required, and/or dates are user-generated or missing. Rejected. |
-| **Discogs** | Requires a token for search. Rejected by decision. |
+| **Discogs** | Optional personal token; used only as a last-resort search hint / identification. Never for years. |
 | **Deezer album date** | Same catalog family as the track hint; compilation/reissue dates. Hint only. |
 
 If a new keyless structured source becomes available, it can be added as `other` evidence

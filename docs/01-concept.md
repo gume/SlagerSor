@@ -113,6 +113,12 @@ recording used for the played preview**, in any market.
 
 ## 5. Game modes
 
+The implemented v0.1 single-phone game has two variants (doc
+[06-party-game.md](06-party-game.md)): **SlágerLánc** (timeline chain: the shown year
+moves forward, guess newer/older) and **SlágerSor** (the app only deals songs; the
+players sort them on paper). The classic/party mode descriptions below remain the
+long-term target.
+
 ### 5.1 Classic mode (Klasszikus mód)
 
 Turn-based, exclusive, sharing one phone. **The active player is the only person who
@@ -488,8 +494,12 @@ Confirmed by the product owner (2026-12):
 - **Name:** Classic mode / Klasszikus mód; Party mode / Party mód.
 - **Languages:** multi-language architecture; Hungarian + English first.
 - **Catalog DB:** SQLite.
-- **No Discogs token:** verification uses MusicBrainz + keyless sources (Wikidata /
-  manual review).
+- **No Discogs token required:** year verification uses MusicBrainz + keyless sources
+  (Wikidata / manual review). A **personal Discogs token** (`DISCOGS_PAT`, free
+  account) is optional and is used only to *identify* songs for the search / YouTube
+  fallback, never to set the year. **LLM-based checking** (planned, doc 06 §7) is
+  likewise opt-in: it needs an operator-provided key and endpoint and only reviews a
+  candidate, a human still confirms.
 - **Streaming-only, online play:** no offline play, no airplane mode, no downloadable or
   embedded audio packs. Every clip is the 30 s Deezer preview streamed at play time.
 - **Web UI:** mobile-first web app served by FastAPI with plain HTML/CSS/JS assets; no

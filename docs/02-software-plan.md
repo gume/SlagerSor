@@ -38,7 +38,10 @@ repository layout, data model, API, security, tests, deployment and delivery ord
   v0.1 collection console is unauthenticated and binds to `127.0.0.1` by default; admin
   authentication is required before exposing it or the game backend publicly.
 - Unrevealed song identity must never be sent to a guessing client before reveal.
-- Keyless sources only: no Discogs token and no other required third-party API key.
+- Keyless sources only for verification: MusicBrainz + Wikidata/manual review. Optional
+  helpers that may use a personal token: Discogs (`DISCOGS_PAT`, song identification
+  only) and an LLM reviewer (operator key, planned — doc 06 §7). None of them is
+  required to collect or play.
 - Be a polite API citizen: rate limits, retries with exponential backoff, disk caching.
 
 ## 2. Architecture overview
@@ -554,7 +557,8 @@ Layout and behaviour:
   (planned deployment).
 - **Provider privacy/etiquette:** rate limits (Deezer 0.15 s, MusicBrainz 1.1 s,
   Wikidata 1.1 s between calls by default), retries with backoff, cached GET responses
-  and a meaningful User-Agent. No scraping. No Discogs or token-gated sources.
+  and a meaningful User-Agent. No scraping. Provider tokens are optional helpers only
+  (Discogs identification, planned LLM review); verification itself needs none.
 - **Privacy:** no accounts, email, location or trackers. Game nicknames are ephemeral;
   statistics are aggregate and anonymous (doc 04). There is no client-side statistics
   store and no offline data.
