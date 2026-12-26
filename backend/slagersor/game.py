@@ -31,7 +31,7 @@ from .config import Settings, get_settings
 GAME_CHAIN = "chain"  # SlágerLánc: newer/older guesses, moving anchor
 GAME_SORT = "sort"  # SlágerSor: sort the songs yourself (one phone + paper)
 GAME_KINDS = (GAME_CHAIN, GAME_SORT)
-SORT_DEAL_MODES = ("random", "year", "era")
+SORT_DEAL_MODES = ("random", "in_year")
 
 TOKEN_TTL_S = 55 * 60  # Deezer preview links live about an hour
 PREVIEW_FRESH_S = 10 * 60
@@ -81,6 +81,9 @@ _SUMMARY_LOCK = threading.Lock()
 
 def _now() -> str:
     return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+_now_dt = _now
 
 
 def sessions_path(settings: Settings | None = None) -> Path:
@@ -556,17 +559,15 @@ def normalize_config(config: dict[str, Any] | None) -> dict[str, Any]:
     if kind not in GAME_KINDS:
         kind = GAME_CHAIN
     deal_mode = str(data.get("deal_mode") or "random")
+    if deal_mode in ("year", "era"):  # older names
+        deal_mode = "random" if deal_mode == "year" else "in_year"
     if deal_mode not in SORT_DEAL_MODES:
         deal_mode = "random"
     try:
         deal_year = int(data["deal_year"]) if str(data.get("deal_year") or "").isdigit() else None
     except (TypeError, ValueError):
         deal_year = None
-    try:
-        deal_window = int(data.get("deal_window") or 3)
-    except (TypeError, ValueError):
-        deal_window = 3
-    deal_window = max(1, min(deal_window, 10))
+    deal_window = 0
     chosen = [str(item) for item in (data.get("databases") or []) if str(item).strip()]
     if not chosen:
         chosen = [databases.databases_payload()["active"]["name"]]
@@ -613,7 +614,7 @@ def normalize_config(config: dict[str, Any] | None) -> dict[str, Any]:
         "kind": kind,
         "deal_mode": deal_mode,
         "deal_year": deal_year,
-        "deal_window": deal_window,
+        "deal_window": 0,
         "reveal_years": bool(data.get("reveal_years", True)),
         "databases": chosen,
         "years": {"from": span_from, "to": span_to},
@@ -723,6 +724,9 @@ def build_pool(
     config = normalize_config(config)
     merged: list[dict[str, Any]] = []
     by_key: dict[str, dict[str, Any]] = {}
+    # Guard against the same recording arriving twice through different keys
+    # (e.g. the same Deezer id indexed under two spellings) or shops that store
+    # one id twice: the deck must never deal a song twice.
     for name in config["databases"]:
         songs = _read_catalog(name)
         if songs is None:
@@ -760,6 +764,32 @@ def build_pool(
     if seed_song and seed_song.get("deezer_id"):
         pass
     _global_deezer_lookup(merged)
+    # Collapse records that ended up sharing a Deezer id (older imports).
+    seen_tracks: dict[str, dict[str, Any]] = {}
+    unique: list[dict[str, Any]] = []
+    for song in merged:
+        deezer_id = str(song.get("deezer_id") or "")
+        if deezer_id and deezer_id in seen_tracks:
+            keep = seen_tracks[deezer_id]
+            for other in song.get("databases") or []:
+                if other not in keep.setdefault("databases", []):
+                    keep["databases"].append(other)
+            continue
+        if deezer_id:
+            seen_tracks[deezer_id] = song
+        unique.append(song)
+    merged = unique
+    # One song id must not appear twice either (a shared cache may hand out the
+    # same song object twice); keep the first copy.
+    seen_ids: set[int] = set()
+    deduped: list[dict[str, Any]] = []
+    for song in merged:
+        song_id = int(song["id"])
+        if song_id in seen_ids:
+            continue
+        seen_ids.add(song_id)
+        deduped.append(song)
+    merged = deduped
     dates = _global_release_dates(song.get("deezer_id") for song in merged)
     # Playback default requirement: only songs whose release date is actually
     # known (year, or year+month, or full date) against the selected boundary
@@ -943,6 +973,225 @@ def _clip_for_token(token: str) -> Path | None:
 def _clip_preview_response(token: str, clip: Path) -> dict[str, Any]:
     # Game clients use the token route below; expose it as a relative URL.
     return {"preview_url": f"/api/game/preview/{token}/clip", "cached": True}
+
+
+def repair_deezer_gaps(
+    database: str,
+    *,
+    limit: int | None = None,
+    collector: Any = None,
+    progress: Any = None,
+) -> dict[str, Any]:
+    """Retry Deezer matching for catalog songs that have no track at all.
+
+    The console's song dialog offers this per database ("Find missing Deezer
+    links"). Songs already tried by chart import / previous repairs (known in
+    the shared global song index as checked without a Deezer id) are skipped
+    unless ``limit`` forces a re-scan; a successful match is written into the
+    catalog (preferred Deezer track) so the game can play it.
+    """
+    path = _catalog_path(database)
+    if path is None or not path.exists():
+        raise KeyError(f"Unknown database: {database}")
+    # Read fresh: a repair run may just have written tracks into this catalog.
+    songs = _fresh_catalog(database)
+    candidates = [song for song in songs if not song.get("deezer_id")]
+    already = [song for song in candidates if _was_checked_without_deezer(database, song["title"], song["artist"])]
+    todo = [song for song in candidates if not _was_checked_without_deezer(database, song["title"], song["artist"])]
+    if limit:
+        todo = todo[: int(limit)]
+    repaired: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    close_collector = False
+    if collector is None:
+        from .collector.service import Collector
+
+        collector = Collector()
+        close_collector = True
+    try:
+        import sqlite3
+
+        from .collector import chart_import
+        from .collector.charts import ChartRow
+
+        for index, song in enumerate(todo, start=1):
+            row = ChartRow(
+                chart_source=str((song.get("charts") or [{}])[0].get("source") or "manual"),
+                chart_name="Deezer gap repair",
+                chart_year=int(song["year"]),
+                artist=song["artist"],
+                title=song["title"],
+                external_key=f"repair:{song['id']}",
+            )
+            info, warning = chart_import.find_deezer_match(collector, row)
+            if progress is not None:
+                progress(index, len(todo), f"{song['artist']} — {song['title']}")
+            if info is None or not info.get("preview_url"):
+                _mark_no_deezer(database, song, title=song["title"], artist=song["artist"])
+                failed.append({"id": song["id"], "title": song["title"], "artist": song["artist"], "warning": warning})
+                continue
+            connection = sqlite3.connect(str(path), timeout=30)
+            try:
+                connection.execute("PRAGMA foreign_keys=ON")
+                existing = connection.execute(
+                    "SELECT id, song_id FROM external_tracks WHERE provider = 'deezer' AND external_id = ?",
+                    (str(info["deezer_id"]),),
+                ).fetchone()
+                has_preferred = connection.execute(
+                    "SELECT COUNT(*) FROM external_tracks WHERE song_id = ? AND provider = 'deezer'",
+                    (song["id"],),
+                ).fetchone()[0]
+                if existing is None:
+                    connection.execute(
+                        "INSERT INTO external_tracks (song_id, provider, external_id, title, artist, album, "
+                        "release_date, duration_ms, bpm, preview_url, is_preferred, preview_ok, "
+                        "preview_checked_at, discovered_via, raw, created_at, updated_at) VALUES (?, 'deezer', "
+                        "?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'game_repair', ?, datetime('now'), datetime('now'))",
+                        (
+                            song["id"],
+                            str(info["deezer_id"]),
+                            info.get("title") or song["title"],
+                            info.get("artist") or song["artist"],
+                            info.get("album"),
+                            info.get("release_date"),
+                            info.get("duration_ms"),
+                            info.get("bpm"),
+                            info.get("preview_url"),
+                            0 if has_preferred else 1,
+                            json.dumps(info.get("raw") or {}, ensure_ascii=False),
+                        ),
+                    )
+                elif int(existing[1]) != int(song["id"]):
+                    failed.append(
+                        {
+                            "id": song["id"],
+                            "title": song["title"],
+                            "artist": song["artist"],
+                            "warning": "the Deezer track already belongs to another song",
+                        }
+                    )
+                    connection.rollback()
+                    continue
+                connection.commit()
+            finally:
+                connection.close()
+            repaired.append(
+                {
+                    "id": song["id"],
+                    "title": song["title"],
+                    "artist": song["artist"],
+                    "deezer_id": str(info["deezer_id"]),
+                    "match": info.get("match_method"),
+                }
+            )
+            # Warm the shared index for the next databases.
+            with global_store._LOCK:
+                connection = global_store._connect()
+                try:
+                    connection.execute(
+                        "UPDATE global_songs SET deezer_id = ?, deezer_title = ?, deezer_artist = ?, "
+                        "deezer_preview_url = ?, updated_at = ? WHERE dedupe_key = ?",
+                        (
+                            str(info["deezer_id"]),
+                            info.get("title"),
+                            info.get("artist"),
+                            info.get("preview_url"),
+                            _now_dt(),
+                            global_store.song_key(song["title"], song["artist"]),
+                        ),
+                    )
+                    connection.commit()
+                finally:
+                    connection.close()
+    finally:
+        if close_collector:
+            try:
+                collector.close()
+            except Exception:  # noqa: BLE001
+                pass
+    return {
+        "database": database,
+        "missing": len(candidates),
+        "already_checked": len(already),
+        "attempted": len(todo),
+        "repaired": repaired,
+        "failed": failed,
+    }
+
+
+def scan_deezer_gaps(database: str) -> dict[str, Any]:
+    path = _catalog_path(database)
+    if path is None or not path.exists():
+        raise KeyError(f"Unknown database: {database}")
+    songs = _fresh_catalog(database)
+    missing = [song for song in songs if not song.get("deezer_id")]
+    already = sum(1 for song in missing if _was_checked_without_deezer(database, song["title"], song["artist"]))
+    return {
+        "database": database,
+        "songs": len(songs),
+        "missing": len(missing),
+        "already_checked": already,
+        "songs_list": [
+            {"id": song["id"], "title": song["title"], "artist": song["artist"], "year": song["year"]}
+            for song in missing[:200]
+        ],
+    }
+
+
+def _mark_no_deezer(database: str, song: dict[str, Any], *, title: str, artist: str) -> None:
+    """Remember a failed Deezer search so a later repair does not repeat it."""
+    with global_store._LOCK:
+        connection = global_store._connect()
+        try:
+            connection.execute(
+                "INSERT OR IGNORE INTO global_songs (dedupe_key, title, artist, year_status, "
+                "genres_json, enriched_at, created_at, updated_at) VALUES (?, ?, ?, 'unverified', "
+                "'[]', ?, ?, ?)",
+                (
+                    global_store.song_key(title, artist),
+                    title,
+                    artist,
+                    _now_dt(),
+                    _now_dt(),
+                    _now_dt(),
+                ),
+            )
+            row = connection.execute(
+                "SELECT id FROM global_songs WHERE dedupe_key = ?",
+                (global_store.song_key(title, artist),),
+            ).fetchone()
+            if row is not None:
+                connection.execute(
+                    "INSERT OR IGNORE INTO global_song_sources (global_song_id, database_name, "
+                    "chart_source, first_seen_at, last_seen_at) VALUES (?, ?, '', ?, ?)",
+                    (int(row[0]), database, _now_dt(), _now_dt()),
+                )
+            connection.commit()
+        finally:
+            connection.close()
+
+
+def _fresh_catalog(name: str) -> list[dict[str, Any]]:
+    """Read a catalog bypassing the summary cache (after a repair writes it)."""
+    path = _catalog_path(name)
+    if path is None or not path.exists():
+        return []
+    return _read_catalog_uncached(name, path) or []
+
+
+def _was_checked_without_deezer(database: str, title: str, artist: str) -> bool:
+    key = global_store.song_key(title, artist)
+    with global_store._LOCK:
+        connection = global_store._connect()
+        try:
+            row = connection.execute(
+                "SELECT gs.enriched_at, gs.deezer_id FROM global_songs gs "
+                "WHERE gs.dedupe_key = ?",
+                (key,),
+            ).fetchone()
+        finally:
+            connection.close()
+    return bool(row and row["enriched_at"] and not row["deezer_id"])
 
 
 def clip_audio_path(token: str) -> Path:
@@ -1138,50 +1387,33 @@ def create_session(
 def _ordered_deal(
     deck: list[dict[str, Any]], config: dict[str, Any], rng: random.Random
 ) -> list[dict[str, Any]]:
-    """Reorder the deck for the SlágerSor (sort) variant.
+    """Order the deck for the SlágerSor (sort) variant.
 
-    ``random`` keeps the shuffled order; ``year`` starts from a chosen year and
-    deals songs year by year outwards; ``era`` deals one song per year inside a
-    window around a random center year. The deck is still without repeats.
+    - ``random``: the song is fully random (shuffled deck, no repeats).
+    - ``in_year``: first a year is chosen (yours or the app's), then a random
+      song from that year; after the year has no song left, another year with
+      songs is chosen. No song is dealt twice.
     """
     mode = config.get("deal_mode") or "random"
-    if mode == "random":
+    if mode != "in_year":
         return deck
-    if mode == "year":
-        start = config.get("deal_year")
-        if start is None:
-            years = sorted({int(song["year"]) for song in deck})
-            start = rng.choice(years) if years else 1900
-        start = int(start)
-        ordered = sorted(
-            deck,
-            key=lambda song: (
-                abs(int(song["year"]) - start),
-                int(song["year"]) < start,
-                rng.random(),
-            ),
-        )
-        return ordered
-    # era: pick a center year, then one song per year nearest the center.
-    window = int(config.get("deal_window") or 3)
-    years = sorted({int(song["year"]) for song in deck})
-    if not years:
-        return deck
-    center = rng.choice(years)
     buckets: dict[int, list[dict[str, Any]]] = {}
     for song in deck:
         buckets.setdefault(int(song["year"]), []).append(song)
-    ordered = []
-    for offset in range(0, window + 1):
-        for year in ({center - offset, center + offset} if offset else {center}):
-            bucket = buckets.pop(year, [])
-            rng.shuffle(bucket)
-            ordered.extend(bucket)
-    for year in sorted(buckets, key=lambda item: (abs(item - center), item)):
-        bucket = buckets[year]
+    for bucket in buckets.values():
         rng.shuffle(bucket)
-        ordered.extend(bucket)
-    return ordered
+    years = sorted(buckets)
+    if not years:
+        return deck
+    chosen: list[int] = []
+    preferred = config.get("deal_year")
+    if preferred is not None and int(preferred) in buckets:
+        chosen.append(int(preferred))
+    # The remaining years in random order (a year never repeats as a block).
+    rest = [year for year in years if year not in chosen]
+    rng.shuffle(rest)
+    chosen.extend(rest)
+    return [song for year in chosen for song in buckets[year]]
 
 
 def _hydrate_deck_dates(state: dict[str, Any]) -> None:

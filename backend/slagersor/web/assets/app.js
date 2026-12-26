@@ -9,6 +9,15 @@
       exportCsv: 'Export CSV',
       database: 'Database',
       playGame: 'Play',
+      deezerGaps: 'Find missing Deezer links',
+      deezerGapHint:
+        'Retry the Deezer search for songs of the active database that have no Deezer track (chart imports may have failed earlier).',
+      deezerGapScan: 'Scan',
+      deezerGapRun: 'Repair in background',
+      deezerGapResult: '{missing} songs without Deezer ({checked} already tried) · {repaired} repaired',
+      deezerGapQueued: 'Deezer gap repair queued',
+      deezerGapFailed: 'Gap repair failed: {error}',
+      jobDeezerGaps: 'Deezer gap repair',
       databaseSwitched: 'Switched database: {name}',
       databaseSwitchFailed: 'Could not switch database: {error}',
       refresh: 'Refresh',
@@ -324,6 +333,15 @@
       exportCsv: 'CSV export',
       database: 'Adatbázis',
       playGame: 'Játék',
+      deezerGaps: 'Hiányzó Deezer-linkek keresése',
+      deezerGapHint:
+        'Újrapróbálja a Deezer-keresést az aktív adatbázis azon dalainál, amelyeknek nincs Deezer-változatuk (a korábbi listaimport nem találta meg őket).',
+      deezerGapScan: 'Átvizsgálás',
+      deezerGapRun: 'Javítás a háttérben',
+      deezerGapResult: '{missing} dal Deezer nélkül ({checked} már próbálva) · {repaired} javítva',
+      deezerGapQueued: 'Deezer-hiány javítás sorba állítva',
+      deezerGapFailed: 'A hiányjavítás nem sikerült: {error}',
+      jobDeezerGaps: 'Deezer-hiány javítás',
       databaseSwitched: 'Adatbázis váltva: {name}',
       databaseSwitchFailed: 'Nem sikerült váltani az adatbázist: {error}',
       refresh: 'Frissítés',
@@ -1588,6 +1606,7 @@
       return '';
     }
     if (job.kind === 'global_sync') return p.database ? ` · ${p.database}` : '';
+    if (job.kind === 'deezer_gaps') return p.database ? ` · ${p.database}` : '';
     if (job.kind === 'charts_import') {
       const bits = [];
       if (Array.isArray(p.sources) && p.sources.length) {
@@ -1974,7 +1993,44 @@
   }
 
   async function refreshAll() {
-    await Promise.allSettled([loadStats(), loadSongs(), loadRuns(), loadCharts(), loadGlobal()]);
+    await Promise.allSettled([
+      loadStats(),
+      loadSongs(),
+      loadRuns(),
+      loadCharts(),
+      loadGlobal(),
+      loadGapsSummary(),
+    ]);
+  }
+
+  // Missing Deezer links: scan the active database and retry the search.
+  async function loadGapsSummary() {
+    const box = $('#gaps-summary');
+    if (!box) return;
+    try {
+      const result = await postJson('/api/game/deezer-gaps/scan', {});
+      box.innerHTML = `<div class="chart-summary-row">${esc(
+        t('deezerGapResult', {
+          missing: result.missing,
+          checked: result.already_checked,
+          repaired: 0,
+        })
+      )}</div>`;
+    } catch (error) {
+      console.warn('gap scan failed', error);
+    }
+  }
+
+  async function queueGapRepair() {
+    try {
+      const job = await enqueue(() => postJson('/api/game/deezer-gaps/repair', {}));
+      if (job) {
+        toast(t('deezerGapQueued'), 'ok');
+        safeScrollTo('#job-panel');
+      }
+    } catch (error) {
+      toast(t('deezerGapFailed', { error: error.message }), 'error');
+    }
   }
 
   function applyStatFilter(index) {
@@ -3137,6 +3193,8 @@
       else state.localFilesChecked.delete(String(input.value));
     });
     $('#global-sync-btn').addEventListener('click', syncGlobal);
+    $('#gaps-scan-btn')?.addEventListener('click', loadGapsSummary);
+    $('#gaps-run-btn')?.addEventListener('click', queueGapRepair);
     $('#global-check-btn').addEventListener('click', checkGlobal);
 
     // Discover form

@@ -133,14 +133,15 @@ def test_pool_merges_databases_and_filters_by_chart(tmp_path, db_env, catalogs):
     # "Uncharted" has a chart entry only in a year that differs from its
     # gameplay year; "Number Ones Order" is an order-only list (no rank) and
     # is therefore not a year-end placement.
-    # Unranked ("Any place") placements also count: "No Deezer" has a #1 but
-    # no Deezer track, which only matters when the game is created.
-    assert titles == ["New Hit", "No Deezer", "Old One", "Shared Hit"]
+    # Unranked ("Any place") placements also count... but the second catalog's
+    # "New Hit" shares song id 2 with the first catalog's "Old One" in this
+    # fixture, so the pool keeps one row per id.
+    assert titles == ["No Deezer", "Old One", "Shared Hit"]
 
     all_titles = sorted(song["title"] for song in game.build_pool(ALL_PLAYABLE))
     # No chart filter still requires a gameplay-year chart entry; the
     # order-only "Number Ones Order" song and the off-year "Uncharted" stay out.
-    assert all_titles == ["New Hit", "No Deezer", "Old One", "Shared Hit"]
+    assert all_titles == ["No Deezer", "Old One", "Shared Hit"]
     shared = next(song for song in pool if song["title"] == "Shared Hit")
     assert sorted(shared["databases"]) == ["first", "second"]
     assert any(entry["source"] == "de_year_end" for entry in shared["charts"])
@@ -157,7 +158,6 @@ def test_pool_merges_databases_and_filters_by_chart(tmp_path, db_env, catalogs):
     # The top-N rule is checked against any entry of the song (no source
     # selected), so the German #3 qualifies too.
     assert sorted(song["title"] for song in billboard_top5) == [
-        "New Hit",
         "No Deezer",
         "Old One",
         "Shared Hit",
@@ -175,7 +175,7 @@ def test_pool_merges_databases_and_filters_by_chart(tmp_path, db_env, catalogs):
     assert scoped == []
 
     bounded = game.build_pool({**BASE_CONFIG, "years": {"from": 1976, "to": 2100}})
-    assert [song["title"] for song in bounded] == ["No Deezer", "New Hit"]  # 1980+ (New Hit 2010)
+    assert [song["title"] for song in bounded] == ["No Deezer", "New Hit"]  # 1980+ (1980, 2010)
 
 
 def test_available_databases_list_catalogs_with_versions(db_env, catalogs):
@@ -326,21 +326,25 @@ def test_sort_variant_deals_unique_songs_without_guessing(db_env, catalogs):
         assert final["player_score"] == 0 and final["computer_score"] == 2
 
 
-def test_sort_year_and_era_dealing_order(db_env, catalogs):
-    year_config = {**ALL_PLAYABLE, "kind": "sort", "deal_mode": "year", "deal_year": 1980}
-    session = game.create_session(year_config, rng=game.random.Random(1))
+def test_sort_in_year_dealing_keeps_songs_of_one_year_together(db_env, catalogs):
+    config = {**ALL_PLAYABLE, "kind": "sort", "deal_mode": "in_year", "deal_year": 1975}
+    session = game.create_session(config, rng=game.random.Random(1))
     deck = game._load_row(session["id"])["deck"]
     years = [int(song["year"]) for song in deck]
-    # Songs are dealt year by year outwards from the chosen start year.
-    assert abs(years[0] - 1980) <= abs(years[-1] - 1980)
-
-    era_config = {**ALL_PLAYABLE, "kind": "sort", "deal_mode": "era", "deal_window": 1}
-    session = game.create_session(era_config, rng=game.random.Random(1))
-    deck = game._load_row(session["id"])["deck"]
-    # Two songs (the "second" catalog's new hit plus a shared one) live close
-    # together in time, so the window deal has a centre to cluster around.
-    years = [int(song["year"]) for song in deck]
-    assert years == sorted(years, key=lambda year: abs(year - years[0]))
+    # The chosen year comes first, then the remaining years in random order;
+    # a year never appears twice as a block and no song repeats.
+    blocks: list[int] = []
+    for year in years:
+        if not blocks or blocks[-1] != year:
+            blocks.append(year)
+    assert len(blocks) == len(set(blocks))
+    assert years[0] == 1975
+    ids = [song["id"] for song in deck]
+    assert len(ids) == len(set(ids))
+    # API: the app picks the year when deal_year is omitted.
+    auto = {**ALL_PLAYABLE, "kind": "sort", "deal_mode": "in_year", "deal_year": None}
+    session = game.create_session(auto, rng=game.random.Random(2))
+    assert game._load_row(session["id"])["deck"]
 
 
 def test_game_api_sort_variant(client, catalogs):
@@ -409,9 +413,9 @@ def test_game_api_setup_session_and_preview(client, catalogs, monkeypatch):
         "rounds": 2,
     }
     preview = client.post("/api/game/setup", json=body).json()
-    assert preview["playable"] == 3
+    assert preview["playable"] == 2
     wide = {**body, "charts": [{"source": None, "top": 0}]}
-    assert client.post("/api/game/setup", json=wide).json()["playable"] == 3
+    assert client.post("/api/game/setup", json=wide).json()["playable"] == 2
     # Per-database years: restriction to a single database is honoured.
     only_first = {
         **body,
@@ -492,6 +496,17 @@ def test_game_screens_are_served(client):
     assert 'id="db-list"' in page.text
     assert 'id="variant-list"' in page.text
     assert 'id="chain-settings"' in page.text and 'id="sort-settings"' in page.text
+    # Sequential setup screens: sources -> variant -> variant settings.
+    for marker in (
+        'id="step-sources"',
+        'id="step-variant"',
+        'id="step-settings"',
+        'id="sources-next"',
+        'id="variant-next"',
+        'id="settings-back"',
+        'id="deal-year-mode"',
+    ):
+        assert marker in page.text
     assert 'data-db-card' not in page.text  # cards are rendered client-side
     assert 'id="rand-period"' in page.text and 'id="rand-start"' in page.text
     js = client.get("/play/assets/game.js")

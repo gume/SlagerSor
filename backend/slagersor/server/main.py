@@ -423,9 +423,8 @@ class ChartImportRequest(BaseModel):
 
 class GameSetupRequest(BaseModel):
     kind: Literal["chain", "sort"] = "chain"
-    deal_mode: Literal["random", "year", "era"] = "random"
+    deal_mode: Literal["random", "in_year"] = "random"
     deal_year: int | None = Field(default=None, ge=1850, le=2100)
-    deal_window: int = Field(default=3, ge=1, le=10)
     reveal_years: bool = True
     databases: list[str] = Field(default_factory=list)
     year_from: int = Field(default=1960, ge=1850, le=2100)
@@ -441,6 +440,11 @@ class GameSetupRequest(BaseModel):
     seed_year: int | None = Field(default=None, ge=1850, le=2100)
     rand_period: Literal["floor", "same_year", "random", "random_percentile"] = "random"
     rand_start: Literal["floor", "period"] = "floor"
+
+
+class DeezerGapRequest(BaseModel):
+    database: str | None = None
+    limit: int | None = Field(default=None, ge=1, le=2000)
 
 
 class GameGuessRequest(BaseModel):
@@ -1053,7 +1057,6 @@ def create_app() -> FastAPI:
             "kind": body.kind,
             "deal_mode": body.deal_mode,
             "deal_year": body.deal_year,
-            "deal_window": body.deal_window,
             "reveal_years": body.reveal_years,
             "databases": list(dict.fromkeys(body.databases)),
             "years": {"from": body.year_from, "to": body.year_to},
@@ -1190,6 +1193,26 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/game/deezer-gaps/scan")
+    def deezer_gap_scan(body: DeezerGapRequest) -> dict[str, Any]:
+        database = body.database or databases.databases_payload()["active"]["name"]
+        try:
+            return game.scan_deezer_gaps(database)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/game/deezer-gaps/repair")
+    def deezer_gap_repair(body: DeezerGapRequest) -> dict[str, Any]:
+        database = body.database or databases.databases_payload()["active"]["name"]
+        try:
+            game.scan_deezer_gaps(database)  # raises 404 for unknown databases
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if body.limit:
+            return game.repair_deezer_gaps(database, limit=body.limit)
+        # A full repair takes minutes (rate-limited provider calls): run it as a job.
+        return job_manager.enqueue("deezer_gaps", {"database": database})
 
     @app.get("/api/game/preview/{token}")
     def game_preview(token: str) -> dict[str, Any]:

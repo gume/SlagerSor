@@ -170,6 +170,8 @@ class JobManager:
             return self._run_local_import(job_id, params)
         if kind == "global_sync":
             return self._run_global_sync(job_id, params)
+        if kind == "deezer_gaps":
+            return self._run_deezer_gaps(job_id, params)
         raise ValueError(f"Unknown job kind: {kind}")
 
     # -- job implementations ------------------------------------------------
@@ -588,6 +590,23 @@ class JobManager:
             message=message,
             log=message,
         )
+        return result
+
+    def _run_deezer_gaps(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        from .. import game
+
+        database = str(params.get("database") or params.get("database_name") or "")
+        result = game.repair_deezer_gaps(
+            database,
+            limit=params.get("limit"),
+            progress=self._progress(job_id),
+        )
+        message = (
+            f"Deezer gaps ({database}): {len(result['repaired'])} repaired, "
+            f"{len(result['failed'])} still missing, {result['attempted']} attempted"
+        )
+        self._update(job_id, done=result["attempted"], total=result["attempted"], message=message, log=message)
+        result["message"] = message
         return result
 
     def _run_global_sync(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:

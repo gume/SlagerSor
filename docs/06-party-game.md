@@ -25,10 +25,20 @@ never twice in the same game.
 - **Multi-phone play** (each player with their own phone and an online line) is
   planned only: concept §6.2/§5 and `README` status phase 4; it is not implemented.
 
-## 2. Setup flow
+## 2. Setup flow – three sequential screens
 
-**Step 1 – databases** (one card per discovered catalog), **step 2 – variant**
-(SlágerLánc or SlágerSor), **step 3 – the variant's own settings**, then **Start**.
+The setup is a wizard; each screen is full-width on a phone, with Back/Next at the
+bottom:
+
+1. **Sources** – the discovered catalogs as selectable cards plus the **extras**
+   (music scene: Hungarian / international). Extras are a general section so more
+   toggles can be added here later.
+2. **Variant** – SlágerLánc or SlágerSor.
+3. **Settings** – only what belongs to the chosen variant, then the pool summary and
+   **Start game**.
+
+Reloading resumes at the same step (or in the running game); nothing is sent to the
+server until “Start”.
 
 ### 2.1 Database cards
 
@@ -85,16 +95,14 @@ always wrong); the game avoids it when possible.
 
 ### 2.3 SlágerSor settings
 
-- **How are the songs dealt?**
-  - *Fully random songs*: the pool is shuffled.
-  - *A random year, then random songs from there*: starting year is chosen randomly
-    (or you set one); songs are dealt outwards from that year (nearest years first).
-  - *One song per year around a random center year*: a center year is picked and one
-    song per year is dealt within "Years either side of the center", then the rest.
+- **What is random?**
+  - *The song is fully random*: the whole pool is shuffled.
+  - *First a year, then a random song from it*: a year is chosen (by the app, or by
+    you), then a random song of that year; when that year has no song left another
+    year is chosen. A year never repeats as a block and no song is dealt twice.
 - **Reveal the year after each song**: on by default (the group needs the year to
   place the song on their paper). Off only if you want the year hidden.
-- No anchor, no newer/older answers and no score in this variant; the deck is still
-  unique per game.
+- No anchor, no newer/older answers and no score in this variant.
 
 ### 2.4 Other setup options ("More settings")
 
@@ -153,12 +161,27 @@ Background collection jobs activate a console database, so the game holds the
 shared state lock while it reads catalogs and writes its session; database
 switches and jobs wait for it. The game never changes the active console database.
 
+## 4.1 Deezer gaps (songs without a Deezer link)
+
+`POST /api/game/deezer-gaps/scan` reports how many songs of a catalog (the active one
+by default, `{database}` to choose) have no Deezer track, and how many were already
+tried. `POST /api/game/deezer-gaps/repair` runs the staged Deezer search again
+(`find_deezer_match`: full credit → cleaned → loose → title-only → Discogs suggestion)
+for the songs that were never checked, writes the found track into the catalog
+(preferred if the song had none) and records failures in the shared global song index so
+a later run does not repeat them. Without `limit` it is queued as a `deezer_gaps` job;
+with `limit` it runs synchronously. The console's “Find missing Deezer links” card
+shows the counts and starts the background repair.
+
 ## 5. Catalog data the game uses
 
 - Songs: `verified`/`corroborated`, active, with a gameplay year.
 - Streamable: a Deezer track (preview URL refreshed on demand). Songs without a
   Deezer track can still be played if a YouTube preview clip was built for them
-  (see §6).
+  (see §6) or after a successful Deezer gap repair (§4.1).
+- The pool is deduplicated by normalized artist+title, Deezer id and ISRC *and* by
+  song id, so one recording can never be dealt twice even if a catalog stores it
+  under two spellings.
 - Placement filter: a chart entry whose `chart_year` equals the gameplay year, its
   source is the chosen chart and its `rank` is within the chosen top N. Order-only
   lists (`de_number_ones`, `uk_top10_ranked`) have no rank and are never used as a

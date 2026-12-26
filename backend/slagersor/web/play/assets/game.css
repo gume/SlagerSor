@@ -743,3 +743,35 @@ details.details[open] summary { margin-bottom: 8px; }
   display: flex;
   align-items: center;
 }
+
+/* ---------- Wizard steps ---------- */
+
+.step-counter {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.wizard-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.wizard-nav .btn {
+  min-width: 120px;
+}
+
+.wizard-nav .btn.primary {
+  margin-left: auto;
+}
+
+.wizard-nav a.btn {
+  display: inline-grid;
+  place-items: center;
+  text-decoration: none;
+}

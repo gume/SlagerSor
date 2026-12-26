@@ -223,6 +223,18 @@
           <div id="global-summary" class="chart-summary"></div>
         </section>
 
+        <section class="card chart-card" aria-labelledby="gaps-title">
+          <div class="card-head">
+            <h2 id="gaps-title" data-i18n="deezerGaps">Find missing Deezer links</h2>
+            <p class="hint" data-i18n="deezerGapHint">Retry the Deezer search for songs of the active database that have no Deezer track (chart imports may have failed earlier).</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn" id="gaps-scan-btn" data-i18n="deezerGapScan">Scan</button>
+            <button type="button" class="btn primary" id="gaps-run-btn" data-i18n="deezerGapRun">Repair in background</button>
+          </div>
+          <div id="gaps-summary" class="chart-summary"></div>
+        </section>
+
         <section class="card" aria-labelledby="verify-title">
           <div class="card-head">
             <h2 id="verify-title" data-i18n="verifyTitle">Verify years</h2>
