@@ -338,7 +338,8 @@ def test_sort_in_year_dealing_keeps_songs_of_one_year_together(db_env, catalogs)
         if not blocks or blocks[-1] != year:
             blocks.append(year)
     assert len(blocks) == len(set(blocks))
-    assert years[0] == 1975
+    # The app picks the first year itself (the player never chooses it).
+    assert years[0] in {1960, 1975, 2010}
     ids = [song["id"] for song in deck]
     assert len(ids) == len(set(ids))
     # API: the app picks the year when deal_year is omitted.
@@ -504,11 +505,11 @@ def test_game_screens_are_served(client):
         'id="sources-next"',
         'id="variant-next"',
         'id="settings-back"',
-        'id="deal-year-mode"',
+        'id="status-verified"',
+        'id="status-disputed"',
     ):
         assert marker in page.text
     assert 'data-db-card' not in page.text  # cards are rendered client-side
-    assert 'id="rand-period"' in page.text and 'id="rand-start"' in page.text
     js = client.get("/play/assets/game.js")
     assert js.status_code == 200
     for marker in (
@@ -536,3 +537,84 @@ def test_game_screens_are_served(client):
     css = client.get("/play/assets/game.css")
     assert css.status_code == 200
     assert "text/css" in css.headers["content-type"]
+
+
+def test_chain_reveal_includes_reference_answer_and_placements(client, db_env, tmp_path):
+    from pathlib import Path
+
+    from slagersor.config import get_settings
+
+    path = Path(get_settings().data_dir) / "databases" / "reveal.db"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    seed_catalog(
+        f"sqlite:///{path}",
+        [
+            dict(title="Seed Song", artist="Seed Band", year=1970, deezer_id=11, chart_year=1970, rank=1),
+            dict(title="New Song", artist="New Band", year=1990, deezer_id=12, chart_year=1990, rank=2),
+        ],
+    )
+    body = {
+        "kind": "chain",
+        "databases": ["reveal"],
+        "year_from": 1900,
+        "year_to": 2100,
+        "scopes": ["intl"],
+        "charts": [{"source": None, "top": 10}],
+        "rounds": 1,
+        "seed_mode": "year",
+        "seed_year": 1970,
+    }
+    session = client.post("/api/game/sessions", json=body).json()
+    client.post(f"/api/game/sessions/{session['id']}/round")
+    result = client.post(f"/api/game/sessions/{session['id']}/guess", json={"side": "newer"}).json()
+    round_ = result["result"]
+    # The reference is the starting song's year; the answer is spelled out and
+    # the chart placements travel with the revealed song.
+    assert round_["anchor"]["year"] == 1970
+    assert round_["answer"] == "newer"
+    assert round_["correct"] is True
+    assert round_["song"]["placements"][0]["source"] == "billboard_year_end"
+    # The single round is over: the next round call finishes the game.
+    state = client.post(f"/api/game/sessions/{session['id']}/round").json()
+    assert state["status"] == "finished"
+
+
+def test_song_status_choice_controls_the_pool(client, db_env, tmp_path):
+    from pathlib import Path
+
+    from slagersor.config import get_settings
+
+    path = Path(get_settings().data_dir) / "databases" / "stat.db"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    seed_catalog(
+        f"sqlite:///{path}",
+        [
+            dict(title="Okay Song", artist="A", year=1980, deezer_id=21, chart_year=1980, rank=1),
+            dict(title="Doubtful Song", artist="B", year=1985, deezer_id=22, chart_year=1985, rank=2),
+        ],
+    )
+    from slagersor import db
+    from slagersor.models import Song
+
+    db.configure_engine(f"sqlite:///{path}")
+    with db.session_scope() as session:
+        song = session.query(Song).filter_by(title="Doubtful Song").one()
+        song.year_status = "disputed"
+    db.configure_engine(db_env)
+    body = {
+        "kind": "sort",
+        "databases": ["stat"],
+        "year_from": 1900,
+        "year_to": 2100,
+        "scopes": ["intl"],
+        "charts": [{"source": None, "top": 10}],
+        "rounds": 2,
+    }
+    confirmed = client.post("/api/game/setup", json={**body, "statuses": ["verified", "corroborated"]}).json()
+    assert confirmed["playable"] == 1
+    with_disputed = client.post("/api/game/setup", json={**body, "statuses": ["disputed"]}).json()
+    assert with_disputed["playable"] == 1  # only the disputed song
+    both = client.post(
+        "/api/game/setup", json={**body, "statuses": ["verified", "corroborated", "disputed"]}
+    ).json()
+    assert both["playable"] == 2

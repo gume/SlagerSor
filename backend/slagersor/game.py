@@ -38,6 +38,10 @@ PREVIEW_FRESH_S = 10 * 60
 DEFAULT_ROUNDS = 10
 MAX_ROUNDS = 40
 PLAYABLE_STATUSES = ("verified", "corroborated")
+# What can be played: verified/corroborated (known year) and, optionally,
+# disputed songs (sources disagree). Unverified songs have no trustworthy year.
+GAME_STATUSES = ("verified", "corroborated", "disputed")
+DISPUTED_STATUS = "disputed"
 NO_RANK_SOURCES = ("de_number_ones", "uk_top10_ranked")  # order-only lists
 
 _SCHEMA = """
@@ -221,52 +225,6 @@ def floor_date(config: dict[str, Any]) -> dict[str, Any]:
 
 def _config_seed_mode(config: dict[str, Any]) -> tuple[str, int | None]:
     return str(config.get("seed_mode") or "random"), config.get("seed_year")
-
-
-def _strategy_default(
-    strategy: str, dates: list[dict[str, Any]], floor: dict[str, Any]
-) -> dict[str, Any]:
-    if strategy == "floor":
-        return floor
-    if strategy == "same_year":
-        years: dict[int, int] = {}
-        for date in dates:
-            years[int(date["year"])] = years.get(int(date["year"]), 0) + 1
-        if years:
-            year = max(sorted(years), key=lambda item: years[item])
-            return default_date_for_year(year)
-        return floor
-    if strategy == "random":
-        if dates:
-            return random.choice(dates)
-        return floor
-    # "random_percentile": uniform by year, then by position among known dates.
-    if dates:
-        by_year: dict[int, list[dict[str, Any]]] = {}
-        for date in dates:
-            by_year.setdefault(int(date["year"]), []).append(date)
-        year = random.choice(sorted(by_year))
-        return random.choice(by_year[year])
-    return floor
-
-
-def _avoid_equal(
-    reference: dict[str, Any], candidates: list[dict[str, Any]], floor: dict[str, Any]
-) -> dict[str, Any]:
-    """Bias the default off songs that would tie with it at its precision."""
-    ties = [song for song in candidates if _compare(song["date"], reference) == 0]
-    if not ties:
-        return reference
-    if candidates and len(ties) < len(candidates):
-        fresh = [song for song in candidates if _compare(song["date"], reference) != 0]
-        # Move to the neighbouring region instead of tying.
-        reference = dict(reference)
-        if _compare(ties[0]["date"], reference) == 0:
-            reference["year"] = int(reference["year"]) + 1
-        if int(reference["year"]) > 2100:
-            return floor
-        return reference
-    return reference
 
 
 # ---------------------------------------------------------------------------
@@ -490,7 +448,15 @@ def _overview(songs: list[dict[str, Any]]) -> dict[str, Any]:
         if any(song["year_status"] in PLAYABLE_STATUSES and song["active"] for _ in [0])
     )
     charted = [song for song in songs if song.get("charts")]
+    statuses: dict[str, int] = {}
+    for song in songs:
+        if not song.get("active") or song.get("year") is None:
+            continue
+        status = str(song.get("year_status"))
+        if status in GAME_STATUSES:
+            statuses[status] = statuses.get(status, 0) + 1
     return {
+        "statuses": statuses,
         "song_count": len(songs),
         "playable_count": len([song for song in playable if song["year_status"] in PLAYABLE_STATUSES and song["active"]]),
         "streamable_count": len([song for song in playable if song["year_status"] in PLAYABLE_STATUSES and song["active"]]),
@@ -616,6 +582,14 @@ def normalize_config(config: dict[str, Any] | None) -> dict[str, Any]:
         "deal_year": deal_year,
         "deal_window": 0,
         "reveal_years": bool(data.get("reveal_years", True)),
+        "statuses": list(
+            dict.fromkeys(
+                status
+                for status in (data.get("statuses") or PLAYABLE_STATUSES)
+                if status in GAME_STATUSES
+            )
+        )
+        or list(PLAYABLE_STATUSES),
         "databases": chosen,
         "years": {"from": span_from, "to": span_to},
         "database_years": database_years,
@@ -637,8 +611,8 @@ def normalize_config(config: dict[str, Any] | None) -> dict[str, Any]:
         "rounds": max(1, min(rounds, MAX_ROUNDS)),
         "seed_mode": str(data.get("seed_mode") or "random"),
         "seed_year": int(data["seed_year"]) if str(data.get("seed_year") or "").isdigit() else None,
-        "rand_period": str(data.get("rand_period") or "random"),
-        "rand_start": str(data.get("rand_start") or "floor"),
+        "rand_period": "period",
+        "rand_start": "period",
     }
 
 
@@ -669,6 +643,20 @@ def _entry_matches(
     return False
 
 
+def _allowed_statuses(config: dict[str, Any]) -> tuple[str, ...]:
+    allowed = [status for status in (config.get("statuses") or PLAYABLE_STATUSES) if status in GAME_STATUSES]
+    if DISPUTED_STATUS not in allowed:
+        # Disputed only joins when it was explicitly chosen on the first screen.
+        allowed = [status for status in allowed if status != DISPUTED_STATUS]
+    if "verified" in allowed or "corroborated" in allowed:
+        base = [status for status in PLAYABLE_STATUSES if status in allowed]
+    else:
+        base = []
+    if DISPUTED_STATUS in (config.get("statuses") or []):
+        base.append(DISPUTED_STATUS)
+    return tuple(dict.fromkeys(base))
+
+
 def _matches(
     song: dict[str, Any],
     config: dict[str, Any],
@@ -678,7 +666,7 @@ def _matches(
 ) -> bool:
     if song.get("year") is None or not song.get("active"):
         return False
-    if song["year_status"] not in PLAYABLE_STATUSES:
+    if song["year_status"] not in _allowed_statuses(config):
         return False
     if song["database"] not in config["databases"]:
         return False
@@ -1219,16 +1207,37 @@ def _public_song(song: dict[str, Any]) -> dict[str, Any]:
 
 
 def _revealed_round(item: dict[str, Any]) -> dict[str, Any]:
+    song = item["song"]
+    actual = song.get("date") or song_date(song)
+    anchor = item.get("default_date")
+    answer = None
+    if anchor:
+        comparison = _compare(actual, anchor)
+        answer = "newer" if comparison > 0 else "older" if comparison < 0 else "equal"
+    public = _public_song(song)
     return {
         "number": item["number"],
         "state": item["state"],
-        "song": _public_song(item["song"]),
+        "song": {
+            **public,
+            "placements": [
+                {
+                    "source": entry["source"],
+                    "year": int(entry["chart_year"]),
+                    "rank": entry.get("rank"),
+                    "list_position": entry.get("list_position"),
+                }
+                for entry in song.get("charts") or []
+            ],
+        },
         "challenge": bool(item.get("challenge")),
         "verse_challenge": bool(item.get("verse_challenge")),
         "correct": bool(item.get("correct")),
         "points": item.get("points", 0),
         "guess": item.get("guess"),
         "wrong_guesses": item.get("wrong_guesses") or [],
+        "anchor": anchor,
+        "answer": answer,
     }
 
 
@@ -1406,10 +1415,9 @@ def _ordered_deal(
     if not years:
         return deck
     chosen: list[int] = []
-    preferred = config.get("deal_year")
-    if preferred is not None and int(preferred) in buckets:
-        chosen.append(int(preferred))
-    # The remaining years in random order (a year never repeats as a block).
+    # The first year is chosen by the app at random, then the remaining years in
+    # random order (a year never repeats as a block).
+    chosen.append(rng.choice(years))
     rest = [year for year in years if year not in chosen]
     rng.shuffle(rest)
     chosen.extend(rest)
@@ -1486,54 +1494,23 @@ def next_round(session_id: str) -> dict[str, Any]:
 
 
 def _anchor_for_round(state: dict[str, Any], song: dict[str, Any]) -> dict[str, Any]:
-    """The date shown before the guess.
+    """The reference date shown before the guess.
 
-    Default: the lower year (``floor``) or a strategy default. With the
-    "move forward from the secret song" start mode the anchor is the previous
-    round's revealed song, so the anchor keeps moving forward after each guess
-    (the classic timeline game).
+    Always the release date of the previous round's revealed song (the classic
+    chain: first the starting song, then whatever was just revealed). Every
+    song therefore becomes the reference for the next one.
     """
-    if (state["config"].get("rand_start") or "floor") == "period":
-        previous = next(
-            (item for item in reversed(state["rounds"]) if item.get("state") == "revealed"),
-            None,
+    previous = next(
+        (item for item in reversed(state["rounds"]) if item.get("state") == "revealed"),
+        None,
+    )
+    if previous is not None:
+        return dict(
+            previous["song"].get("date")
+            or default_date_for_year(int(previous["song"]["year"]))
         )
-        if previous is not None:
-            return dict(
-                previous["song"].get("date")
-                or default_date_for_year(int(previous["song"]["year"]))
-            )
-    return _round_default(state, song)
-
-
-def _round_default(state: dict[str, Any], song: dict[str, Any]) -> dict[str, Any]:
-    """Playback anchor for one round, according to the configured strategy.
-
-    The default date is never the secret song's own date; if the strategy
-    accidentally picks it, the anchor is nudged to a neighbouring year.
-    """
-    config = state["config"]
-    strategy = config.get("rand_period") or "random"
-    start = config.get("rand_start") or "floor"
-    floor = floor_date(config)
-    candidates = [item for item in state["deck"] if _playable(item)]
-    dates = [
-        item["date"] for item in candidates if int(item["id"]) != int(song["id"])
-    ]
-    reference = _strategy_default(strategy, dates, floor)
-    if strategy == "random" and start == "period":
-        # Start the range at a random song of the deck (instead of the floor).
-        reference = random.choice(dates) if dates else floor
-    if _compare(song["date"], reference) == 0:
-        reference = _avoid_equal(reference, candidates, floor)
-        reference = {
-            **reference,
-            "year": min(2100, int(song["date"]["year"]) + 1),
-            "month": 0,
-            "day": 0,
-            "precision": "year",
-        }
-    return reference
+    seed = state.get("seed") or {}
+    return dict(seed.get("date") or default_date_for_year(int(seed.get("year") or 1900)))
 
 
 def _current(state: dict[str, Any]) -> dict[str, Any]:
@@ -1557,7 +1534,8 @@ def _resolve(
     guessed: dict[str, Any],
 ) -> dict[str, Any]:
     item["correct"] = correct
-    item["guess"] = {**guessed, "correct": correct}
+    anchor = item.get("default_date")
+    item["guess"] = {**guessed, "correct": correct, "anchor": anchor}
     item["points"] = 1 if correct else 0
     item["state"] = "revealed"
     if correct:
@@ -1685,7 +1663,7 @@ def pool_preview(config: dict[str, Any], *, all_playable: bool = False) -> dict[
         pool = [
             song
             for song in pool
-            if _playable(song) and song["year_status"] in PLAYABLE_STATUSES and song["active"]
+            if _playable(song) and song["year_status"] in _allowed_statuses(config) and song["active"]
         ]
     playable = [song for song in pool if _playable(song)]
     years = sorted({int(song["year"]) for song in pool})

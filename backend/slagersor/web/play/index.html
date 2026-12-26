@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>SlágerSor – Play</title>
-  <link rel="stylesheet" href="/play/assets/game.css?v=5">
+  <link rel="stylesheet" href="/play/assets/game.css?v=6">
 </head>
 <body>
   <a class="skip-link" href="#screen">Skip to game</a>
@@ -42,8 +42,13 @@
           <legend data-i18n="extrasTitle">Extras</legend>
           <span class="label" data-i18n="scopes">Music scene</span>
           <div class="check-row">
-            <label class="check"><input type="checkbox" id="scope-hu" checked><span data-i18n="scopeHu">Hungarian</span></label>
-            <label class="check"><input type="checkbox" id="scope-intl" checked><span data-i18n="scopeIntl">International</span></label>
+            <label class="check"><input type="checkbox" id="scope-hu" checked><span><span data-i18n="scopeHu">Hungarian</span><small data-i18n="scopeHuHint">Hungarian scene</small></span></label>
+            <label class="check"><input type="checkbox" id="scope-intl" checked><span><span data-i18n="scopeIntl">International</span><small data-i18n="scopeIntlHint">everything else</small></span></label>
+          </div>
+          <span class="label" data-i18n="statusTitle">Which songs? (verification)</span>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" id="status-verified" checked><span><span data-i18n="statusVerified">Confirmed year</span><small data-i18n="statusVerifiedHint">verified / corroborated</small></span></label>
+            <label class="check"><input type="checkbox" id="status-disputed"><span><span data-i18n="statusDisputed">Disputed</span><small data-i18n="statusDisputedHint">sources disagree — the year is uncertain</small></span></label>
           </div>
         </fieldset>
 
@@ -80,9 +85,9 @@
         <div id="chain-settings" class="variant-settings">
           <fieldset class="group">
             <legend data-i18n="startAnchorTitle">Where does it start?</legend>
-            <p class="hint" data-i18n="startAnchorHint">The starting song (or year) anchors the first round; it is shown with its year and scores nothing.</p>
+            <p class="hint" data-i18n="startAnchorHint2">The starting song is shown with its year and starts the chain; it scores nothing. After every song the reference moves to the revealed song's year.</p>
             <div class="segmented" role="radiogroup" aria-label="Seed mode" id="seed-mode">
-              <button type="button" data-seed="random" data-i18n="seedRandom">Random</button>
+              <button type="button" data-seed="random" data-i18n="seedRandom">Random song</button>
               <button type="button" data-seed="year" data-i18n="seedYear">From a year</button>
             </div>
             <label class="field" id="seed-year-field" hidden>
@@ -90,25 +95,7 @@
               <input id="seed-year" type="number" min="1850" max="2100" inputmode="numeric" value="1975">
             </label>
           </fieldset>
-
-          <fieldset class="group">
-            <legend data-i18n="nextAnchorTitle">Where does the next reference come from?</legend>
-            <p class="hint" data-i18n="periodExplain">Each round shows a reference date (e.g. “1975. jún.”) or a starting song, and you guess whether the secret song is newer or older than it. The reference date can come from different places:</p>
-            <label class="field">
-              <span data-i18n="periodTitle">Reference date source</span>
-              <select id="rand-period">
-                <option value="random" data-i18n="periodRandom" selected>A random song's release date from the game</option>
-                <option value="same_year" data-i18n="periodSameYear">A random year: the most common release year in the game</option>
-                <option value="floor" data-i18n="periodFloor">The lower year you set for the databases</option>
-                <option value="random_percentile" data-i18n="periodPercentile">Uniformly random by release date (every year equally likely)</option>
-              </select>
-            </label>
-            <p class="hint" data-i18n="startExplain">"Move forward from the secret song" is the classic chain: the next round's reference is the song just revealed, instead of always starting from your lower year.</p>
-            <div class="segmented" role="radiogroup" aria-label="Start mode" id="rand-start">
-              <button type="button" data-start="floor" data-i18n="startFloor">Reset to the lower year every round</button>
-              <button type="button" data-start="period" data-i18n="startPeriod">Move forward from the secret song</button>
-            </div>
-          </fieldset>
+          <p class="hint" data-i18n="chainHowItWorks">Each round shows the previous song's year; guess newer or older. After the guess the song, its exact date and its chart placements are shown.</p>
         </div>
 
         <div id="sort-settings" class="variant-settings" hidden>
@@ -117,16 +104,8 @@
             <p class="hint" data-i18n="dealModeHint">The app only plays and reveals the songs; everybody sorts them on paper. One song per round, never twice in the same game.</p>
             <div class="segmented" role="radiogroup" aria-label="Deal mode" id="deal-mode">
               <button type="button" data-deal="random" data-i18n="dealRandom">The song is fully random</button>
-              <button type="button" data-deal="year" data-i18n="dealYear">First a year, then a random song from it</button>
+              <button type="button" data-deal="in_year" data-i18n="dealYear">The app picks a year, then a random song from it</button>
             </div>
-            <div class="segmented" role="radiogroup" aria-label="Who picks the year" id="deal-year-mode" hidden>
-              <button type="button" data-deal-year="random" data-i18n="dealYearRandom">The app picks the year</button>
-              <button type="button" data-deal-year="chosen" data-i18n="dealYearChosen">I pick the year</button>
-            </div>
-            <label class="field" id="deal-year-field" hidden>
-              <span data-i18n="dealYearLabel">Year</span>
-              <input id="deal-year" type="number" min="1850" max="2100" inputmode="numeric" value="1975">
-            </label>
             <label class="check">
               <input type="checkbox" id="reveal-years" checked>
               <span data-i18n="revealYears">Reveal the year after each song (so the group can sort it)</span>
@@ -200,6 +179,6 @@
 
   <div id="toasts" class="toasts" aria-live="assertive"></div>
 
-  <script src="/play/assets/game.js?v=5" defer></script>
+  <script src="/play/assets/game.js?v=6" defer></script>
 </body>
 </html>

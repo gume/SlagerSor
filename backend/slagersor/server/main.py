@@ -425,6 +425,9 @@ class GameSetupRequest(BaseModel):
     kind: Literal["chain", "sort"] = "chain"
     deal_mode: Literal["random", "in_year"] = "random"
     deal_year: int | None = Field(default=None, ge=1850, le=2100)
+    statuses: list[Literal["verified", "corroborated", "disputed"]] = Field(
+        default_factory=lambda: ["verified", "corroborated"]
+    )
     reveal_years: bool = True
     databases: list[str] = Field(default_factory=list)
     year_from: int = Field(default=1960, ge=1850, le=2100)
@@ -1057,6 +1060,7 @@ def create_app() -> FastAPI:
             "kind": body.kind,
             "deal_mode": body.deal_mode,
             "deal_year": body.deal_year,
+            "statuses": body.statuses or list(game.PLAYABLE_STATUSES),
             "reveal_years": body.reveal_years,
             "databases": list(dict.fromkeys(body.databases)),
             "years": {"from": body.year_from, "to": body.year_to},
@@ -1095,6 +1099,18 @@ def create_app() -> FastAPI:
             ],
             "genres": genres,
             "source_labels": labels,
+            "song_statuses": [
+                {
+                    "value": "verified",
+                    "label_en": "Confirmed year",
+                    "label_hu": "Megerősített év",
+                },
+                {
+                    "value": "disputed",
+                    "label_en": "Disputed",
+                    "label_hu": "Kétes",
+                },
+            ],
             "defaults": {
                 "year_from": 1960,
                 "year_to": 2026,

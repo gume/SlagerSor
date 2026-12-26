@@ -775,3 +775,30 @@ details.details[open] summary { margin-bottom: 8px; }
   place-items: center;
   text-decoration: none;
 }
+
+/* ---------- Reveal details ---------- */
+
+.reveal-card .correct-answer {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px dashed var(--border-strong);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.reveal-placements {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  width: 100%;
+}
+
+.check small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 400;
+}

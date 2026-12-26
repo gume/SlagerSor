@@ -10,6 +10,24 @@
       stepOf: 'Step {n} of {total}',
       step1Title: 'Sources',
       step1Lead: 'Pick the catalogs to play from. More sources can come here later.',
+      scopeHuHint: 'Hungarian scene',
+      scopeIntlHint: 'everything else',
+      statusTitle: 'Which songs? (verification)',
+      statusVerified: 'Confirmed year',
+      statusVerifiedHint: 'verified / corroborated',
+      statusDisputed: 'Disputed',
+      statusDisputedHint: 'sources disagree, the year is uncertain',
+      songDetails: 'Song details',
+      correctAnswer: 'Correct answer',
+      answerNewer: 'The song IS newer than the shown year.',
+      answerOlder: 'The song is older than the shown year.',
+      answerEqual: 'Same year as shown (counts as wrong in this variant).',
+      placements: 'Chart placements',
+      startAnchorHint2:
+        "The starting song is shown with its year and starts the chain; it scores nothing. After every song the reference moves to the revealed song's year.",
+      chainHowItWorks:
+        "Each round shows the previous song's year; guess newer or older. After the guess the song, its exact date and its chart placements are shown.",
+      dealYear: 'The app picks a year, then a random song from it',
       step2Title: 'Variant',
       step2Lead: 'Choose how you play.',
       step3Title: 'Settings',
@@ -64,18 +82,6 @@
       seedRandom: 'Random',
       seedYear: 'From a year',
       seedYearLabel: 'Starting year',
-      nextAnchorTitle: 'Where does the next reference come from?',
-      periodTitle: 'Reference date source',
-      periodExplain:
-        'Each round shows a reference date (e.g. “1975. jún.”), and you guess whether the secret song is newer or older than it. The reference can come from different places:',
-      periodRandom: "A random song's release date from the game",
-      periodSameYear: 'A random year: the most common release year in the game',
-      periodFloor: 'The lower year you set for the databases',
-      periodPercentile: 'Uniformly random by release date (every year equally likely)',
-      startExplain:
-        '"Move forward from the secret song" is the classic chain: the next round\'s reference is the song just revealed, instead of always starting from your lower year.',
-      startFloor: 'Reset to the lower year every round',
-      startPeriod: 'Move forward from the secret song',
 
       // sort settings
       dealModeTitle: 'What is random?',
@@ -83,9 +89,6 @@
         'The app only plays and reveals the songs; everybody sorts them on paper. One song per round, never twice in the same game.',
       dealRandom: 'The song is fully random',
       dealYear: 'First a year, then a random song from it',
-      dealYearRandom: 'The app picks the year',
-      dealYearChosen: 'I pick the year',
-      dealYearLabel: 'Year',
       revealYears: 'Reveal the year after each song (so the group can sort it)',
       roundsTitle: 'Rounds',
 
@@ -98,6 +101,7 @@
       unreachable: 'Could not load the song. Check the connection and tap play again.',
       chooseDb: 'Put at least one database in the game.',
       chooseScope: 'Choose at least one music scene.',
+      chooseStatus: 'Choose at least one song type.',
       chartError: 'The year range is invalid for one of the databases.',
       yearError: 'The "From" year must not be after the "To" year.',
 
@@ -173,6 +177,24 @@
       stepOf: '{n}. lépés / {total}',
       step1Title: 'Források',
       step1Lead: 'Válaszd ki, mely katalógusokból játsszatok. Később más források is jöhetnek ide.',
+      scopeHuHint: 'magyar színtér',
+      scopeIntlHint: 'minden más',
+      statusTitle: 'Milyen dalok? (megerősítés)',
+      statusVerified: 'Megerősített év',
+      statusVerifiedHint: 'ellenőrzött / megerősített',
+      statusDisputed: 'Kétes',
+      statusDisputedHint: 'a források ellentmondanak, bizonytalan év',
+      songDetails: 'Dal részletei',
+      correctAnswer: 'Helyes válasz',
+      answerNewer: 'A dal ÚJABB, mint a mutatott év.',
+      answerOlder: 'A dal RÉGEBBI, mint a mutatott év.',
+      answerEqual: 'Ugyanaz az év, mint a mutatott (ebben a változatban hibának számít).',
+      placements: 'Slágerlistás helyezések',
+      startAnchorHint2:
+        'A kezdő dal az évével együtt látszik, és elindítja a láncot; nem ad pontot. Minden dal után a viszonyítás az előbb felfedett dal évére lép.',
+      chainHowItWorks:
+        'Minden kör az előző dal évét mutatja; tippelj újabb vagy régebbi. Tipp után látszik a dal, a pontos dátum és a slágerlistás helyezések.',
+      dealYear: 'Az app választ egy évet, aztán abból egy véletlen dalt',
       step2Title: 'Játékváltozat',
       step2Lead: 'Válaszd ki, hogyan játszotok.',
       step3Title: 'Beállítások',
@@ -224,27 +246,12 @@
       seedRandom: 'Véletlen',
       seedYear: 'Egy évből',
       seedYearLabel: 'Kezdő év',
-      nextAnchorTitle: 'Honnan jön a következő viszonyítás?',
-      periodTitle: 'A viszonyítási dátum forrása',
-      periodExplain:
-        'Minden kör mutat egy viszonyítási dátumot (pl. „1975. jún.”), és te kitalálod, hogy a titkos dal újabb vagy régebbi ennél. Ez többféleképpen jöhet:',
-      periodRandom: 'Egy véletlen dal megjelenési dátuma a játékból',
-      periodSameYear: 'Véletlen év: a játékban leggyakoribb megjelenési év',
-      periodFloor: 'Az adatbázisoknál beállított alsó év',
-      periodPercentile: 'Megjelenési dátum szerint egyenletesen véletlen (minden év egyformán valószínű)',
-      startExplain:
-        'A „Továbblépés a titkos dalból” a szokásos lánc: a következő kör viszonyítása az előbb felfedett dal, nem pedig mindig az alsó év.',
-      startFloor: 'Minden kör az alsó évről',
-      startPeriod: 'Továbblépés a titkos dalból',
 
       dealModeTitle: 'Mi legyen véletlen?',
       dealModeHint:
         'Az app csak lejátssza és felfedi a dalokat; mindenki papíron rendezi őket. Körönként egy dal, egy játékban soha nem ismétlődik.',
       dealRandom: 'A dal teljesen véletlen',
       dealYear: 'Előbb egy év, aztán azon belül egy véletlen dal',
-      dealYearRandom: 'Az app választ évet',
-      dealYearChosen: 'Én adom meg az évet',
-      dealYearLabel: 'Év',
       revealYears: 'Mutasd az évet minden dal után (hogy a csoport sorba tudja tenni)',
       roundsTitle: 'Körök',
 
@@ -256,6 +263,7 @@
       unreachable: 'Nem sikerült betölteni a dalt. Ellenőrizd a kapcsolatot, majd koppints újra a lejátszásra.',
       chooseDb: 'Tegyél legalább egy adatbázist a játékba.',
       chooseScope: 'Válassz legalább egy zenei színteret.',
+      chooseStatus: 'Válassz legalább egy daltípust.',
       chartError: 'Egy adatbázis évtartománya érvénytelen.',
       yearError: 'Az „Ettől” év nem lehet későbbi, mint az „Eddig”.',
 
@@ -347,10 +355,7 @@
       kind: 'chain',
       seedMode: 'random',
       rounds: 10,
-      period: 'random',
-      start: 'floor',
       dealMode: 'random',
-      dealYearRandom: true,
       revealYears: true,
     },
   };
@@ -453,6 +458,12 @@
     return String(date.year);
   }
 
+  function chartSourceLabel(source) {
+    const meta = state.meta?.source_labels?.[source];
+    if (!meta) return source || '';
+    return meta[state.lang === 'hu' ? 'label_hu' : 'label_en'] || source;
+  }
+
   function formatYear(date) {
     return date ? String(date.year) : '?';
   }
@@ -486,7 +497,6 @@
     renderDatabases();
     renderVariants();
     renderSegmented();
-    renderPresets();
     if (state.session) renderSession();
     if (state.step === 3) refreshPool();
   }
@@ -529,6 +539,13 @@
     return result;
   }
 
+  function statuses() {
+    const result = [];
+    if ($('#status-verified')?.checked) result.push('verified', 'corroborated');
+    if ($('#status-disputed')?.checked) result.push('disputed');
+    return result;
+  }
+
   function goVariantStep() {
     showSourcesError('');
     if (!selectedDatabases().length) {
@@ -537,6 +554,10 @@
     }
     if (!scopes().length) {
       showSourcesError(t('chooseScope'));
+      return;
+    }
+    if (!statuses().length) {
+      showSourcesError(t('chooseStatus'));
       return;
     }
     goStep(2);
@@ -715,12 +736,6 @@
     if (sort) sort.hidden = state.settings.kind !== 'sort';
     const seedYear = $('#seed-year-field');
     if (seedYear) seedYear.hidden = state.settings.seedMode !== 'year';
-    const dealYearMode = $('#deal-year-mode');
-    if (dealYearMode) dealYearMode.hidden = state.settings.dealMode !== 'in_year';
-    const dealYear = $('#deal-year-field');
-    if (dealYear) {
-      dealYear.hidden = state.settings.dealMode !== 'in_year' || state.settings.dealYearRandom;
-    }
     const sub = $('#step3-sub');
     if (sub) sub.textContent = t(state.settings.kind === 'sort' ? 'step3SubSort' : 'step3SubChain');
     const title = $('#step3-title');
@@ -747,19 +762,6 @@
         button.setAttribute('aria-pressed', String(state.settings.dealMode === button.dataset.deal));
       });
     }
-    const dealYearRow = $('#deal-year-mode');
-    if (dealYearRow) {
-      dealYearRow.querySelectorAll('button').forEach((button) => {
-        const isRandom = button.dataset.dealYear === 'random';
-        button.setAttribute('aria-pressed', String(state.settings.dealYearRandom === isRandom));
-      });
-    }
-    const startRow = $('#rand-start');
-    if (startRow) {
-      startRow.querySelectorAll('button').forEach((button) => {
-        button.setAttribute('aria-pressed', String(state.settings.start === button.dataset.start));
-      });
-    }
     const roundsRow = $('#rounds');
     if (roundsRow) {
       roundsRow.querySelectorAll('button').forEach((button) => {
@@ -768,22 +770,7 @@
     }
   }
 
-  function renderPresets() {
-    const period = $('#rand-period');
-    if (!period) return;
-    period.querySelectorAll('option').forEach((option) => {
-      option.textContent = t(
-        option.value === 'same_year'
-          ? 'periodSameYear'
-          : option.value === 'random_percentile'
-          ? 'periodPercentile'
-          : option.value === 'floor'
-          ? 'periodFloor'
-          : 'periodRandom'
-      );
-    });
-    period.value = state.settings.period;
-  }
+
 
   // -------------------------------------------------------------------
   // Setup body (shared by the pool preview and the game start)
@@ -829,10 +816,7 @@
     return {
       kind: state.settings.kind,
       deal_mode: state.settings.dealMode,
-      deal_year:
-        state.settings.dealMode === 'in_year' && !state.settings.dealYearRandom
-          ? Number($('#deal-year')?.value || 1975)
-          : null,
+      deal_year: null,
       reveal_years: $('#reveal-years')?.checked ?? true,
       databases: enabled.map(([name]) => name),
       year_from: from ?? 1960,
@@ -844,8 +828,7 @@
       rounds: state.settings.rounds,
       seed_mode: state.settings.seedMode,
       seed_year: Number($('#seed-year')?.value || 1975),
-      rand_period: state.settings.period,
-      rand_start: state.settings.start,
+      statuses: statuses(),
     };
   }
 
@@ -965,7 +948,6 @@
     renderDatabases();
     renderVariants();
     renderSegmented();
-    renderPresets();
     refreshSourcesSummary();
   }
 
@@ -1212,6 +1194,28 @@
     if (yearBtn) yearBtn.disabled = !enabled;
   }
 
+  function answerLine(round) {
+    const anchor = round.guess && round.guess.anchor;
+    const answer = round.answer;
+    if (answer === 'newer') return t('answerNewer');
+    if (answer === 'older') return t('answerOlder');
+    if (answer === 'equal') return t('answerEqual');
+    return '';
+  }
+
+  function placementsList(song) {
+    const entries = song.placements || [];
+    if (!entries.length) return '';
+    return `<div class="reveal-placements"><span class="tag">${esc(t('placements'))}</span>${entries
+      .map(
+        (entry) =>
+          `<span class="chart-badge ${entry.rank === null ? 'duration' : 'ranked'}">${esc(
+            chartSourceLabel(entry.source)
+          )} ${esc(entry.year)}${entry.rank === null ? '' : ` · #${entry.rank}`}</span>`
+      )
+      .join('')}</div>`;
+  }
+
   function renderRevealed(round) {
     const slot = $('#round-slot');
     const actions = $('#actions');
@@ -1226,13 +1230,22 @@
       : round.guess && round.guess.reason === 'gave_up'
       ? t('revealed')
       : t('wrong');
+    const anchor = round.anchor;
     slot.innerHTML = `<div class="reveal-card">
       <span class="reveal-badge ${round.correct ? 'correct' : 'wrong'}">${esc(badgeText)}</span>
       <span class="song-title">${esc(song.title)}</span>
       <span class="song-artist">${esc(song.artist)}</span>
       <span class="song-year">${esc(formatYear(song.date))}</span>
       <span class="song-date">${esc(formatDate(song.date))}</span>
-      <span class="reveal-compare">${esc(t('yourGuess', { text: guessText(round) }))}</span>
+      ${
+        anchor
+          ? `<span class="reveal-compare">${esc(t('compareTo', { date: formatDate(anchor) }))} · ${esc(
+              t('yourGuess', { text: guessText(round) })
+            )}</span>`
+          : `<span class="reveal-compare">${esc(t('yourGuess', { text: guessText(round) }))}</span>`
+      }
+      <span class="correct-answer">${esc(t('correctAnswer'))}: ${esc(answerLine(round))}</span>
+      ${placementsList(song)}
     </div>`;
     const hasMore = state.session.rounds.length < state.session.rounds_total;
     actions.innerHTML = `<button class="btn primary big" id="next-round" type="button">${esc(
@@ -1351,7 +1364,9 @@
     try {
       const result = await post(`/api/game/sessions/${state.session.id}/guess`, { side, ...anchor });
       state.session = result.game;
+      // Always go straight to the details: song, exact date and the correct answer.
       renderSession();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       toast(t('guessError', { error: error.message }), 'error');
       setGuessEnabled(true);
@@ -1370,6 +1385,7 @@
       const result = await post(`/api/game/sessions/${state.session.id}/guess-year`, { year });
       state.session = result.game;
       renderSession();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       toast(t('guessError', { error: error.message }), 'error');
       setGuessEnabled(true);
@@ -1495,15 +1511,6 @@
     $('#seed-year')?.addEventListener('input', () => {
       if (state.step === 3) refreshPool();
     });
-    $('#rand-period')?.addEventListener('change', (event) => {
-      state.settings.period = event.target.value;
-    });
-    $('#rand-start')?.addEventListener('click', (event) => {
-      const button = event.target.closest('button[data-start]');
-      if (!button) return;
-      state.settings.start = button.dataset.start;
-      renderSegmented();
-    });
 
     $('#deal-mode')?.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-deal]');
@@ -1511,16 +1518,6 @@
       state.settings.dealMode = button.dataset.deal;
       renderVariants();
       renderSegmented();
-    });
-    $('#deal-year-mode')?.addEventListener('click', (event) => {
-      const button = event.target.closest('button[data-deal-year]');
-      if (!button) return;
-      state.settings.dealYearRandom = button.dataset.dealYear === 'random';
-      renderVariants();
-      renderSegmented();
-    });
-    $('#deal-year')?.addEventListener('input', () => {
-      /* read when the game starts */
     });
     $('#reveal-years')?.addEventListener('change', (event) => {
       state.settings.revealYears = event.target.checked;
@@ -1534,6 +1531,12 @@
       if (state.step === 3) refreshPool();
     });
 
+    for (const id of ['#status-verified', '#status-disputed']) {
+      $(id)?.addEventListener('change', () => {
+        if (state.step === 1) refreshSourcesSummary();
+        if (state.step === 3) refreshPool();
+      });
+    }
     for (const id of ['#scope-hu', '#scope-intl']) {
       $(id)?.addEventListener('change', () => {
         if (state.step === 1) refreshSourcesSummary();
