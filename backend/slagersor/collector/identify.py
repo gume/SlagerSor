@@ -1,0 +1,229 @@
+"""Discogs / YouTube / LLM identification of a song without a Deezer preview.
+
+The flow is strictly advisory: Discogs suggests a release, YouTube provides
+audio candidates, and the optional LLM picks among the candidates. Results are
+stored as *identification evidence* (``kind="identification"``) and in the
+song's clip row; a human confirms before anything is treated as final, and no
+step ever sets the gameplay year.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import discogs, llm
+from .service import upsert_evidence
+
+EVIDENCE_SOURCE_DISCOGS = "discogs"
+EVIDENCE_SOURCE_YOUTUBE = "youtube"
+EVIDENCE_SOURCE_LLM = "llm"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def _clip_row(session: Session, song_id: int):
+    # Always a fresh query: a Song loaded before the clip row existed may hold
+    # a stale (empty) collection in the identity map.
+    return song_clip_query(session, song_id)
+
+
+def song_clip_query(session: Session, song_id: int):
+    """The clip/identification row of a song (fresh query, no ORM cache)."""
+    from ..models import SongClip
+
+    return session.scalar(
+        select(SongClip)
+        .where(SongClip.song_id == song_id, SongClip.provider.in_(("youtube", "discogs")))
+        .execution_options(populate_existing=True)
+    )
+
+
+def _ensure_clip_row(session: Session, song_id: int):
+    from ..models import SongClip
+
+    row = _clip_row(session, song_id)
+    if row is None:
+        row = SongClip(song_id=song_id, provider="youtube", status="candidate")
+        session.add(row)
+        session.flush()
+    return row
+
+
+def identify(
+    session: Session,
+    song: Any,
+    *,
+    use_llm: bool = True,
+    limit: int = 5,
+    settings: Any = None,
+    with_clip_row: bool = True,  # kept for API compatibility; the row is always stored
+) -> dict[str, Any]:
+    """Identify a song via Discogs (+ YouTube candidates, + optional LLM)."""
+    result: dict[str, Any] = {
+        "song_id": int(song.id),
+        "discogs": None,
+        "youtube": {"chosen": None, "candidates": []},
+        "llm": None,
+        "clip": None,
+        "warnings": [],
+    }
+    if discogs.has_token(settings):
+        try:
+            found = discogs.find(song.title, song.artist, settings=settings)
+        except Exception as exc:  # noqa: BLE001 - optional helper
+            found = None
+            result["warnings"].append(f"Discogs error: {exc}")
+        if found is not None:
+            url = f"https://www.discogs.com/release/{found.release_id}" if found.release_id else None
+            result["discogs"] = {
+                "release_id": found.release_id,
+                "release_url": url,
+                "title": found.title,
+                "artists": found.artists,
+                "formats": found.formats,
+                "title_spellings": found.title_spellings,
+            }
+            upsert_evidence(
+                session,
+                song.id,
+                source=EVIDENCE_SOURCE_DISCOGS,
+                external_id=f"release:{found.release_id or found.title}",
+                source_url=url,
+                match_score=None,
+                detail=(
+                    f"Discogs release {found.title} ({', '.join(found.formats[:3])}) — "
+                    f"artists: {', '.join(found.artists)}"
+                ),
+                kind="identification",
+            )
+    else:
+        result["warnings"].append("Discogs token not configured")
+    # YouTube: use the Discogs artist credit when known.
+    artist_for_search = (
+        (result["discogs"] or {}).get("artists", [song.artist])[0]
+        if result["discogs"]
+        else song.artist
+    )
+    title_for_search = song.title
+    if result["discogs"] and result["discogs"].get("title"):
+        parts = str(result["discogs"]["title"]).split(" - ", 1)
+        title_for_search = parts[1].strip() if len(parts) == 2 else result["discogs"]["title"]
+        if result["discogs"].get("title_spellings"):
+            title_for_search = title_for_search or result["discogs"]["title_spellings"][-1]
+    try:
+        from . import clips
+
+        chosen, candidates = clips.pick_video(
+            title_for_search, artist_for_search, limit=max(1, min(10, limit))
+        )
+        result["youtube"] = {"chosen": chosen.as_dict(), "candidates": candidates}
+    except Exception as exc:  # noqa: BLE001 - yt-dlp missing or search failed
+        chosen, candidates = None, []
+        result["youtube"] = {"chosen": None, "candidates": []}
+        result["warnings"].append(f"YouTube search failed: {exc}")
+    # LLM review of the candidates.
+    if use_llm and candidates and llm.is_configured(settings):
+        try:
+            verdict = llm.check_identification(
+                chart={
+                    "year": song.year,
+                    "artist": song.artist,
+                    "title": song.title,
+                    "chart": ", ".join(sorted({entry.chart_source for entry in song.chart_entries})),
+                },
+                discogs=result["discogs"],
+                candidates=[
+                    {
+                        "id": item.get("video_id"),
+                        "title": item.get("title"),
+                        "channel": item.get("channel"),
+                        "duration": item.get("duration"),
+                    }
+                    for item in candidates[:6]
+                ],
+                settings=settings,
+            )
+            result["llm"] = verdict.as_dict()
+            picked = next(
+                (item for item in candidates if str(item.get("video_id")) == str(verdict.choice)),
+                None,
+            )
+            if picked is None and verdict.confidence and verdict.confidence >= 0.6:
+                picked = candidates[0]
+            if picked is not None:
+                result["youtube"]["chosen"] = picked
+            upsert_evidence(
+                session,
+                song.id,
+                source=EVIDENCE_SOURCE_LLM,
+                external_id=f"{verdict.model or 'llm'}:{verdict.choice or 'none'}",
+                match_score=verdict.confidence,
+                detail=(
+                    f"LLM ({verdict.model}) picked {verdict.choice} with confidence "
+                    f"{verdict.confidence}: {verdict.reason}"
+                ),
+                kind="identification",
+            )
+        except llm.LLMError as exc:
+            result["warnings"].append(f"LLM check failed: {exc}")
+            result["llm"] = {"error": str(exc)}
+    elif use_llm and not llm.is_configured(settings):
+        result["warnings"].append("LLM key not configured (SLAGERSOR_LLM_API_KEY)")
+    # YouTube identification evidence (one row per song, refreshed).
+    chosen = result["youtube"].get("chosen")
+    if chosen:
+        upsert_evidence(
+            session,
+            song.id,
+            source=EVIDENCE_SOURCE_YOUTUBE,
+            external_id=f"video:{chosen.get('video_id')}",
+            source_url=chosen.get("url"),
+            match_score=chosen.get("score"),
+            detail=f"YouTube candidate: {chosen.get('title')} ({chosen.get('channel') or '?'})",
+            kind="identification",
+        )
+    # Store the identification on the clip row (without building the clip yet).
+    if result["discogs"] or chosen:
+        row = _ensure_clip_row(session, song.id)
+        if result["discogs"]:
+            row.discogs_release_id = (
+                str(result["discogs"]["release_id"]) if result["discogs"].get("release_id") else None
+            )
+            row.discogs_url = result["discogs"].get("release_url")
+        if chosen:
+            row.video_id = str(chosen.get("video_id") or "") or row.video_id
+            row.video_title = chosen.get("title") or row.video_title
+            if row.status in ("pending", "error", "candidate", None) or not row.status:
+                row.status = "candidate"
+        verdict = result.get("llm") or {}
+        if verdict.get("model"):
+            row.llm_model = verdict.get("model")
+            row.llm_confidence = verdict.get("confidence")
+        session.flush()
+        result["clip"] = {
+            "status": row.status,
+            "video_id": row.video_id,
+            "video_url": f"https://www.youtube.com/watch?v={row.video_id}" if row.video_id else None,
+            "discogs_release_id": row.discogs_release_id,
+            "discogs_url": row.discogs_url,
+            "llm_model": row.llm_model,
+            "llm_confidence": row.llm_confidence,
+        }
+    session.flush()
+    return result
+
+
+def confirmation_payload(result: dict[str, Any]) -> dict[str, Any]:
+    """Minimal JSON stored with a built clip for auditability."""
+    return {
+        "discogs": (result.get("discogs") or {}).get("release_url"),
+        "youtube": ((result.get("youtube") or {}).get("chosen") or {}).get("video_id"),
+        "llm": (result.get("llm") or {}),
+    }

@@ -186,6 +186,11 @@ class YearEvidence(Base):
     proposed_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
     match_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # "year": a year claim used by the status rules; "identification": where
+    # the recording comes from (Discogs/YouTube/LLM), never trusted as a year.
+    kind: Mapped[str] = mapped_column(String(16), default="year")
+    # "active" or "dismissed" (a human rejected the candidate).
+    status: Mapped[str] = mapped_column(String(16), default="active")
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -241,7 +246,11 @@ class SongClip(Base):
         ForeignKey("songs.id", ondelete="CASCADE"), index=True
     )
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
-    provider: Mapped[str] = mapped_column(String(24), default="youtube")
+    provider: Mapped[str] = mapped_column(String(32), default="youtube")
+    discogs_release_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    discogs_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    llm_model: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    llm_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     video_title: Mapped[str | None] = mapped_column(String(300), nullable=True)
     start_s: Mapped[float | None] = mapped_column(Float, nullable=True)

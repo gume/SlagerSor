@@ -148,6 +148,8 @@ def upsert_evidence(
     source_url: str | None = None,
     match_score: float | None = None,
     detail: str | None = None,
+    kind: str = "year",
+    status: str = "active",
 ) -> YearEvidence:
     evidence = session.scalar(
         select(YearEvidence).where(
@@ -165,10 +167,15 @@ def upsert_evidence(
             created_at=now,
         )
         session.add(evidence)
-    evidence.proposed_year = proposed_year
-    evidence.proposed_date = proposed_date
+    # Only year-kind rows take part in the status rules; identification
+    # candidates (Discogs/YouTube/LLM) stay informational.
+    if kind == "year":
+        evidence.proposed_year = proposed_year
+        evidence.proposed_date = proposed_date
+        evidence.match_score = match_score
+    evidence.kind = kind
+    evidence.status = status
     evidence.source_url = source_url
-    evidence.match_score = match_score
     evidence.detail = detail
     evidence.fetched_at = now
     session.flush()
@@ -193,12 +200,21 @@ def _load_evidence(session: Session, song_id: int) -> list[YearEvidence]:
     )
 
 
+def _year_evidence(evidence: list[YearEvidence]) -> list[YearEvidence]:
+    """Evidence rows that may influence status (active, kind=year)."""
+    return [
+        item
+        for item in evidence
+        if getattr(item, "status", "active") == "active" and getattr(item, "kind", "year") == "year"
+    ]
+
+
 def recompute_song_status(session: Session, song: Song) -> str:
     """Resolve status/year from evidence. Manual locks are never changed."""
     if song.year_locked:
         return song.year_status
 
-    evidence = _load_evidence(session, song.id)
+    evidence = _year_evidence(_load_evidence(session, song.id))
     track = song.preferred_track
     hint_year = year_from_date(track.release_date) if track else None
     hint_date = track.release_date if track else None

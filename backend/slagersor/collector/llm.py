@@ -1,0 +1,238 @@
+"""Optional LLM reviewer for song identifications (OpenAI-compatible API).
+
+The collection pipeline stays MusicBrainz-first; this module only helps when a
+song has no Deezer preview and the operator wants a second opinion on a
+Discogs release / YouTube candidate. The LLM **never** sets the gameplay year:
+its result is stored as an ``llm`` evidence *candidate* and a human confirms.
+
+Configuration (``.env``, never committed):
+
+    SLAGERSOR_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+    SLAGERSOR_LLM_MODEL=gemini-flash-latest
+    SLAGERSOR_LLM_API_KEY=...
+
+Any OpenAI-compatible ``/chat/completions`` endpoint works. Requests are cached
+on disk (same question → same answer) and rate-limited.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from ..config import Settings, get_settings
+
+PROMPT_VERSION = "llm-check-v1"
+
+
+class LLMError(RuntimeError):
+    """Raised when the LLM cannot be reached or returns unusable data."""
+
+
+@dataclass
+class LLMVerdict:
+    choice: str | None
+    confidence: float | None
+    reason: str
+    year_hint: int | None = None
+    model: str = ""
+    raw: dict[str, Any] = field(default_factory=dict)
+    cached: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "choice": self.choice,
+            "confidence": self.confidence,
+            "reason": self.reason,
+            "year_hint": self.year_hint,
+            "model": self.model,
+            "cached": self.cached,
+        }
+
+
+def is_configured(settings: Settings | None = None) -> bool:
+    current = settings or get_settings()
+    return bool(current.llm_base_url and current.llm_model and current.llm_api_key)
+
+
+def _cache_path(settings: Settings, key: str) -> Any:
+    folder = settings.data_dir / "cache" / "llm"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{key}.json"
+
+
+def _request_payload(system: str, user: str, *, model: str) -> dict[str, Any]:
+    return {
+        "model": model,
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+
+
+def complete(
+    system: str,
+    user: str,
+    *,
+    settings: Settings | None = None,
+    cache: bool = True,
+    max_retries: int = 3,
+) -> dict[str, Any]:
+    """Call the chat-completions endpoint and return the parsed JSON answer."""
+    current = settings or get_settings()
+    if not is_configured(current):
+        raise LLMError(
+            "No LLM configured: set SLAGERSOR_LLM_BASE_URL, SLAGERSOR_LLM_MODEL and "
+            "SLAGERSOR_LLM_API_KEY in .env"
+        )
+    payload = _request_payload(system, user, model=str(current.llm_model))
+    digest = hashlib.sha256(
+        json.dumps({"payload": payload, "v": PROMPT_VERSION}, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    path = _cache_path(current, digest)
+    if cache and path.exists():
+        try:
+            return {**json.loads(path.read_text(encoding="utf-8")), "_cached": True}
+        except (OSError, ValueError):
+            pass
+    url = current.llm_base_url.rstrip("/") + "/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {current.llm_api_key}",
+        "Content-Type": "application/json",
+        "User-Agent": current.user_agent,
+    }
+    last_error: str = ""
+    for attempt in range(max_retries + 1):
+        try:
+            response = httpx.post(url, headers=headers, json=payload, timeout=current.llm_timeout_s)
+        except httpx.HTTPError as exc:
+            last_error = f"network error: {exc}"
+        else:
+            if response.status_code == 200:
+                data = response.json()
+                message = (data.get("choices") or [{}])[0].get("message") or {}
+                content = message.get("content") or ""
+                parsed = _extract_json(content)
+                if parsed is None:
+                    raise LLMError(f"LLM returned non-JSON content: {content[:200]}")
+                result = {
+                    "content": content,
+                    "json": parsed,
+                    "model": data.get("model") or current.llm_model,
+                    "usage": data.get("usage") or {},
+                    "prompt_hash": digest,
+                }
+                if cache:
+                    try:
+                        path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                    except OSError:
+                        pass
+                return result
+            body = response.text[:200]
+            last_error = f"HTTP {response.status_code}: {body}"
+            if response.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                time.sleep(min(20.0, 2.0 * (2**attempt)))
+                continue
+            if response.status_code == 404 and "no longer available" in body:
+                raise LLMError(
+                    f"Model '{current.llm_model}' is not available to this key: {body}. "
+                    "Try SLAGERSOR_LLM_MODEL=gemini-flash-latest (or another current model)."
+                )
+            break
+    raise LLMError(last_error or "LLM request failed")
+
+
+_JSON_BLOCK = re.compile(r"\{.*\}", re.S)
+
+
+def _extract_json(content: str) -> dict[str, Any] | None:
+    text = str(content or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    match = _JSON_BLOCK.search(text)
+    if not match:
+        return None
+    try:
+        value = json.loads(match.group(0))
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+SYSTEM_PROMPT = (
+    "You are a careful music identification assistant for a music quiz catalog. "
+    "You are given one chart row (a year, an artist and a title from a real "
+    "year-end chart) and a list of candidate recordings (a Discogs release and "
+    "YouTube videos). Decide which candidate is the SAME recording the chart row "
+    "refers to (same song, same act; remasters are fine, different recordings, "
+    "covers, karaoke, live or remix versions are not). "
+    "Do not invent facts and do not use outside knowledge about release dates "
+    "unless the supplied data contains it. Answer with JSON only, no prose: "
+    '{"choice": <candidate id or null>, "confidence": <0.0-1.0>, '
+    '"reason": "<one short sentence quoting the supplied fields>", '
+    '"year_hint": <year number or null>}'
+)
+
+
+def check_identification(
+    *,
+    chart: dict[str, Any],
+    discogs: dict[str, Any] | None,
+    candidates: list[dict[str, Any]],
+    settings: Settings | None = None,
+    cache: bool = True,
+) -> LLMVerdict:
+    """Ask the LLM which candidate matches the chart row.
+
+    ``chart``: ``{"year", "artist", "title", "chart", "rank"}``.
+    ``discogs``: ``{"title", "artists", "release_id", "formats"}`` or None.
+    ``candidates``: ``[{"id", "title", "channel", "duration"}]``.
+    """
+    user = json.dumps(
+        {
+            "chart_row": chart,
+            "discogs_release": discogs,
+            "candidates": candidates,
+        },
+        ensure_ascii=False,
+    )
+    result = complete(SYSTEM_PROMPT, user, settings=settings, cache=cache)
+    data = result.get("json") or {}
+    choice = data.get("choice")
+    if choice is not None:
+        choice = str(choice)
+    valid_ids = {str(item.get("id")) for item in candidates}
+    if choice is not None and choice not in valid_ids:
+        # The model sometimes returns the title instead of the id.
+        for item in candidates:
+            if choice and str(item.get("title", "")).strip() == choice.strip():
+                choice = str(item.get("id"))
+                break
+    confidence = data.get("confidence")
+    try:
+        confidence_value = max(0.0, min(1.0, float(confidence))) if confidence is not None else None
+    except (TypeError, ValueError):
+        confidence_value = None
+    year_hint = data.get("year_hint")
+    try:
+        year_value = int(year_hint) if year_hint else None
+    except (TypeError, ValueError):
+        year_value = None
+    return LLMVerdict(
+        choice=choice if choice in valid_ids else None,
+        confidence=confidence_value,
+        reason=str(data.get("reason") or "").strip()[:500],
+        year_hint=year_value,
+        model=str(result.get("model") or ""),
+        raw=data,
+        cached=bool(result.get("_cached")),
+    )

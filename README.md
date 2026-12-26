@@ -31,7 +31,7 @@ Discogs token is only a search helper for songs Deezer cannot find; it never set
 | 4. Single-phone Party mode (online web game) | Planned |
 | 5. Dedicated host + personal phones | Planned |
 | 6. Host + paper / year cards | Planned |
-| 7. Hardening and release | Planned |
+| 7. Hardening and release | Planned (deployment notes: `docs/07-deployment.md`) |
 
 Implemented in v0.1:
 

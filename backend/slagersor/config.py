@@ -28,6 +28,14 @@ class Settings(BaseSettings):
     # Optional personal access token (free Discogs account) for track search.
     # Read from the standard env name DISCOGS_PAT as well as SLAGERSOR_DISCOGS_PAT.
     discogs_pat: str | None = Field(default=None, validation_alias="DISCOGS_PAT")
+    # Optional LLM reviewer (OpenAI-compatible chat completions, e.g. Gemini's
+    # OpenAI endpoint). Used only to check a Discogs/YouTube identification;
+    # it never sets gameplay years.
+    llm_base_url: str | None = None
+    llm_model: str | None = None
+    llm_api_key: str | None = None
+    llm_min_interval_s: float = 2.0
+    llm_timeout_s: float = 60.0
 
     # Base URLs are overrideable for tests and for local proxies.
     deezer_base_url: str = "https://api.deezer.com"
@@ -40,6 +48,16 @@ class Settings(BaseSettings):
 
     web_host: str = "127.0.0.1"
     web_port: int = 8765
+    # Deployment behind a reverse proxy / domain:
+    #  - proxy_headers: trust X-Forwarded-For / X-Forwarded-Proto / X-Forwarded-Host
+    #    (only enable when only the proxy can reach the app);
+    #  - forwarded_allow_ips: which proxy IPs are trusted ("*" behind a local proxy);
+    #  - root_path: when the app is mounted under a path prefix (e.g. /slagersor).
+    proxy_headers: bool = False
+    forwarded_allow_ips: str = "127.0.0.1"
+    root_path: str = ""
+    # Extra origins allowed for cross-origin requests (rarely needed).
+    cors_origins: list[str] = []
 
     # Rate limits (seconds between requests); tests may lower these to 0.
     deezer_min_interval_s: float = 0.15

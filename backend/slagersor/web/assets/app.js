@@ -179,6 +179,19 @@
       chartNone: 'none',
       chartsSection: 'Chart entries',
       clipSection: 'Preview clip (YouTube fallback)',
+      identify: 'Identify (Discogs → YouTube → LLM)',
+      identifyRunning: 'Identifying… (Discogs, YouTube, LLM)',
+      identifyDone: 'Identification ready',
+      identifyFailed: 'Identification failed: {error}',
+      identifyResult: 'Discogs: {discogs} · YouTube: {video} · LLM: {llm}',
+      identifyNone: 'No candidates',
+      openDiscogs: 'Discogs release ↗',
+      openVideo: 'YouTube candidate ↗',
+      llmConfidence: 'confidence {value}',
+      evidenceHint: 'These rows only help identify the song; they never set the gameplay year.',
+      evidenceDismiss: 'Dismiss',
+      evidenceActivate: 'Restore',
+      evidenceDismissed: 'dismissed',
       clipHint:
         'For songs without a Deezer preview: find a matching YouTube video, download it on the server and cut a ~30 s excerpt.',
       clipSearch: 'Find video',
@@ -503,6 +516,19 @@
       chartNone: 'nincs',
       chartsSection: 'Slágerlista-bejegyzések',
       clipSection: 'Előzetes klip (YouTube tartalék)',
+      identify: 'Azonosítás (Discogs → YouTube → LLM)',
+      identifyRunning: 'Azonosítás… (Discogs, YouTube, LLM)',
+      identifyDone: 'Az azonosítás kész',
+      identifyFailed: 'Az azonosítás nem sikerült: {error}',
+      identifyResult: 'Discogs: {discogs} · YouTube: {video} · LLM: {llm}',
+      identifyNone: 'Nincs jelölt',
+      openDiscogs: 'Discogs kiadás ↗',
+      openVideo: 'YouTube jelölt ↗',
+      llmConfidence: 'megbízhatóság {value}',
+      evidenceHint: 'Ezek a sorok csak az azonosítást segítik; a játékévet soha nem állítják be.',
+      evidenceDismiss: 'Elvetés',
+      evidenceActivate: 'Visszaállítás',
+      evidenceDismissed: 'elvetve',
       clipHint:
         'Deezer-előzetes nélküli dalokhoz: keress egyező YouTube-videót, töltsd le a szerveren, és vágj belőle kb. 30 mp-es részletet.',
       clipSearch: 'Videó keresése',
@@ -2823,11 +2849,23 @@
       <section class="modal-section" id="clip-section">
         <h3>${esc(t('clipSection'))} ${d.clip ? `<span class="badge ${d.clip.status === 'ready' ? 'ok' : d.clip.status === 'error' ? 'danger' : 'info'}">${esc(d.clip.status)}</span>` : ''}</h3>
         <p class="hint">${esc(t('clipHint'))}</p>
+        ${
+          d.clip && d.clip.discogs_url
+            ? `<p class="hint"><a href="${esc(d.clip.discogs_url)}" target="_blank" rel="noopener">${esc(
+                t('openDiscogs')
+              )}</a>${
+                d.clip.llm_model
+                  ? ` · LLM: ${esc(d.clip.llm_model)}${d.clip.llm_confidence !== null && d.clip.llm_confidence !== undefined ? ` (${esc(t('llmConfidence', { value: d.clip.llm_confidence }))})` : ''}`
+                  : ''
+              }</p>`
+            : ''
+        }
         <div id="clip-status" class="hint"></div>
         <div id="clip-candidates" class="clip-candidates"></div>
         <div class="modal-actions">
           ${d.clip && d.clip.url ? `<a class="btn" href="${esc(d.clip.url)}" target="_blank" rel="noopener">▶ ${esc(t('clipAudition'))}</a>` : ''}
           ${d.clip && d.clip.video_url ? `<a class="btn ghost" href="${esc(d.clip.video_url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ''}
+          <button type="button" class="btn" id="identify-btn">${esc(t('identify'))}</button>
           <button type="button" class="btn" id="clip-search-btn">${esc(t('clipSearch'))}</button>
           <button type="button" class="btn primary" id="clip-build-btn">${esc(t('clipDownload'))}</button>
           ${d.clip ? `<button type="button" class="btn ghost" id="clip-delete-btn">${esc(t('clipDelete'))}</button>` : ''}
@@ -2843,6 +2881,20 @@
       <section class="modal-section">
         <h3>${esc(t('secEvidence'))} <span class="badge muted">${(d.evidence || []).length}</span></h3>
         <div class="evidence-table">${evidenceHtml}</div>
+        <p class="hint">${esc(t('evidenceHint'))}</p>
+        <div id="identification-actions" class="btn-row">
+          ${(d.evidence || [])
+            .filter((item) => item.kind === 'identification')
+            .map(
+              (item) =>
+                `<button type="button" class="btn sm ${item.status === 'dismissed' ? '' : 'ghost'}" data-evidence-id="${item.id}" data-evidence-status="${
+                  item.status === 'dismissed' ? 'active' : 'dismissed'
+                }">${esc(item.status === 'dismissed' ? t('evidenceActivate') : t('evidenceDismiss'))} · ${esc(
+                  item.source
+                )}</button>`
+            )
+            .join('')}
+        </div>
       </section>
 
       <section class="modal-section">
@@ -3016,6 +3068,38 @@
       });
     }
 
+    const identifyBtn = $('#identify-btn');
+    if (identifyBtn) {
+      identifyBtn.addEventListener('click', async () => {
+        const d = state.detail;
+        if (!d) return;
+        const status = $('#clip-status');
+        identifyBtn.disabled = true;
+        if (status) status.textContent = t('identifyRunning');
+        try {
+          const result = await postJson(`/api/songs/${d.id}/identify`, { use_llm: true });
+          state.detail = await api(`/api/songs/${d.id}`);
+          if (state.modalOpen) renderModal();
+          if (status) status.textContent = t('identifyDone');
+          const info = result.llm || {};
+          toast(
+            t('identifyResult', {
+              discogs: (result.discogs && result.discogs.release_id) || '—',
+              video: (result.youtube && result.youtube.chosen && result.youtube.chosen.video_id) || '—',
+              llm: info.choice ? `${info.choice} (${info.confidence ?? '?'})` : '—',
+            }),
+            'ok'
+          );
+          for (const warning of result.warnings || []) toast(warning, 'error');
+          await loadSongs();
+        } catch (err) {
+          toast(t('identifyFailed', { error: err.message }), 'error');
+          if (status) status.textContent = t('identifyFailed', { error: err.message });
+          identifyBtn.disabled = false;
+        }
+      });
+    }
+
     const clipBuildBtn = $('#clip-build-btn');
     if (clipBuildBtn) {
       clipBuildBtn.addEventListener('click', () => buildClip(null));
@@ -3042,6 +3126,23 @@
         }
       });
     }
+
+    $('#identification-actions')?.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-evidence-id]');
+      if (!button) return;
+      const d = state.detail;
+      if (!d) return;
+      try {
+        await patchJson(`/api/evidence/${button.dataset.evidenceId}`, {
+          status: button.dataset.evidenceStatus,
+        });
+        state.detail = await api(`/api/songs/${d.id}`);
+        if (state.modalOpen) renderModal();
+        await loadSongs();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
 
     const playBtn = $('#modal-play');
     if (playBtn) {

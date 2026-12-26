@@ -26,7 +26,7 @@ from ..models import (
     SongClip,
     utcnow,
 )
-from ..collector import chart_import, charts, clips, local_lists, service
+from ..collector import chart_import, charts, clips, identify as identify_mod, llm, local_lists, service
 from ..collector.http import ProviderError
 from ..collector.service import Collector
 
@@ -84,6 +84,10 @@ def _clip_dict(clip: SongClip) -> dict[str, Any]:
         "length_s": clip.length_s,
         "error": clip.error,
         "detail": clip.detail,
+        "discogs_release_id": clip.discogs_release_id,
+        "discogs_url": clip.discogs_url,
+        "llm_model": clip.llm_model,
+        "llm_confidence": clip.llm_confidence,
         "requested_at": _iso(clip.requested_at),
         "finished_at": _iso(clip.finished_at),
         "url": f"/api/songs/{clip.song_id}/clip" if downloadable else None,
@@ -107,6 +111,8 @@ def _evidence_dict(item: Any) -> dict[str, Any]:
         "proposed_date": item.proposed_date,
         "match_score": item.match_score,
         "detail": item.detail,
+        "kind": getattr(item, "kind", "year"),
+        "status": getattr(item, "status", "active"),
         "fetched_at": _iso(item.fetched_at),
     }
 
@@ -171,7 +177,7 @@ def _placement_from_entry(entry: ChartEntry) -> dict[str, Any]:
 
 def _song_with_chart_placement(song: Song, chart_year: int) -> dict[str, Any]:
     """Song dict augmented with its best placement in the requested chart year."""
-    data = song_to_dict(song)
+    data = song_to_dict(song, detail=True)
     year_entries = [entry for entry in song.chart_entries if entry.chart_year == chart_year]
     data["chart_placements"] = [_placement_from_entry(entry) for entry in year_entries]
     ranked = sorted(
@@ -192,6 +198,13 @@ def _song_with_chart_placement(song: Song, chart_year: int) -> dict[str, Any]:
 
 def _has_clip(song: Song) -> bool:
     return _preferred_clip(song) is not None
+
+
+def _any_clip(song: Song) -> SongClip | None:
+    for clip in song.clips:
+        if clip.provider in ("youtube", "discogs"):
+            return clip
+    return None
 
 
 def _clip_public(song: Song) -> dict[str, Any] | None:
@@ -469,6 +482,17 @@ class ClipBuildRequest(BaseModel):
     video_url: str | None = None
     start_s: float | None = Field(default=None, ge=0, le=36000)
     instrumental: bool | None = None
+    skip_identify: bool = False
+    no_llm: bool = False
+
+
+class IdentifyRequest(BaseModel):
+    use_llm: bool = True
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class EvidenceDecision(BaseModel):
+    status: Literal["active", "dismissed"]
 
 
 class LocalImportRequest(BaseModel):
@@ -485,7 +509,24 @@ class LocalImportRequest(BaseModel):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="SlágerSor Collection Console", version="0.1.0")
+    settings = get_settings()
+    root_path = (getattr(settings, "root_path", "") or "").strip()
+    app = FastAPI(
+        title="SlágerSor Collection Console",
+        version="0.1.0",
+        root_path=root_path,
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+    )
+    if getattr(settings, "cors_origins", None):
+        from fastapi.middleware.cors import CORSMiddleware
+
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(settings.cors_origins),
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     # -- meta / stats -------------------------------------------------------
 
@@ -1290,26 +1331,39 @@ def create_app() -> FastAPI:
             instrumental = body.instrumental
             if instrumental is None:
                 instrumental = any(genre.slug in {"classical-film", "jazz-blues"} for genre in song.genres)
-            clip = session.scalar(
-                select(SongClip).where(
-                    SongClip.song_id == song_id, SongClip.provider == "youtube"
-                )
-            )
+            clip = identify_mod.song_clip_query(session, song_id)
             if clip is None:
                 clip = SongClip(song_id=song_id, provider="youtube")
                 session.add(clip)
+            # Finish the identification (Discogs + LLM) before building the clip,
+            # unless the caller already picked a video explicitly.
+            if body.video_url is None and not body.skip_identify:
+                identify_mod.identify(
+                    session,
+                    song,
+                    use_llm=not body.no_llm,
+                    with_clip_row=False,
+                )
             clip.status = "running"
             clip.error = None
             clip.requested_at = utcnow()
             session.flush()
+            # The identification just wrote the video/Discogs/LLM data to this
+            # row; read it back fresh (not from a pre-identification copy).
+            saved = identify_mod.song_clip_query(session, song_id)
+            stored_video = saved.video_id if saved is not None else None
+            stored_title = saved.video_title if saved is not None else None
         try:
+            video_url = body.video_url or (
+                f"https://www.youtube.com/watch?v={stored_video}" if stored_video else None
+            )
             result = clips.build_clip(
                 song_id,
                 title,
                 artist,
                 database=database,
                 instrumental=bool(instrumental),
-                video_url=body.video_url,
+                video_url=video_url,
                 start_s=body.start_s,
             )
         except clips.ClipError as exc:
@@ -1337,14 +1391,78 @@ def create_app() -> FastAPI:
                 clip.start_s = result.start_s
                 clip.length_s = result.length_s
                 clip.path = result.path
-                clip.detail = result.score
+                clip.detail = {
+                    **(result.score or {}),
+                    "discogs_url": clip.discogs_url,
+                    "llm_model": clip.llm_model,
+                    "llm_confidence": clip.llm_confidence,
+                }
                 clip.error = None
                 clip.finished_at = utcnow()
+                service.add_audit(
+                    session,
+                    actor="web",
+                    action="clip_built",
+                    song_id=song_id,
+                    note=(
+                        f"Preview clip built from YouTube {result.video.video_id} "
+                        f"(Discogs: {clip.discogs_url or '—'}, LLM: "
+                        f"{clip.llm_model or '—'} {clip.llm_confidence if clip.llm_confidence is not None else ''})"
+                    ),
+                )
                 session.flush()
                 payload = _clip_dict(clip)
             else:
                 payload = {"song_id": song_id, "status": "ready"}
         return payload
+
+    @app.get("/api/llm/status")
+    def llm_status() -> dict[str, Any]:
+        settings = get_settings()
+        return {
+            "configured": llm.is_configured(settings),
+            "model": settings.llm_model,
+            "base_url": settings.llm_base_url,
+            "discogs_configured": bool(settings.discogs_pat),
+        }
+
+    @app.post("/api/songs/{song_id}/identify")
+    def identify_song(song_id: int, body: IdentifyRequest) -> dict[str, Any]:
+        with session_scope() as session:
+            song = _get_song_or_404(session, song_id)
+            try:
+                result = identify_mod.identify(
+                    session, song, use_llm=body.use_llm, limit=body.limit
+                )
+            except Exception as exc:  # noqa: BLE001 - optional helpers must not 500
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            session.flush()
+            # Re-fetch so the freshly stored identification/clip rows are visible.
+            session.expire_all()
+            result["song"] = _song_detail(session, song_id)
+        return result
+
+    @app.patch("/api/evidence/{evidence_id}")
+    def evidence_decision(evidence_id: int, body: EvidenceDecision) -> dict[str, Any]:
+        from ..models import YearEvidence
+
+        with session_scope() as session:
+            evidence = session.get(YearEvidence, evidence_id)
+            if evidence is None:
+                raise HTTPException(status_code=404, detail="Evidence not found")
+            evidence.status = body.status
+            session.flush()
+            song = session.get(Song, evidence.song_id)
+            if song is not None and evidence.kind == "year":
+                service.recompute_song_status(session, song)
+                session.flush()
+            session.flush()
+            return {
+                "id": evidence.id,
+                "song_id": evidence.song_id,
+                "status": evidence.status,
+                "song": _song_detail(session, evidence.song_id) if song is not None else None,
+            }
 
     @app.get("/api/songs/{song_id}/clip")
     def clip_stream(song_id: int, download: bool = False) -> Response:
@@ -1441,8 +1559,31 @@ def run() -> None:
     port = int(
         os.environ.get("SLAGERSOR_WEB_PORT") or getattr(settings, "web_port", 8765)
     )
-    print(f"SlágerSor collection console: http://{host}:{port}")
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    root_path = (os.environ.get("SLAGERSOR_ROOT_PATH") or getattr(settings, "root_path", "") or "").strip()
+    if root_path and not root_path.startswith("/"):
+        root_path = "/" + root_path
+    proxy_headers = os.environ.get("SLAGERSOR_PROXY_HEADERS")
+    if proxy_headers is not None:
+        proxy_headers_enabled = proxy_headers.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        proxy_headers_enabled = bool(getattr(settings, "proxy_headers", False))
+    forwarded_allow_ips = (
+        os.environ.get("SLAGERSOR_FORWARDED_ALLOW_IPS")
+        or getattr(settings, "forwarded_allow_ips", "127.0.0.1")
+    )
+    print(
+        f"SlágerSor collection console: http://{host}:{port}{root_path} "
+        f"(proxy headers: {'on' if proxy_headers_enabled else 'off'})"
+    )
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level=os.environ.get("SLAGERSOR_WEB_LOG_LEVEL", "info"),
+        root_path=root_path,
+        proxy_headers=proxy_headers_enabled,
+        forwarded_allow_ips=forwarded_allow_ips,
+    )
 
 
 if __name__ == "__main__":
