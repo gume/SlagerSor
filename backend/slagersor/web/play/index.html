@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>SlágerSor – Play</title>
-  <link rel="stylesheet" href="/play/assets/game.css?v=3">
+  <link rel="stylesheet" href="/play/assets/game.css?v=4">
 </head>
 <body>
   <a class="skip-link" href="#screen">Skip to game</a>
@@ -38,6 +38,69 @@
           <p id="chart-error" class="error" role="alert" hidden></p>
         </div>
 
+        <div class="group">
+          <h2 class="group-title" data-i18n="variantTitle">Game variant</h2>
+          <p class="hint" data-i18n="variantHint">Choose how you play. The variant's own settings appear below it.</p>
+          <div id="variant-list" class="variant-list" role="radiogroup" aria-label="Game variant"></div>
+
+          <div id="chain-settings" class="variant-settings">
+            <fieldset class="group sub">
+              <legend data-i18n="seedTitle">Starting song (SlágerLánc)</legend>
+              <p class="hint" data-i18n="seedHint">The starting song is shown with its year and anchors the first round; it scores nothing.</p>
+              <div class="segmented" role="radiogroup" aria-label="Seed mode" id="seed-mode">
+                <button type="button" data-seed="random" data-i18n="seedRandom">Random</button>
+                <button type="button" data-seed="year" data-i18n="seedYear">From a year</button>
+              </div>
+              <label class="field" id="seed-year-field" hidden>
+                <span data-i18n="seedYearLabel">Starting year</span>
+                <input id="seed-year" type="number" min="1850" max="2100" inputmode="numeric" value="1975">
+              </label>
+            </fieldset>
+            <fieldset class="group sub">
+              <legend data-i18n="playbackTitle">Reference date</legend>
+              <p class="hint" data-i18n="periodExplain">Each round shows a reference date (e.g. “1975. jún.”) or a starting song, and you guess whether the secret song is newer or older than it. The reference date can come from different places:</p>
+              <label class="field">
+                <span data-i18n="periodTitle">Where does the reference date come from?</span>
+                <select id="rand-period">
+                  <option value="random" data-i18n="periodRandom" selected>A random song's release date from the game</option>
+                  <option value="same_year" data-i18n="periodSameYear">A random year: the most common release year in the game</option>
+                  <option value="floor" data-i18n="periodFloor">The lower year you set for the databases</option>
+                  <option value="random_percentile" data-i18n="periodPercentile">Uniformly random by release date (every year equally likely)</option>
+                </select>
+              </label>
+              <p class="hint" data-i18n="startExplain">"Move forward from the secret song" is a variant of the timeline game: the anchor moves to the secret song's year after every round instead of always starting from your lower year.</p>
+              <div class="segmented" role="radiogroup" aria-label="Start mode" id="rand-start">
+                <button type="button" data-start="floor" data-i18n="startFloor">Reset to the lower year every round</button>
+                <button type="button" data-start="period" data-i18n="startPeriod">Move forward from the secret song</button>
+              </div>
+            </fieldset>
+          </div>
+
+          <div id="sort-settings" class="variant-settings" hidden>
+            <fieldset class="group sub">
+              <legend data-i18n="dealModeTitle">How are the songs dealt? (SlágerSor)</legend>
+              <p class="hint" data-i18n="dealModeHint">Everyone sorts the songs on paper; the app only plays and reveals them. One song per round, never twice in the same game.</p>
+              <div class="segmented" role="radiogroup" aria-label="Deal mode" id="deal-mode">
+                <button type="button" data-deal="random" data-i18n="dealRandom">Fully random songs</button>
+                <button type="button" data-deal="year" data-i18n="dealYear">A random year, then random songs from there</button>
+                <button type="button" data-deal="era" data-i18n="dealEra">One song per year around a random center year</button>
+              </div>
+              <label class="field" id="deal-year-field" hidden>
+                <span data-i18n="dealYearLabel">Starting year</span>
+                <input id="deal-year" type="number" min="1850" max="2100" inputmode="numeric" value="1975">
+              </label>
+              <label class="field" id="deal-window-field" hidden>
+                <span data-i18n="dealWindowLabel">Years either side of the center</span>
+                <input id="deal-window" type="number" min="1" max="10" inputmode="numeric" value="3">
+              </label>
+              <label class="check">
+                <input type="checkbox" id="reveal-years" checked>
+                <span data-i18n="revealYears">Reveal the year after each song (so the group can sort it)</span>
+              </label>
+            </fieldset>
+          </div>
+        </div>
+
         <details class="group details">
           <summary data-i18n="moreSettings">More settings</summary>
           <fieldset class="group sub">
@@ -45,36 +108,6 @@
             <div class="check-row">
               <label class="check"><input type="checkbox" id="scope-hu" checked><span data-i18n="scopeHu">Hungarian</span></label>
               <label class="check"><input type="checkbox" id="scope-intl" checked><span data-i18n="scopeIntl">International</span></label>
-            </div>
-          </fieldset>
-          <fieldset class="group sub">
-            <legend data-i18n="seedTitle">Starting song</legend>
-            <p class="hint" data-i18n="seedHint">The starting song is just the first anchor; it is shown with its year.</p>
-            <div class="segmented" role="radiogroup" aria-label="Seed mode" id="seed-mode">
-              <button type="button" data-seed="random" data-i18n="seedRandom">Random</button>
-              <button type="button" data-seed="year" data-i18n="seedYear">From a year</button>
-            </div>
-            <label class="field" id="seed-year-field" hidden>
-              <span data-i18n="seedYearLabel">Starting year</span>
-              <input id="seed-year" type="number" min="1850" max="2100" inputmode="numeric" value="1975">
-            </label>
-          </fieldset>
-          <fieldset class="group sub">
-            <legend data-i18n="playbackTitle">Reference date</legend>
-            <p class="hint" data-i18n="periodExplain">Each round shows a reference date (e.g. "1975. jún.") or a starting song, and you guess whether the secret song is newer or older than it. The reference date can come from different places:</p>
-            <label class="field">
-              <span data-i18n="periodTitle">Where does the reference date come from?</span>
-              <select id="rand-period">
-                <option value="random" data-i18n="periodRandom" selected>A random song's release date from the game</option>
-                <option value="same_year" data-i18n="periodSameYear">A random year: the most common release year in the game</option>
-                <option value="floor" data-i18n="periodFloor">The lower boundary year you set above</option>
-                <option value="random_percentile" data-i18n="periodPercentile">Uniformly random by release date (every year equally likely)</option>
-              </select>
-            </label>
-            <p class="hint" data-i18n="startExplain">"From the shown date" is a variant of the usual timeline game: the anchor moves to the secret song's year after every round instead of always starting from the lower boundary year.</p>
-            <div class="segmented" role="radiogroup" aria-label="Start mode" id="rand-start">
-              <button type="button" data-start="floor" data-i18n="startFloor">Reset to the lower year every round</button>
-              <button type="button" data-start="period" data-i18n="startPeriod">Move forward from the secret song</button>
             </div>
           </fieldset>
         </details>
@@ -142,6 +175,6 @@
 
   <div id="toasts" class="toasts" aria-live="assertive"></div>
 
-  <script src="/play/assets/game.js?v=3" defer></script>
+  <script src="/play/assets/game.js?v=4" defer></script>
 </body>
 </html>

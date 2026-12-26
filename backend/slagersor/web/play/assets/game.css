@@ -697,3 +697,49 @@ details.details[open] summary { margin-bottom: 8px; }
 @media (max-width: 420px) {
   .db-controls { grid-template-columns: 1fr 1fr; }
 }
+
+/* ---------- Variants ---------- */
+
+.variant-list {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.variant-card {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--border);
+  background: var(--surface-2);
+  cursor: pointer;
+  color: var(--text);
+}
+
+.variant-card strong {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.variant-card span { color: var(--muted); font-size: 0.86rem; }
+
+.variant-card.selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 1px var(--primary) inset;
+}
+
+.variant-card:focus-visible { outline: none; box-shadow: var(--focus); }
+
+.variant-settings { display: grid; gap: 8px; margin-top: 12px; }
+
+.anchor-details summary {
+  cursor: pointer;
+  color: var(--primary-strong);
+  font-weight: 600;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}

@@ -295,6 +295,80 @@ def test_preview_token_returns_fresh_deezer_url(db_env, catalogs):
         game.token_preview("unknown-token", FakeCollector(deezer=deezer))
 
 
+def test_sort_variant_deals_unique_songs_without_guessing(db_env, catalogs):
+    for mode in ("random", "year", "era"):
+        config = {
+            **ALL_PLAYABLE,
+            "kind": "sort",
+            "deal_mode": mode,
+            "deal_year": 1975,
+            "deal_window": 2,
+            "rounds": 2,
+        }
+        session = game.create_session(config, rng=game.random.Random(5))
+        assert session["kind"] == "sort"
+        assert session["seed"] is None
+        seen: list[int] = []
+        for _ in range(2):
+            state = game.next_round(session["id"])
+            active = state["active_round"]
+            assert active is not None and active["token"]
+            assert active["default_date"] is None  # nothing to compare to
+            revealed = game.reveal(session["id"])
+            assert revealed["correct"] is False
+            song = revealed["result"]["song"]
+            seen.append(song["id"])
+            assert song["title"] and "date" in song
+        assert len(seen) == len(set(seen))
+        final = game.finish(session["id"])
+        assert final["status"] == "finished"
+        assert final["kind"] == "sort"
+        assert final["player_score"] == 0 and final["computer_score"] == 2
+
+
+def test_sort_year_and_era_dealing_order(db_env, catalogs):
+    year_config = {**ALL_PLAYABLE, "kind": "sort", "deal_mode": "year", "deal_year": 1980}
+    session = game.create_session(year_config, rng=game.random.Random(1))
+    deck = game._load_row(session["id"])["deck"]
+    years = [int(song["year"]) for song in deck]
+    # Songs are dealt year by year outwards from the chosen start year.
+    assert abs(years[0] - 1980) <= abs(years[-1] - 1980)
+
+    era_config = {**ALL_PLAYABLE, "kind": "sort", "deal_mode": "era", "deal_window": 1}
+    session = game.create_session(era_config, rng=game.random.Random(1))
+    deck = game._load_row(session["id"])["deck"]
+    # Two songs (the "second" catalog's new hit plus a shared one) live close
+    # together in time, so the window deal has a centre to cluster around.
+    years = [int(song["year"]) for song in deck]
+    assert years == sorted(years, key=lambda year: abs(year - years[0]))
+
+
+def test_game_api_sort_variant(client, catalogs):
+    body = {
+        "kind": "sort",
+        "databases": ["first", "second"],
+        "year_from": 1950,
+        "year_to": 2026,
+        "scopes": ["hu", "intl"],
+        "charts": [{"source": None, "top": 10}],
+        "rounds": 2,
+        "deal_mode": "random",
+        "reveal_years": False,
+    }
+    created = client.post("/api/game/sessions", json=body)
+    assert created.status_code == 200, created.text
+    session = created.json()
+    assert session["kind"] == "sort"
+    assert session["config"]["reveal_years"] is False
+    state = client.post(f"/api/game/sessions/{session['id']}/round").json()
+    assert state["active_round"]["token"]
+    guessed = client.post(f"/api/game/sessions/{session['id']}/guess", json={"side": "newer"})
+    assert guessed.status_code == 400  # no guessing in this variant
+    revealed = client.post(f"/api/game/sessions/{session['id']}/reveal", json={})
+    assert revealed.status_code == 200
+    assert revealed.json()["result"]["song"]["title"]
+
+
 def test_newer_older_comparison_respects_precision():
     default = game.default_date_for_year(1975)
     assert game._compare({"year": 1975}, default) == 0
@@ -416,6 +490,8 @@ def test_game_screens_are_served(client):
     assert "/play/assets/game.js" in page.text
     assert 'id="start-btn"' in page.text
     assert 'id="db-list"' in page.text
+    assert 'id="variant-list"' in page.text
+    assert 'id="chain-settings"' in page.text and 'id="sort-settings"' in page.text
     assert 'data-db-card' not in page.text  # cards are rendered client-side
     assert 'id="rand-period"' in page.text and 'id="rand-start"' in page.text
     js = client.get("/play/assets/game.js")
@@ -435,6 +511,11 @@ def test_game_screens_are_served(client):
         "database_years",
         "all_playable=1",
         "dbToggleHint",
+        "renderVariants",
+        "data-variant",
+        "renderSortSession",
+        "deal_mode",
+        "reveal_years",
     ):
         assert marker in js.text
     css = client.get("/play/assets/game.css")

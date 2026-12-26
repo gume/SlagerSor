@@ -6,6 +6,39 @@
     en: {
       editor: 'Collection console',
       dbToggleHint: 'Put this catalog in the game',
+      variantTitle: 'Game variant',
+      variantHint: "Choose how you play. The variant's own settings appear below it.",
+      variantChainTitle: 'SlágerLánc',
+      variantChainDesc:
+        'A timeline chain: each round shows a reference year/date and you guess whether the secret song is newer or older. The anchor moves forward after every round.',
+      variantSortTitle: 'SlágerSor',
+      variantSortDesc:
+        'One phone + paper, no guessing: the app plays a song, everyone places it on their own sorted list. Nothing to answer, only songs.',
+      dealModeTitle: 'How are the songs dealt?',
+      dealModeHint:
+        'Everyone sorts the songs on paper; the app only plays and reveals them. One song per round, never twice in the same game.',
+      dealRandom: 'Fully random songs',
+      dealYear: 'A random year, then random songs from there',
+      dealEra: 'One song per year around a random center year',
+      dealYearLabel: 'Starting year',
+      dealWindowLabel: 'Years either side of the center',
+      revealYears: 'Reveal the year after each song (so the group can sort it)',
+      sortIntro:
+        'Listen, place the song on your own list, then continue. The app tells you what it was so everybody can place it.',
+      sortPlaceHint: 'Write the song and year onto your paper list in sorted order.',
+      sortContinue: 'Reveal and continue',
+      sortLast: 'Reveal and finish',
+      sortStart: 'Deal the first song',
+      sortNext: 'Next song',
+      sortDoneTitle: 'All songs dealt',
+      sortDoneText: '{n} songs, sorted on paper. Compare your papers!',
+      sortAgain: 'Deal again',
+      roundCounter: 'Song {n} of {total}',
+      hiddenYear: 'year hidden',
+      revealSong: 'Reveal the year',
+      songNumber: 'Song {n}',
+      finishNow: 'Finish game',
+
       refineAnchor: 'I know the exact release date',
       refineAnchorHint: 'Adjust the year/month/day if you remember the real date; the “newer/older” answer is checked against it.',
       anchorYear: 'Year',
@@ -145,6 +178,38 @@
     hu: {
       editor: 'Szerkesztő',
       dbToggleHint: 'Ez a katalógus játékban',
+      variantTitle: 'Játékváltozat',
+      variantHint: 'Válaszd ki, hogyan játszotok. A változat saját beállításai alatta jelennek meg.',
+      variantChainTitle: 'SlágerLánc',
+      variantChainDesc:
+        'Idővonalas lánc: minden kör mutat egy viszonyítási évet/dátumot, és kitalálod, hogy a titkos dal újabb vagy régebbi. A horgony körönként előre lép.',
+      variantSortTitle: 'SlágerSor',
+      variantSortDesc:
+        'Egy telefon + papír, tippelés nélkül: az app lejátszik egy dalt, mindenki a saját rendezett listájára teszi. Nincs mit válaszolni, csak dalok.',
+      dealModeTitle: 'Hogyan jönnek a dalok?',
+      dealModeHint:
+        'Mindenki papíron rendezi a dalokat; az app csak lejátssza és felfedi. Körönként egy dal, egy játékban soha nem ismétlődik.',
+      dealRandom: 'Teljesen véletlen dalok',
+      dealYear: 'Egy véletlen év, aztán onnan véletlen dalok',
+      dealEra: 'Évenként egy dal egy véletlen központi év körül',
+      dealYearLabel: 'Kezdő év',
+      dealWindowLabel: 'Évek a központi év két oldalán',
+      revealYears: 'Mutasd az évet minden dal után (hogy a csoport sorba tudja tenni)',
+      sortIntro: 'Hallgasd meg, tedd a saját listádra, aztán lépj tovább. Az app megmondja, mi volt, hogy mindenki be tudja írni.',
+      sortPlaceHint: 'Írd a dalt és az évet a papírlistádra időrendben.',
+      sortContinue: 'Felfedés és tovább',
+      sortLast: 'Felfedés és vége',
+      sortStart: 'Az első dal kiosztása',
+      sortNext: 'Következő dal',
+      sortDoneTitle: 'Minden dal kiosztva',
+      sortDoneText: '{n} dal, papíron rendezve. Hasonlítsátok össze!',
+      sortAgain: 'Új kiosztás',
+      roundCounter: '{n}. dal / {total}',
+      hiddenYear: 'év elrejtve',
+      revealSong: 'Év felfedése',
+      songNumber: '{n}. dal',
+      finishNow: 'Játék vége',
+
       refineAnchor: 'Tudom a pontos megjelenési dátumot',
       refineAnchorHint: 'Állítsd be az évet/hónapot/napot, ha emlékszel a valódi dátumra; az „újabb/régebbi” választ ehhez méri.',
       anchorYear: 'Év',
@@ -291,14 +356,25 @@
     settings: {
       // name -> {enabled, top, from, to, sources: Set}
       databases: new Map(),
+      kind: 'chain',
       seedMode: 'random',
       rounds: 10,
       period: 'random',
       start: 'floor',
+      dealMode: 'random',
+      revealYears: true,
     },
     pool: null,
     poolSeq: 0,
   };
+
+  function storedLanguage() {
+    try {
+      return localStorage.getItem('slagersor.lang');
+    } catch {
+      return null;
+    }
+  }
 
   function t(key, vars = {}) {
     const dict = I18N[state.lang] || I18N.en;
@@ -424,6 +500,7 @@
     }
     applyStaticI18n();
     renderDatabases();
+    renderVariants();
     renderSegmented();
     renderPresets();
     if (state.session) renderSession();
@@ -439,6 +516,12 @@
       seedRow.querySelectorAll('button').forEach((button) => {
         button.textContent = t(button.dataset.seed === 'year' ? 'seedYear' : 'seedRandom');
         button.setAttribute('aria-pressed', String(state.settings.seedMode === button.dataset.seed));
+      });
+    }
+    const dealRow = $('#deal-mode');
+    if (dealRow) {
+      dealRow.querySelectorAll('button').forEach((button) => {
+        button.setAttribute('aria-pressed', String(state.settings.dealMode === button.dataset.deal));
       });
     }
     const startRow = $('#rand-start');
@@ -474,6 +557,31 @@
   }
 
   const TOP_VALUES = [3, 5, 10, 20, 50];
+  const VARIANTS = [
+    { id: 'chain', titleKey: 'variantChainTitle', descKey: 'variantChainDesc' },
+    { id: 'sort', titleKey: 'variantSortTitle', descKey: 'variantSortDesc' },
+  ];
+
+  function renderVariants() {
+    const box = $('#variant-list');
+    if (!box) return;
+    box.innerHTML = VARIANTS.map(
+      (variant) => `<button type="button" class="variant-card${
+        state.settings.kind === variant.id ? ' selected' : ''
+      }" data-variant="${variant.id}" role="radio" aria-checked="${state.settings.kind === variant.id}">
+        <strong>${esc(t(variant.titleKey))}</strong>
+        <span>${esc(t(variant.descKey))}</span>
+      </button>`
+    ).join('');
+    const chain = $('#chain-settings');
+    const sort = $('#sort-settings');
+    if (chain) chain.hidden = state.settings.kind !== 'chain';
+    if (sort) sort.hidden = state.settings.kind !== 'sort';
+    const dealYear = $('#deal-year-field');
+    if (dealYear) dealYear.hidden = state.settings.dealMode !== 'year';
+    const dealWindow = $('#deal-window-field');
+    if (dealWindow) dealWindow.hidden = state.settings.dealMode !== 'era';
+  }
 
   function databaseLabel(item) {
     const meta = state.meta?.source_labels || {};
@@ -671,6 +779,11 @@
       }
     }
     return {
+      kind: state.settings.kind,
+      deal_mode: state.settings.dealMode,
+      deal_year: Number($('#deal-year')?.value || 1975),
+      deal_window: Number($('#deal-window')?.value || 3),
+      reveal_years: $('#reveal-years')?.checked ?? true,
       databases: enabled.map(([name]) => name),
       year_from: from ?? 1960,
       year_to: to ?? 2026,
@@ -809,6 +922,12 @@
       return;
     }
     showScreen('game');
+    const scoreBar = $('.score-bar');
+    if (scoreBar) scoreBar.hidden = session.kind === 'sort';
+    if (session.kind === 'sort') {
+      renderSortSession();
+      return;
+    }
     const player = $('#score-player');
     const computer = $('#score-computer');
     if (player) player.textContent = session.player_score;
@@ -857,6 +976,83 @@
       return;
     }
     renderActiveRound(round);
+  }
+
+  function renderSortSession() {
+    const session = state.session;
+    const label = $('#round-label');
+    if (label) {
+      label.textContent = t('roundCounter', {
+        n: Math.min(session.rounds.length + 1, session.rounds_total),
+        total: session.rounds_total,
+      });
+    }
+    const fill = $('#progress-fill');
+    if (fill) fill.style.width = `${Math.min(100, (session.rounds.length / session.rounds_total) * 100)}%`;
+    const seedCard = $('#seed-card');
+    if (seedCard) seedCard.hidden = true;
+    const slot = $('#round-slot');
+    const actions = $('#actions');
+    if (!slot || !actions) return;
+    if (!session.rounds.length && !session.active_round) {
+      slot.innerHTML = `<div class="listen-card"><p class="listen-title">${esc(t('sortIntro'))}</p></div>`;
+      actions.innerHTML = `<button class="btn primary big" id="sort-first" type="button">${esc(t('sortStart'))} ▶</button>`;
+      $('#sort-first')?.addEventListener('click', () => startRound(true));
+      return;
+    }
+    if (session.active_round) {
+      const round = session.active_round;
+      slot.innerHTML = `<div class="listen-card">
+        <p class="listen-title">${esc(t('sortPlaceHint'))}</p>
+        <button class="play-big" id="round-play" type="button" aria-label="${esc(t('playAgain'))}">▶</button>
+        <button class="btn small" id="round-replay" type="button">↻ ${esc(t('playAgain'))}</button>
+        <span class="audio-state" id="audio-state"></span>
+      </div>`;
+      $('#round-play')?.addEventListener('click', () => playToken(round.token, true));
+      $('#round-replay')?.addEventListener('click', () => playToken(round.token, true));
+      const last = session.rounds.length + 1 >= session.rounds_total;
+      actions.innerHTML = `<button class="btn primary big" id="sort-reveal" type="button">${esc(
+        last ? t('sortLast') : t('sortContinue')
+      )}</button>`;
+      $('#sort-reveal')?.addEventListener('click', () => revealSortRound());
+      playToken(round.token, false);
+      return;
+    }
+    const lastRound = session.rounds[session.rounds.length - 1];
+    if (lastRound) {
+      const song = lastRound.song;
+      const hideYear = session.config && session.config.reveal_years === false;
+      slot.innerHTML = `<div class="reveal-card">
+        <span class="reveal-badge correct">${esc(t('songNumber', { n: lastRound.number }))}</span>
+        <span class="song-title">${esc(song.title)}</span>
+        <span class="song-artist">${esc(song.artist)}</span>
+        ${
+          hideYear
+            ? `<span class="song-date">${esc(t('hiddenYear'))}</span>`
+            : `<span class="song-year">${esc(formatYear(song.date))}</span>
+               <span class="song-date">${esc(formatDate(song.date))}</span>`
+        }
+      </div>`;
+    }
+    const hasMore = session.rounds.length < session.rounds_total;
+    actions.innerHTML = `<button class="btn primary big" id="sort-next" type="button">${esc(
+      hasMore ? t('sortNext') : t('finishNow')
+    )}</button>`;
+    $('#sort-next')?.addEventListener('click', () => (hasMore ? startRound(false) : replay()));
+  }
+
+  async function revealSortRound() {
+    if (!state.session) return;
+    try {
+      const result = await api(`/api/game/sessions/${state.session.id}/reveal`, {
+        method: 'POST',
+        body: {},
+      });
+      state.session = result.game;
+      renderSortSession();
+    } catch (error) {
+      toast(t('guessError', { error: error.message }), 'error');
+    }
   }
 
   function renderActiveRound(round) {
@@ -987,7 +1183,9 @@
     showScreen('results');
     const hero = $('#result-hero');
     const rounds = session.rounds.length;
-    if (hero) {
+    if (session.kind === 'sort') {
+      if (hero) hero.textContent = t('sortDoneText', { n: rounds });
+    } else if (hero) {
       const result =
         session.result === 'player'
           ? t('resultWin', { player: session.player_score, computer: session.computer_score })
@@ -1002,16 +1200,17 @@
         list.innerHTML = `<li><span class="num">·</span><span>${esc(t('noRounds'))}</span></li>`;
       } else {
         list.innerHTML = session.rounds
-          .map(
-            (round) => `<li>
+          .map((round) => {
+            const hideYear = session.kind === 'sort' && session.config && session.config.reveal_years === false;
+            return `<li>
               <span class="num">${round.number}</span>
               <span class="res-title">${esc(round.song.title)}</span>
               <span class="res-artist">${esc(round.song.artist)}</span>
-              <span class="res-year ${round.correct ? 'res-ok' : 'res-x'}">${esc(
-                formatYear(round.song.date)
+              <span class="res-year ${session.kind === 'sort' ? '' : round.correct ? 'res-ok' : 'res-x'}">${esc(
+                hideYear ? '—' : formatYear(round.song.date)
               )}</span>
-            </li>`
-          )
+            </li>`;
+          })
           .join('');
       }
     }
@@ -1235,6 +1434,28 @@
       refreshPool();
     });
 
+    $('#variant-list')?.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-variant]');
+      if (!button) return;
+      state.settings.kind = button.dataset.variant;
+      renderVariants();
+      renderSegmented();
+      refreshPool();
+    });
+    $('#deal-mode')?.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-deal]');
+      if (!button) return;
+      state.settings.dealMode = button.dataset.deal;
+      renderVariants();
+      renderSegmented();
+      refreshPool();
+    });
+    $('#reveal-years')?.addEventListener('change', (event) => {
+      state.settings.revealYears = event.target.checked;
+    });
+    for (const id of ['#deal-year', '#deal-window']) {
+      $(id)?.addEventListener('input', refreshPool);
+    }
     $('#rounds')?.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-rounds]');
       if (!button) return;
@@ -1282,6 +1503,7 @@
       if (item.status === 'ok') databaseSetting(item);
     }
     renderDatabases();
+    renderVariants();
     renderSegmented();
     renderPresets();
     refreshPool();
@@ -1310,12 +1532,8 @@
   }
 
   async function init() {
-    try {
-      const saved = localStorage.getItem('slagersor.lang');
-      if (saved === 'hu' || saved === 'en') state.lang = saved;
-    } catch {
-      /* ignore */
-    }
+    const saved = storedLanguage();
+    if (saved === 'hu' || saved === 'en') state.lang = saved;
     applyStaticI18n();
     bindEvents();
     await loadMeta();

@@ -1707,3 +1707,25 @@ a {
   font-size: 0.78rem;
   overflow-wrap: anywhere;
 }
+
+/* ---------- Preview clips ---------- */
+
+.clip-candidates {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.clip-candidate {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.clip-candidate .hint { grid-column: 1; }
+.clip-candidate .btn { grid-row: 1 / span 2; grid-column: 2; }

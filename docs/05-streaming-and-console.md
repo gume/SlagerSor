@@ -302,7 +302,7 @@ slagersor-web   # http://127.0.0.1:8765
 
 ## 9. Testing
 
-- `pytest backend/tests` → 91 fixture-based tests, no live network:
+- `pytest backend/tests` → 110 fixture-based tests, no live network:
   - normalization/matching, MusicBrainz earliest-release selection (including
     malformed placeholder date handling), HTTP retries/cache/audio check;
   - service (ingest, discovery modes, enrichment with ISRC/title fallback, Wikidata

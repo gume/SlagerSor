@@ -27,6 +27,12 @@ from typing import Any, Iterable
 from . import databases, global_store
 from .config import Settings, get_settings
 
+# Game variants
+GAME_CHAIN = "chain"  # SlágerLánc: newer/older guesses, moving anchor
+GAME_SORT = "sort"  # SlágerSor: sort the songs yourself (one phone + paper)
+GAME_KINDS = (GAME_CHAIN, GAME_SORT)
+SORT_DEAL_MODES = ("random", "year", "era")
+
 TOKEN_TTL_S = 55 * 60  # Deezer preview links live about an hour
 PREVIEW_FRESH_S = 10 * 60
 DEFAULT_ROUNDS = 10
@@ -264,6 +270,16 @@ def _avoid_equal(
 # Pool building over several catalog databases
 
 
+def _name_for_catalog_path(path_value: str) -> str:
+    """Registry name of a catalog file (session tokens store the file path)."""
+    target = Path(str(path_value))
+    for item in databases.list_databases(include_counts=False):
+        item_path = databases._sqlite_path(item["url"])
+        if item_path is not None and item_path.resolve() == target.resolve():
+            return item["name"]
+    return target.stem
+
+
 def _catalog_path(name: str) -> Path | None:
     """SQLite file of a registry name, without creating a new empty database."""
     current = get_settings()
@@ -323,6 +339,13 @@ def _read_catalog_uncached(name: str, path: Path) -> list[dict[str, Any]] | None
         entry_rows = connection.execute(
             "SELECT song_id, chart_source, chart_year, rank, raw FROM chart_entries"
         ).fetchall()
+        try:
+            clip_rows = connection.execute(
+                "SELECT song_id, path FROM song_clips WHERE provider = 'youtube' "
+                "AND status = 'ready' AND path IS NOT NULL"
+            ).fetchall()
+        except sqlite3.Error:
+            clip_rows = []  # catalogs created before the clip migration
     except sqlite3.Error:
         connection.close()
         return None
@@ -338,6 +361,11 @@ def _read_catalog_uncached(name: str, path: Path) -> list[dict[str, Any]] | None
             "deezer_id": str(row["external_id"]),
             "isrc": raw.get("isrc") or "",
         }
+    clip_paths: dict[int, str] = {}
+    for row in clip_rows:
+        path_value = Path(str(row["path"]))
+        if path_value.exists() and path_value.stat().st_size > 1024:
+            clip_paths[int(row["song_id"])] = str(path_value)
     entries: dict[int, list[dict[str, Any]]] = {}
     for row in entry_rows:
         raw = {}
@@ -372,6 +400,7 @@ def _read_catalog_uncached(name: str, path: Path) -> list[dict[str, Any]] | None
                 "active": bool(row["active"]),
                 "deezer_id": track["deezer_id"] if track else None,
                 "isrc": track["isrc"] if track else "",
+                "clip_path": clip_paths.get(song_id),
                 "charts": entries.get(song_id, []),
             }
         )
@@ -523,6 +552,21 @@ def available_databases() -> list[dict[str, Any]]:
 
 def normalize_config(config: dict[str, Any] | None) -> dict[str, Any]:
     data = dict(config or {})
+    kind = str(data.get("kind") or GAME_CHAIN)
+    if kind not in GAME_KINDS:
+        kind = GAME_CHAIN
+    deal_mode = str(data.get("deal_mode") or "random")
+    if deal_mode not in SORT_DEAL_MODES:
+        deal_mode = "random"
+    try:
+        deal_year = int(data["deal_year"]) if str(data.get("deal_year") or "").isdigit() else None
+    except (TypeError, ValueError):
+        deal_year = None
+    try:
+        deal_window = int(data.get("deal_window") or 3)
+    except (TypeError, ValueError):
+        deal_window = 3
+    deal_window = max(1, min(deal_window, 10))
     chosen = [str(item) for item in (data.get("databases") or []) if str(item).strip()]
     if not chosen:
         chosen = [databases.databases_payload()["active"]["name"]]
@@ -566,6 +610,11 @@ def normalize_config(config: dict[str, Any] | None) -> dict[str, Any]:
     span_from = min(item["from"] for item in database_years.values())
     span_to = max(item["to"] for item in database_years.values())
     return {
+        "kind": kind,
+        "deal_mode": deal_mode,
+        "deal_year": deal_year,
+        "deal_window": deal_window,
+        "reveal_years": bool(data.get("reveal_years", True)),
         "databases": chosen,
         "years": {"from": span_from, "to": span_to},
         "database_years": database_years,
@@ -695,6 +744,8 @@ def build_pool(
             for field in ("deezer_id", "isrc"):
                 if not existing.get(field) and song.get(field):
                     existing[field] = song[field]
+            if not existing.get("clip_path") and song.get("clip_path"):
+                existing["clip_path"] = song["clip_path"]
             if song["database"] not in existing["databases"]:
                 existing["databases"].append(song["database"])
             seen = {
@@ -731,7 +782,8 @@ def build_pool(
 
 
 def _playable(song: dict[str, Any]) -> bool:
-    return bool(song.get("deezer_id"))
+    """Playable = Deezer stream available, or a downloaded preview clip."""
+    return bool(song.get("deezer_id") or song.get("clip_path"))
 
 
 # ---------------------------------------------------------------------------
@@ -846,7 +898,10 @@ def token_preview(token: str, collector: Any) -> dict[str, Any]:
         if age < PREVIEW_FRESH_S:
             return {"preview_url": row["preview_url"], "cached": True}
     if not row["deezer_id"]:
-        raise ValueError("No Deezer track for this song")
+        clip = _clip_for_token(token)
+        if clip is not None:
+            return _clip_preview_response(token, clip)
+        raise ValueError("No Deezer track or preview clip for this song")
     info = collector.deezer.track(row["deezer_id"], fresh_preview=True)
     preview_url = info.get("preview_url")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -863,6 +918,38 @@ def token_preview(token: str, collector: Any) -> dict[str, Any]:
     if not preview_url:
         raise ValueError("Deezer returned no preview for this song")
     return {"preview_url": preview_url, "cached": False}
+
+
+def _clip_for_token(token: str) -> Path | None:
+    connection = _connect()
+    try:
+        row = connection.execute(
+            "SELECT database_name, song_id FROM game_tokens WHERE token = ?", (token,)
+        ).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        return None
+    songs = _read_catalog(_name_for_catalog_path(row["database_name"]))
+    if not songs:
+        return None
+    song = next((item for item in songs if int(item["id"]) == int(row["song_id"])), None)
+    if song is None or not song.get("clip_path"):
+        return None
+    path = Path(song["clip_path"])
+    return path if path.exists() else None
+
+
+def _clip_preview_response(token: str, clip: Path) -> dict[str, Any]:
+    # Game clients use the token route below; expose it as a relative URL.
+    return {"preview_url": f"/api/game/preview/{token}/clip", "cached": True}
+
+
+def clip_audio_path(token: str) -> Path:
+    clip = _clip_for_token(token)
+    if clip is None:
+        raise KeyError("No preview clip for this token")
+    return clip
 
 
 # ---------------------------------------------------------------------------
@@ -915,8 +1002,11 @@ def view(state: dict[str, Any]) -> dict[str, Any]:
         result = "computer"
     else:
         result = "draw"
+    kind = state["config"].get("kind") or GAME_CHAIN
     return {
         "id": state["id"],
+        "kind": kind,
+        "total": len(state["rounds"]),
         "status": state["status"],
         "config": state["config"],
         "created_at": state["created_at"],
@@ -991,19 +1081,31 @@ def create_session(
         seeds = [song for song in pool if int(song["year"]) == int(seed_year)]
         if not seeds:
             raise ValueError(f"No songs from {seed_year} match the filters")
-    seed = rng.choice(seeds)
-    deck = [
-        song
-        for song in playable
-        if id(song) != id(seed) and int(song["id"]) != int(seed["id"])
-    ]
+    kind = config.get("kind") or GAME_CHAIN
+    if kind == GAME_SORT:
+        seed = None
+        deck = list(playable)
+    else:
+        seed = rng.choice(seeds)
+        deck = [
+            song
+            for song in playable
+            if id(song) != id(seed) and int(song["id"]) != int(seed["id"])
+        ]
     rng.shuffle(deck)
     # Occasional date challenges: only songs whose month/day is known.
     date_ready = [song for song in deck if song["date"]["precision"] != "year"]
     rng.shuffle(date_ready)
-    challenges = max(0, len(deck) // 50)
+    challenges = max(0, len(deck) // 50) if kind == GAME_CHAIN else 0
     for song in date_ready[:challenges]:
         song["verse_challenge"] = True
+    if kind == GAME_SORT:
+        deck = _ordered_deal(deck, config, rng)
+    for song in deck:
+        # Dates are recomputed when needed (see _hydrate_deck_dates).
+        song.pop("date", None)
+        if kind == GAME_SORT:
+            song.pop("verse_challenge", None)
     session_id = f"g-{uuid.uuid4().hex[:10]}"
     now = _now()
     connection = _connect()
@@ -1021,7 +1123,9 @@ def create_session(
                 json.dumps(
                     {key: seed[key] for key in seed if key != "verse_challenge"},
                     ensure_ascii=False,
-                ),
+                )
+                if seed is not None
+                else None,
             ),
         )
         connection.commit()
@@ -1029,6 +1133,78 @@ def create_session(
         connection.close()
     state = _load_row(session_id)
     return view(state)
+
+
+def _ordered_deal(
+    deck: list[dict[str, Any]], config: dict[str, Any], rng: random.Random
+) -> list[dict[str, Any]]:
+    """Reorder the deck for the SlágerSor (sort) variant.
+
+    ``random`` keeps the shuffled order; ``year`` starts from a chosen year and
+    deals songs year by year outwards; ``era`` deals one song per year inside a
+    window around a random center year. The deck is still without repeats.
+    """
+    mode = config.get("deal_mode") or "random"
+    if mode == "random":
+        return deck
+    if mode == "year":
+        start = config.get("deal_year")
+        if start is None:
+            years = sorted({int(song["year"]) for song in deck})
+            start = rng.choice(years) if years else 1900
+        start = int(start)
+        ordered = sorted(
+            deck,
+            key=lambda song: (
+                abs(int(song["year"]) - start),
+                int(song["year"]) < start,
+                rng.random(),
+            ),
+        )
+        return ordered
+    # era: pick a center year, then one song per year nearest the center.
+    window = int(config.get("deal_window") or 3)
+    years = sorted({int(song["year"]) for song in deck})
+    if not years:
+        return deck
+    center = rng.choice(years)
+    buckets: dict[int, list[dict[str, Any]]] = {}
+    for song in deck:
+        buckets.setdefault(int(song["year"]), []).append(song)
+    ordered = []
+    for offset in range(0, window + 1):
+        for year in ({center - offset, center + offset} if offset else {center}):
+            bucket = buckets.pop(year, [])
+            rng.shuffle(bucket)
+            ordered.extend(bucket)
+    for year in sorted(buckets, key=lambda item: (abs(item - center), item)):
+        bucket = buckets[year]
+        rng.shuffle(bucket)
+        ordered.extend(bucket)
+    return ordered
+
+
+def _hydrate_deck_dates(state: dict[str, Any]) -> None:
+    """Fill ``date`` for deck songs from the catalogs / shared release cache."""
+    missing = [song for song in state["deck"] if "date" not in song]
+    if not missing:
+        return
+    by_id: dict[int, dict[str, Any]] = {}
+    for name in state["config"].get("databases") or []:
+        songs = _read_catalog(name)
+        for song in songs or []:
+            by_id.setdefault(int(song["id"]), song)
+    for song in missing:
+        source = by_id.get(int(song["id"]))
+        song["date"] = (
+            (source or {}).get("date")
+            or song_date(
+                {
+                    "year": int(song["year"]),
+                    "year_date": (source or {}).get("year_date") or song.get("year_date"),
+                }
+            )
+        )
 
 
 def _next_song(state: dict[str, Any]) -> dict[str, Any] | None:
@@ -1051,6 +1227,9 @@ def next_round(session_id: str) -> dict[str, Any]:
     if song is None:
         return finish(session_id)
     verse = bool(song.get("verse_challenge"))
+    # Deck songs are stored without their computed dates; refresh them here so
+    # anchor strategies can use them.
+    _hydrate_deck_dates(state)
     state["used"].append(int(song["id"]))
     state["rounds"].append(
         {
@@ -1063,7 +1242,11 @@ def next_round(session_id: str) -> dict[str, Any]:
             "points": 0,
             "guess": None,
             "wrong_guesses": [],
-            "default_date": _anchor_for_round(state, song),
+            "default_date": (
+                None
+                if state["config"].get("kind") == GAME_SORT
+                else _anchor_for_round(state, song)
+            ),
         }
     )
     _save(state)
@@ -1128,6 +1311,11 @@ def _current(state: dict[str, Any]) -> dict[str, Any]:
     return active
 
 
+def _require_chain(state: dict[str, Any]) -> None:
+    if state["config"].get("kind") == GAME_SORT:
+        raise ValueError("The SlágerSor variant has nothing to guess; reveal the song instead")
+
+
 def _resolve(
     state: dict[str, Any],
     item: dict[str, Any],
@@ -1165,6 +1353,7 @@ def guess_newer_older(
     if side not in ("newer", "older"):
         raise ValueError("side must be 'newer' or 'older'")
     state = _load_row(session_id)
+    _require_chain(state)
     item = _current(state)
     if item.get("verse_challenge"):
         raise ValueError("This is a date-challenge round; enter the year instead")
@@ -1197,6 +1386,7 @@ def guess_newer_older(
 
 def guess_year(session_id: str, year: int) -> dict[str, Any]:
     state = _load_row(session_id)
+    _require_chain(state)
     item = _current(state)
     if not item.get("verse_challenge"):
         raise ValueError("This round is a newer/older guess")

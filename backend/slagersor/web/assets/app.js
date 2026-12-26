@@ -169,6 +169,25 @@
       chartSourceSummary: '{name}: {entries} entries · present {present} · missing {missing}',
       chartNone: 'none',
       chartsSection: 'Chart entries',
+      clipSection: 'Preview clip (YouTube fallback)',
+      clipHint:
+        'For songs without a Deezer preview: find a matching YouTube video, download it on the server and cut a ~30 s excerpt.',
+      clipSearch: 'Find video',
+      clipDownload: 'Download preview clip',
+      clipNoClip: 'No clip yet.',
+      clipRunning: 'Building clip…',
+      clipReady: 'Clip ready: {title} from {start}',
+      clipFailed: 'Clip failed: {error}',
+      clipToolsMissing: 'Missing tools: {tools}. Install ffmpeg/ffprobe and yt-dlp on the server.',
+      clipDownloaded: 'Preview clip built',
+      clipDeleted: 'Preview clip deleted',
+      clipSource: 'clip',
+      clipAudition: 'Preview clip',
+      clipDelete: 'Delete clip',
+      clipCandidates: 'Candidates (by score)',
+      clipLegal:
+        'YouTube downloads are copyrighted audio; use only for private testing until the legal side is reviewed.',
+
       chartsEmpty: 'No chart placements recorded.',
       chartWeeksShort: '{n} weeks',
       chartPeakShort: 'peak #{n}',
@@ -465,6 +484,25 @@
       chartSourceSummary: '{name}: {entries} bejegyzés · elérhető {present} · hiányzó {missing}',
       chartNone: 'nincs',
       chartsSection: 'Slágerlista-bejegyzések',
+      clipSection: 'Előzetes klip (YouTube tartalék)',
+      clipHint:
+        'Deezer-előzetes nélküli dalokhoz: keress egyező YouTube-videót, töltsd le a szerveren, és vágj belőle kb. 30 mp-es részletet.',
+      clipSearch: 'Videó keresése',
+      clipDownload: 'Előzetes klip letöltése',
+      clipNoClip: 'Még nincs klip.',
+      clipRunning: 'Klip készítése…',
+      clipReady: 'Klip kész: {title} innen: {start}',
+      clipFailed: 'A klip nem készült el: {error}',
+      clipToolsMissing: 'Hiányzó eszközök: {tools}. Telepítsd a szerverre az ffmpeg/ffprobe és a yt-dlp programot.',
+      clipDownloaded: 'Előzetes klip elkészült',
+      clipDeleted: 'Előzetes klip törölve',
+      clipSource: 'klip',
+      clipAudition: 'Előzetes klip',
+      clipDelete: 'Klip törlése',
+      clipCandidates: 'Jelöltek (pontszám szerint)',
+      clipLegal:
+        'A YouTube-letöltés szerzői joggal védett hang; amíg a jogi rész nincs átnézve, csak privát tesztelésre használd.',
+
       chartsEmpty: 'Nincs rögzített slágerlista-helyezés.',
       chartWeeksShort: '{n} hét',
       chartPeakShort: 'csúcs #{n}',
@@ -1888,6 +1926,13 @@
             </td>
             <td data-col="preview" data-label="${esc(t('thPreview'))}">
               <span class="preview-cell" title="${esc(pi.title)}"><span class="preview-dot ${pi.cls}"></span>${esc(pi.label)}</span>
+              ${
+                song.clip && song.clip.status === 'ready'
+                  ? `<span class="badge ok" title="${esc(song.clip.video_title || '')}">${esc(t('clipSource'))}</span>`
+                  : song.clip && song.clip.status === 'error'
+                  ? `<span class="badge danger" title="${esc(song.clip.error || '')}">${esc(t('clipSource'))}</span>`
+                  : ''
+              }
             </td>
             <td data-col="actions" data-label="${esc(t('thActions'))}">
               <span class="actions-cell">
@@ -2719,6 +2764,21 @@
         <div class="tracks-list">${tracksHtml}</div>
       </section>
 
+      <section class="modal-section" id="clip-section">
+        <h3>${esc(t('clipSection'))} ${d.clip ? `<span class="badge ${d.clip.status === 'ready' ? 'ok' : d.clip.status === 'error' ? 'danger' : 'info'}">${esc(d.clip.status)}</span>` : ''}</h3>
+        <p class="hint">${esc(t('clipHint'))}</p>
+        <div id="clip-status" class="hint"></div>
+        <div id="clip-candidates" class="clip-candidates"></div>
+        <div class="modal-actions">
+          ${d.clip && d.clip.url ? `<a class="btn" href="${esc(d.clip.url)}" target="_blank" rel="noopener">▶ ${esc(t('clipAudition'))}</a>` : ''}
+          ${d.clip && d.clip.video_url ? `<a class="btn ghost" href="${esc(d.clip.video_url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ''}
+          <button type="button" class="btn" id="clip-search-btn">${esc(t('clipSearch'))}</button>
+          <button type="button" class="btn primary" id="clip-build-btn">${esc(t('clipDownload'))}</button>
+          ${d.clip ? `<button type="button" class="btn ghost" id="clip-delete-btn">${esc(t('clipDelete'))}</button>` : ''}
+        </div>
+        <p class="hint">${esc(t('clipLegal'))}</p>
+      </section>
+
       <section class="modal-section">
         <h3>${esc(t('chartsSection'))} <span class="badge muted">${(d.charts || []).length}</span></h3>
         <div class="charts-list">${chartsHtml}</div>
@@ -2736,6 +2796,30 @@
     `;
     bindModalEvents(modal);
     syncPlayButtons();
+  }
+
+  async function buildClip(videoUrl) {
+    const d = state.detail;
+    if (!d) return;
+    const status = $('#clip-status');
+    const buttons = $$('#clip-section .btn');
+    buttons.forEach((button) => {
+      button.disabled = true;
+    });
+    if (status) status.textContent = t('clipRunning');
+    try {
+      await postJson(`/api/songs/${d.id}/clip`, videoUrl ? { video_url: videoUrl } : {});
+      toast(t('clipDownloaded'), 'ok');
+      state.detail = await api(`/api/songs/${d.id}`);
+      if (state.modalOpen) renderModal();
+      await loadSongs();
+    } catch (err) {
+      toast(t('clipFailed', { error: err.message }), 'error');
+      if (status) status.textContent = t('clipFailed', { error: err.message });
+      buttons.forEach((button) => {
+        button.disabled = false;
+      });
+    }
   }
 
   function bindModalEvents() {
@@ -2834,6 +2918,69 @@
           renderModal();
           await refreshAll();
           toast(t('yearUnlocked'), 'ok');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    }
+
+    const clipSearchBtn = $('#clip-search-btn');
+    if (clipSearchBtn) {
+      clipSearchBtn.addEventListener('click', async () => {
+        const d = state.detail;
+        if (!d) return;
+        const box = $('#clip-candidates');
+        const status = $('#clip-status');
+        clipSearchBtn.disabled = true;
+        if (status) status.textContent = '…';
+        try {
+          const tools = await api('/api/clips/tools');
+          const missing = Object.entries(tools)
+            .filter(([name, ok]) => !ok && name !== 'yt_dlp')
+            .map(([name]) => name);
+          if (missing.length) throw new Error(t('clipToolsMissing', { tools: missing.join(', ') }));
+          const result = await postJson(`/api/songs/${d.id}/clip/search`, {});
+          if (status) status.textContent = result.chosen ? result.chosen.title : '';
+          if (box) {
+            box.innerHTML = `<p class="hint">${esc(t('clipCandidates'))}</p>` + (result.candidates || [])
+              .map(
+                (item) => `<div class="clip-candidate"><strong>${esc(item.title)}</strong>
+                  <span class="hint">${esc(item.channel || '')} · ${item.duration ? Math.round(item.duration) + 's' : '?'} · ${esc(
+                  item.score
+                )}</span>
+                  <button type="button" class="btn sm" data-clip-video="${esc(item.url)}">${esc(t('clipDownload'))}</button></div>`
+              )
+              .join('');
+          }
+        } catch (err) {
+          if (status) status.textContent = t('clipFailed', { error: err.message });
+        } finally {
+          clipSearchBtn.disabled = false;
+        }
+      });
+    }
+
+    const clipBuildBtn = $('#clip-build-btn');
+    if (clipBuildBtn) {
+      clipBuildBtn.addEventListener('click', () => buildClip(null));
+    }
+    $('#clip-candidates')?.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-clip-video]');
+      if (!button) return;
+      buildClip(button.dataset.clipVideo);
+    });
+
+    const clipDeleteBtn = $('#clip-delete-btn');
+    if (clipDeleteBtn) {
+      clipDeleteBtn.addEventListener('click', async () => {
+        const d = state.detail;
+        if (!d) return;
+        try {
+          await fetch(`/api/songs/${d.id}/clip`, { method: 'DELETE' });
+          toast(t('clipDeleted'), 'ok');
+          state.detail = await api(`/api/songs/${d.id}`);
+          if (state.modalOpen) renderModal();
+          await loadSongs();
         } catch (err) {
           toast(err.message, 'error');
         }

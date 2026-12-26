@@ -24,6 +24,7 @@ from ..models import (
     Genre,
     Song,
     SongClip,
+    utcnow,
 )
 from ..collector import chart_import, charts, clips, local_lists, service
 from ..collector.http import ProviderError
@@ -189,6 +190,10 @@ def _song_with_chart_placement(song: Song, chart_year: int) -> dict[str, Any]:
     return data
 
 
+def _has_clip(song: Song) -> bool:
+    return _preferred_clip(song) is not None
+
+
 def _clip_public(song: Song) -> dict[str, Any] | None:
     preferred = _preferred_clip(song)
     if preferred is not None:
@@ -225,7 +230,7 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
         "duration_ms": track.duration_ms if track else None,
         "preview_url": track.preview_url if track else None,
         "preview_ok": track.preview_ok if track else None,
-        "has_preview": bool(track and track.preview_url),
+        "has_preview": bool(track and track.preview_url) or _has_clip(song),
         "deezer_url": (
             f"https://www.deezer.com/track/{track.external_id}"
             if track and track.provider == "deezer"
@@ -417,6 +422,11 @@ class ChartImportRequest(BaseModel):
 
 
 class GameSetupRequest(BaseModel):
+    kind: Literal["chain", "sort"] = "chain"
+    deal_mode: Literal["random", "year", "era"] = "random"
+    deal_year: int | None = Field(default=None, ge=1850, le=2100)
+    deal_window: int = Field(default=3, ge=1, le=10)
+    reveal_years: bool = True
     databases: list[str] = Field(default_factory=list)
     year_from: int = Field(default=1960, ge=1850, le=2100)
     year_to: int = Field(default=2026, ge=1850, le=2100)
@@ -446,6 +456,12 @@ class GameGuessRequest(BaseModel):
 
 class GameYearRequest(BaseModel):
     year: int = Field(ge=1850, le=2100)
+
+
+class ClipBuildRequest(BaseModel):
+    video_url: str | None = None
+    start_s: float | None = Field(default=None, ge=0, le=36000)
+    instrumental: bool | None = None
 
 
 class LocalImportRequest(BaseModel):
@@ -1021,7 +1037,7 @@ def create_app() -> FastAPI:
             )
         if body.year_from > body.year_to:
             raise HTTPException(status_code=400, detail="year_from must be <= year_to")
-        if body.seed_mode == "year" and body.seed_year is None:
+        if body.kind == "chain" and body.seed_mode == "year" and body.seed_year is None:
             raise HTTPException(status_code=400, detail="Choose a seed year")
         database_years = {}
         for name in dict.fromkeys(body.databases):
@@ -1034,6 +1050,11 @@ def create_app() -> FastAPI:
                 )
             database_years[name] = {"from": start, "to": end}
         return {
+            "kind": body.kind,
+            "deal_mode": body.deal_mode,
+            "deal_year": body.deal_year,
+            "deal_window": body.deal_window,
+            "reveal_years": body.reveal_years,
             "databases": list(dict.fromkeys(body.databases)),
             "years": {"from": body.year_from, "to": body.year_to},
             "database_years": database_years,
@@ -1172,6 +1193,16 @@ def create_app() -> FastAPI:
 
     @app.get("/api/game/preview/{token}")
     def game_preview(token: str) -> dict[str, Any]:
+        try:
+            clip = game.clip_audio_path(token)
+        except KeyError:
+            clip = None
+        if clip is not None:
+            return {
+                "token": token,
+                "preview_url": f"/api/game/preview/{token}/clip",
+                "cached": True,
+            }
         with Collector() as collector:
             try:
                 result = game.token_preview(token, collector)
@@ -1182,6 +1213,135 @@ def create_app() -> FastAPI:
             except ProviderError as exc:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"token": token, **result}
+
+    @app.get("/api/game/preview/{token}/clip")
+    def game_preview_clip(token: str) -> Response:
+        try:
+            path = game.clip_audio_path(token)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return FileResponse(path, media_type="audio/mp4")
+
+    # -- preview clips (YouTube fallback) ----------------------------------
+
+    def _clip_target(session, song_id: int) -> tuple[Song, str]:
+        song = _get_song_or_404(session, song_id)
+        return song, databases.databases_payload()["active"]["name"]
+
+    @app.get("/api/clips/tools")
+    def clip_tools() -> dict[str, Any]:
+        return clips.tools_available()
+
+    @app.post("/api/songs/{song_id}/clip/search")
+    def clip_search(song_id: int) -> dict[str, Any]:
+        with session_scope() as session:
+            song, _database = _clip_target(session, song_id)
+            title, artist = song.title, song.artist
+        try:
+            video, ranking = clips.pick_video(title, artist, limit=5)
+        except clips.ClipError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"song_id": song_id, "chosen": video.as_dict(), "candidates": ranking}
+
+    @app.post("/api/songs/{song_id}/clip")
+    def clip_build(song_id: int, body: ClipBuildRequest) -> dict[str, Any]:
+        with session_scope() as session:
+            song, database = _clip_target(session, song_id)
+            title, artist = song.title, song.artist
+            instrumental = body.instrumental
+            if instrumental is None:
+                instrumental = any(genre.slug in {"classical-film", "jazz-blues"} for genre in song.genres)
+            clip = session.scalar(
+                select(SongClip).where(
+                    SongClip.song_id == song_id, SongClip.provider == "youtube"
+                )
+            )
+            if clip is None:
+                clip = SongClip(song_id=song_id, provider="youtube")
+                session.add(clip)
+            clip.status = "running"
+            clip.error = None
+            clip.requested_at = utcnow()
+            session.flush()
+        try:
+            result = clips.build_clip(
+                song_id,
+                title,
+                artist,
+                database=database,
+                instrumental=bool(instrumental),
+                video_url=body.video_url,
+                start_s=body.start_s,
+            )
+        except clips.ClipError as exc:
+            with session_scope() as session:
+                clip = session.scalar(
+                    select(SongClip).where(
+                        SongClip.song_id == song_id, SongClip.provider == "youtube"
+                    )
+                )
+                if clip is not None:
+                    clip.status = "error"
+                    clip.error = str(exc)
+                    clip.finished_at = utcnow()
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        with session_scope() as session:
+            clip = session.scalar(
+                select(SongClip).where(
+                    SongClip.song_id == song_id, SongClip.provider == "youtube"
+                )
+            )
+            if clip is not None:
+                clip.status = "ready"
+                clip.video_id = result.video.video_id
+                clip.video_title = result.video.title
+                clip.start_s = result.start_s
+                clip.length_s = result.length_s
+                clip.path = result.path
+                clip.detail = result.score
+                clip.error = None
+                clip.finished_at = utcnow()
+                session.flush()
+                payload = _clip_dict(clip)
+            else:
+                payload = {"song_id": song_id, "status": "ready"}
+        return payload
+
+    @app.get("/api/songs/{song_id}/clip")
+    def clip_stream(song_id: int, download: bool = False) -> Response:
+        with session_scope() as session:
+            song = _get_song_or_404(session, song_id)
+            clip = _preferred_clip(song)
+            if clip is None:
+                raise HTTPException(status_code=404, detail="No preview clip for this song")
+            path = Path(clip.path)  # type: ignore[arg-type]
+            title, artist = song.title, song.artist
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Clip file is missing")
+        media_type = "audio/mp4"
+        headers = {"Cache-Control": "private, max-age=3600"}
+        if download:
+            headers["Content-Disposition"] = f'attachment; filename="slagersor-{song_id}.m4a"'
+        return FileResponse(path, media_type=media_type, headers=headers)
+
+    @app.delete("/api/songs/{song_id}/clip")
+    def clip_delete(song_id: int) -> dict[str, Any]:
+        with session_scope() as session:
+            _get_song_or_404(session, song_id)
+            clip = session.scalar(
+                select(SongClip).where(SongClip.song_id == song_id, SongClip.provider == "youtube")
+            )
+            if clip is None:
+                raise HTTPException(status_code=404, detail="No preview clip for this song")
+            path = Path(clip.path) if clip.path else None
+            session.delete(clip)
+            session.flush()
+        if path is not None and path.exists():
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        return {"song_id": song_id, "deleted": True}
 
     # -- export -------------------------------------------------------------
 

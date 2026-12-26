@@ -10,17 +10,27 @@ console itself stays at `/`.
 
 ## 1. What the game is
 
-A "one phone + paper" timeline game. Every round plays one secret song (30 s
-preview) and shows an **anchor**: a year or a complete date. The group guesses
-whether the secret song is **newer** or **older** than the anchor. Then the song
-is revealed (artist, title, exact date) and the anchor can move forward.
+A "one phone + paper" game with **two variants** (chosen after the databases):
 
-- **You** = the group playing; **Computer** = the wrong guesses. The final score
-  tells how many sounds were placed correctly (e.g. 7 : 3 in 10 rounds).
+| Variant | Idea | Round | Scoring |
+| --- | --- | --- | --- |
+| **SlágerLánc** | Timeline chain: an anchor year/date is shown, you guess whether the secret song is **newer** or **older**; the anchor moves forward each round. | Play, compare to the anchor, ▲ Newer / ▼ Older (optional exact-date correction), reveal. | You (correct guesses) : Computer (wrong ones). |
+| **SlágerSor** | Sorting game: the app only **deals songs**. Everybody writes them in sorted order on their own paper — nobody enters a guess. | Play, everybody places it on paper, reveal artist + year, next song. | No score; the papers are compared at the end. |
+
+Both play one secret song per round (30 s preview) from the merged catalog pool,
+never twice in the same game.
+
 - Lyrics years and chart years are only a *scene filter*; the gameplay year is the
   catalog's verified year (MusicBrainz/Wikidata), see concept §4.2.
+- **Multi-phone play** (each player with their own phone and an online line) is
+  planned only: concept §6.2/§5 and `README` status phase 4; it is not implemented.
 
-## 2. Setup screen (one card per database)
+## 2. Setup flow
+
+**Step 1 – databases** (one card per discovered catalog), **step 2 – variant**
+(SlágerLánc or SlágerSor), **step 3 – the variant's own settings**, then **Start**.
+
+### 2.1 Database cards
 
 The server lists every discovered catalog as one card:
 
@@ -42,7 +52,13 @@ Songs that appear in several chosen catalogs are merged (normalized artist+title
 Deezer id, ISRC) so the same recording never leaves the deck twice; the placements
 of all copies are combined.
 
-### 2.1 Reference date (anchor) – explained
+### 2.2 SlágerLánc settings
+
+- **Starting song** (seed): random or from a chosen year. It is shown with its year,
+  anchors the first round and scores nothing.
+- The reference date (anchor) and start-mode settings below.
+
+#### Reference date (anchor) – explained
 
 Every round needs something to compare to. The reference date can come from:
 
@@ -67,7 +83,20 @@ the anchor's year/month/day; the newer/older check uses that corrected date. A
 song whose known date is exactly the anchor cannot be answered (the round is then
 always wrong); the game avoids it when possible.
 
-### 2.2 Other setup options ("More settings")
+### 2.3 SlágerSor settings
+
+- **How are the songs dealt?**
+  - *Fully random songs*: the pool is shuffled.
+  - *A random year, then random songs from there*: starting year is chosen randomly
+    (or you set one); songs are dealt outwards from that year (nearest years first).
+  - *One song per year around a random center year*: a center year is picked and one
+    song per year is dealt within "Years either side of the center", then the rest.
+- **Reveal the year after each song**: on by default (the group needs the year to
+  place the song on their paper). Off only if you want the year hidden.
+- No anchor, no newer/older answers and no score in this variant; the deck is still
+  unique per game.
+
+### 2.4 Other setup options ("More settings")
 
 - **Music scene**: Hungarian / international.
 - **Starting song**: random, or a random song from a chosen year (shown with its
@@ -76,7 +105,7 @@ always wrong); the game avoids it when possible.
 - The pool summary shows how many playable songs match; the start button is
   disabled when it is zero.
 
-## 3. Round screen
+## 3. Round screen – SlágerLánc
 
 1. Play button (30 s clip, replay allowed). The clip URL is delivered through an
    opaque token and refreshed from Deezer every time it is needed, so expired
@@ -96,18 +125,26 @@ stored in `data/game/sessions.db` so a server restart does not lose the game.
 - **Date challenge** (rare, only for songs with a known month/day): the anchor is
   hidden and the player enters the year.
 
+### 3.2 Round screen – SlágerSor
+
+1. Big play button (replay allowed; the clip URL comes through the opaque token).
+2. "Write the song and year onto your paper list in sorted order."
+3. **Reveal and continue** – shows artist, title and (if enabled) the exact date,
+   then the next song starts. After the last song the round list is shown for the
+   paper comparison; **Deal again** starts a fresh deck with the same settings.
+
 ## 4. HTTP API (prefix `/api/game`)
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/meta` | Discovered catalogs (`status`, `version`, overview: song/playable/streamable counts, year span, per-chart sources with year spans and entry counts), scene labels, source labels (bilingual). |
 | POST | `/setup` | Pool preview for a setup body; `?all_playable=1` returns the same selection ignoring years/top rules (used for the per-card "N songs in the game"). |
-| POST | `/sessions` | Create a game. Body: `databases[]`, `database_years{name:{from,to}}`, `scopes[]`, `charts[{source,top}]`, `chart_year_ranges{source:{from,to}}`, `rounds`, `seed_mode`, `seed_year`, `rand_period`, `rand_start`. |
+| POST | `/sessions` | Create a game. Body: `kind` (`chain` default, `sort`), `databases[]`, `database_years{name:{from,to}}`, `scopes[]`, `charts[{source,top}]`, `chart_year_ranges{source:{from,to}}`, `rounds`, `seed_mode`, `seed_year`, `rand_period`, `rand_start` (chain) and `deal_mode` (`random`/`year`/`era`), `deal_year`, `deal_window`, `reveal_years` (sort). |
 | GET | `/sessions` | Recent games. |
 | GET | `/sessions/{id}` | Session state (no secret metadata; only the active round exposes an opaque `token` + anchor). |
 | POST | `/sessions/{id}/round` | Start the next round. |
-| POST | `/sessions/{id}/guess` | `{side: newer\|older, guess_year?, guess_month?, guess_day?}`; `{year}` on a date-challenge round. |
-| POST | `/sessions/{id}/reveal` | Reveal without guessing (counts as a wrong guess). |
+| POST | `/sessions/{id}/guess` | Chain only (400 for sort games). `{side: newer\|older, guess_year?, guess_month?, guess_day?}`; `{year}` on a date-challenge round. |
+| POST | `/sessions/{id}/reveal` | Reveal the round. In a chain game without a guess it counts as a wrong guess; in a sort game it is the normal "reveal and continue" step (the round stays neutral). |
 | POST | `/sessions/{id}/finish` | End the game, compute the result. |
 | POST | `/sessions/{id}/replay` | Rematch with the same settings (fresh deck). |
 | GET | `/preview/{token}` | Resolve an opaque token to a fresh Deezer preview URL. |
@@ -147,6 +184,14 @@ steadiness, modulation and silence ratio. It prefers a dense, steady, text-heavy
 part instead of an intro. Songs tagged instrumental prefer a calm, steady part.
 Because no offline speech model is assumed, the excerpt may occasionally need
 manual correction later.
+
+API: `GET /api/clips/tools` (tool availability), `POST /api/songs/{id}/clip/search`
+(candidate videos with scores), `POST /api/songs/{id}/clip`
+(`{video_url?, start_s?, instrumental?}`, synchronous, ~30 s), `GET
+/api/songs/{id}/clip` (audio; `?download=1`), `DELETE /api/songs/{id}/clip`. The
+console's song dialog has the "Preview clip" section; a ready clip makes the song
+playable (Deezer missing) and the game serves it through
+`GET /api/game/preview/{token}/clip`.
 
 Tools: `ffmpeg`/`ffprobe` (system) and `yt-dlp` (system binary or
 `pip install 'slagersor[clips]'`). YouTube downloads are volatile (player
