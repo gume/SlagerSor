@@ -1,0 +1,35 @@
+# local environment / secrets
+.env
+.venv/
+backend/.venv/
+node_modules/
+
+# runtime data, databases and build output
+data/
+*.db
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+dist/
+backend/dist/
+backend/build/
+*.egg-info/
+frontend/dist/
+
+# downloaded / prototype media (do not commit copyrighted audio)
+songs/
+*.mp3
+*.wav
+*.m4a
+*.ogg
+!backend/tests/fixtures/*.wav
+!backend/tests/fixtures/*.mp3
+
+# tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
