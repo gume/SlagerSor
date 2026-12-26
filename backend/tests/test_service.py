@@ -556,8 +556,12 @@ def test_refresh_preview_and_check_audio(session):
     song, _ = _song_with_track(session)
     track = song.preferred_track
     track.preview_url = "https://preview.example/old.mp3"
-    updated = dict(make_deezer_detail(track_id=1, title="Bohemian Rhapsody", artist="Queen"))
-    updated["preview_url"] = "https://preview.example/fresh.mp3"
+    updated = make_deezer_detail(
+        track_id=1,
+        title="Bohemian Rhapsody",
+        artist="Queen",
+        preview="https://preview.example/fresh.mp3",
+    )
     deezer = FakeDeezer(tracks={"1": updated})
     audio = FakeAudio((True, "audio/mpeg"))
     collector = _collector(deezer=deezer, audio=audio)
@@ -572,10 +576,44 @@ def test_refresh_preview_and_check_audio(session):
     assert track.preview_ok is True and track.preview_checked_at is not None
     assert audio.urls == ["https://preview.example/fresh.mp3"]
 
-    # Song without preview URL fails gracefully.
+    # A missing stored preview URL is re-fetched once from Deezer and then checked.
     track.preview_url = None
+    audio.urls.clear()
     ok, detail = service.check_audio(session, collector, song.id)
-    assert ok is False and detail == "No preview URL"
+    assert ok is True and detail == "audio/mpeg"
+    assert track.preview_url == "https://preview.example/fresh.mp3"
+    assert audio.urls == ["https://preview.example/fresh.mp3"]
+
+    # An expired signed URL is refreshed and re-checked before reporting failure.
+    class UrlCheckingAudio(FakeAudio):
+        """Links containing 'expired' are dead; every other URL is reachable."""
+
+        def check_audio(self, url):
+            self.urls.append(url)
+            if "expired" in url:
+                return False, "HTTP 403"
+            return True, "audio/mpeg"
+
+    # Deezer returns the same (still expired) URL: report the failure.
+    stale = dict(make_deezer_detail(track_id=1, title="Bohemian Rhapsody", artist="Queen"))
+    stale["preview_url"] = "https://preview.example/expired.mp3"
+    audio2 = UrlCheckingAudio()
+    track.preview_url = "https://preview.example/expired.mp3"
+    ok, detail = service.check_audio(
+        session, _collector(deezer=FakeDeezer(tracks={"1": stale}), audio=audio2), song.id
+    )
+    assert ok is False and detail == "HTTP 403"
+    assert audio2.urls == ["https://preview.example/expired.mp3"]
+
+    # Deezer returns a renewed URL: re-check it and store the working link.
+    track.preview_url = None  # force the uncached track lookup
+    audio3 = UrlCheckingAudio()
+    ok, detail = service.check_audio(
+        session, _collector(deezer=FakeDeezer(tracks={"1": updated}), audio=audio3), song.id
+    )
+    assert ok is True and detail == "audio/mpeg"
+    assert track.preview_url == "https://preview.example/fresh.mp3"
+    assert audio3.urls == ["https://preview.example/fresh.mp3"]
 
 
 def test_catalog_counts_export_and_seed_genres(session):

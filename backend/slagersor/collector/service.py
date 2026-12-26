@@ -33,6 +33,10 @@ from .musicbrainz import MusicBrainzClient, extract_earliest_release
 from .normalization import normalize_text, strip_cosmetic_annotations
 from .wikidata import WikidataClient
 
+# Deezer preview URLs are signed links that expire (~1 hour). A cached track
+# payload older than this can no longer be trusted for playback.
+PREVIEW_MAX_AGE_S = 10 * 60
+
 ProgressFn = Callable[[int, int, str], None]
 
 AUTO_EVIDENCE_SOURCES = ("musicbrainz", "wikidata")
@@ -1319,7 +1323,15 @@ def refresh_preview(session: Session, collector: Collector, song_id: int) -> str
     track = song.preferred_track
     if track is None or track.provider != "deezer":
         raise ValueError("No Deezer preview track for this song")
-    info = collector.deezer.track(track.external_id, refresh=True)
+    # Never serve a cached payload: the stored preview URL expired, and the
+    # cached track detail would simply carry the same dead link.
+    try:
+        info = collector.deezer.track(
+            track.external_id, refresh=True, fresh_preview=True
+        )
+    except TypeError:
+        # Lightweight clients/tests without the fresh_preview parameter.
+        info = collector.deezer.track(track.external_id, refresh=True)
     track.preview_url = info.get("preview_url")
     track.release_date = info.get("release_date") or track.release_date
     track.album = info.get("album") or track.album
@@ -1336,12 +1348,40 @@ def check_audio(session: Session, collector: Collector, song_id: int) -> tuple[b
     if song is None:
         raise KeyError(f"Song {song_id} not found")
     track = song.preferred_track
-    if track is None or not track.preview_url:
+    if track is None:
+        return False, "No preview URL"
+    if not track.preview_url:
+        # Track payloads without a cached preview: ask Deezer once more.
+        try:
+            info = collector.deezer.track(track.external_id, fresh_preview=True)
+        except TypeError:
+            info = collector.deezer.track(track.external_id, refresh=True)
+        if info.get("preview_url"):
+            track.preview_url = info.get("preview_url")
+            track.preview_ok = None
+            session.flush()
+    if not track.preview_url:
         return False, "No preview URL"
     ok, detail = collector.audio.check_audio(track.preview_url)
+    if not ok:
+        # The stored signed URL most likely expired; re-fetch it once so the
+        # reported state and the playable URL agree.
+        try:
+            info = collector.deezer.track(track.external_id, refresh=True, fresh_preview=True)
+        except Exception:  # noqa: BLE001 - keep the original check result
+            info = None
+        if info and info.get("preview_url") and info.get("preview_url") != track.preview_url:
+            track.preview_url = info.get("preview_url")
+            ok, detail = collector.audio.check_audio(track.preview_url)
     track.preview_ok = ok
     track.preview_checked_at = utcnow()
     session.flush()
+    if ok and track.provider == "deezer":
+        # Keep the global cache's Deezer metadata in step with the refreshed
+        # preview URL so other databases do not reuse a stale link.
+        from .. import global_store
+
+        global_store.record_song(session, song)
     return ok, detail
 
 

@@ -626,6 +626,8 @@
     lastFocused: null,
     playerSong: null,
     audio: null,
+    previewAutoRetryFor: null,
+    previewRefreshInFlight: null,
   };
 
   // ---------------------------------------------------------------------
@@ -2029,6 +2031,8 @@
       audio.load();
     }
     state.playerSong = null;
+    state.previewAutoRetryFor = null;
+    state.previewRefreshInFlight = null;
     const player = $('#player');
     if (player) player.hidden = true;
     document.body.classList.remove('has-player');
@@ -2043,6 +2047,8 @@
       return;
     }
     const audio = state.audio;
+    state.previewAutoRetryFor = null;
+    state.previewRefreshInFlight = null;
     if (state.playerSong && state.playerSong.id === song.id) {
       if (audio.paused) audio.play().catch(handlePlayRejection);
       else audio.pause();
@@ -2084,35 +2090,92 @@
     syncPlayButtons();
   }
 
-  async function refreshPlayerPreview() {
-    const ps = state.playerSong;
-    if (!ps) return;
+  function applyPreviewUpdate(songId, previewUrl) {
+    const row = state.songs.find((song) => song.id === songId);
+    if (row) {
+      row.preview_url = previewUrl;
+      row.has_preview = Boolean(previewUrl);
+      row.preview_ok = null;
+    }
+    if (state.playerSong && state.playerSong.id === songId) {
+      state.playerSong.preview_url = previewUrl;
+    }
+    if (state.detail && state.detail.id === songId) {
+      state.detail.preview_url = previewUrl;
+    }
+  }
+
+  async function refreshPreviewForSong(songId, { silent = false } = {}) {
     try {
-      const result = await postJson(`/api/songs/${ps.id}/refresh-preview`, {});
-      ps.preview_url = result.preview_url;
-      const row = state.songs.find((song) => song.id === ps.id);
-      if (row) {
-        row.preview_url = result.preview_url;
-        row.has_preview = Boolean(result.preview_url);
-        row.preview_ok = null;
-      }
-      if (result.preview_url) {
-        state.audio.src = result.preview_url;
-        state.audio.play().catch(handlePlayRejection);
-      }
-      toast(t('previewRefreshed'), 'ok');
+      const result = await postJson(`/api/songs/${songId}/refresh-preview`, {});
+      applyPreviewUpdate(songId, result.preview_url);
+      if (!silent) toast(t('previewRefreshed'), 'ok');
       refreshAll();
-      if (state.editingId === ps.id && state.modalOpen) {
+      if (state.editingId === songId && state.modalOpen) {
         try {
-          state.detail = await api(`/api/songs/${ps.id}`);
+          state.detail = await api(`/api/songs/${songId}`);
           renderModal();
         } catch (err) {
           console.warn(err);
         }
       }
+      return result;
     } catch (err) {
       toast(t('previewFailed', { error: err.message }), 'error');
+      return null;
     }
+  }
+
+  async function refreshPlayerPreview() {
+    const ps = state.playerSong;
+    if (!ps) return;
+    state.previewAutoRetryFor = null;
+    const result = await refreshPreviewForSong(ps.id);
+    if (!result || state.playerSong !== ps) return;
+    if (result.preview_url) {
+      state.audio.src = result.preview_url;
+      try {
+        state.audio.currentTime = 0;
+      } catch {
+        /* ignore */
+      }
+      state.audio.play().catch(handlePlayRejection);
+    } else {
+      toast(t('noPreviewPlay'), 'error');
+    }
+  }
+
+  async function handleAudioError() {
+    const ps = state.playerSong;
+    const audio = state.audio;
+    updatePlayerToggle();
+    syncPlayButtons();
+    if (!ps || !audio || !audio.getAttribute('src')) return;
+    if (state.previewRefreshInFlight === ps.id) return;
+    if (state.previewAutoRetryFor === ps.id) {
+      toast(t('playError'), 'error');
+      return;
+    }
+    // Deezer preview URLs expire. On the first playback error refresh the
+    // track URL from the server and retry automatically; only report the
+    // failure if the refreshed URL still cannot be played.
+    state.previewAutoRetryFor = ps.id;
+    state.previewRefreshInFlight = ps.id;
+    const result = await refreshPreviewForSong(ps.id, { silent: true });
+    if (state.previewRefreshInFlight === ps.id) state.previewRefreshInFlight = null;
+    if (state.playerSong !== ps) return;
+    if (!result) return;
+    if (!result.preview_url) {
+      toast(t('noPreviewPlay'), 'error');
+      return;
+    }
+    audio.src = result.preview_url;
+    try {
+      audio.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+    audio.play().catch(handlePlayRejection);
   }
 
   function syncPlayButtons() {
@@ -2691,16 +2754,23 @@
     audio.addEventListener('timeupdate', updateSeek);
     audio.addEventListener('loadedmetadata', updateSeek);
     audio.addEventListener('durationchange', updateSeek);
+    audio.addEventListener('playing', () => {
+      state.previewAutoRetryFor = null;
+      state.previewRefreshInFlight = null;
+    });
     audio.addEventListener('error', () => {
-      if (state.playerSong) toast(t('playError'), 'error');
-      updatePlayerToggle();
-      syncPlayButtons();
+      handleAudioError();
     });
 
     $('#player-toggle').addEventListener('click', () => {
       if (!state.playerSong || !state.audio) return;
-      if (state.audio.paused) state.audio.play().catch(handlePlayRejection);
-      else state.audio.pause();
+      if (state.audio.paused) {
+        state.previewAutoRetryFor = null;
+        state.previewRefreshInFlight = null;
+        state.audio.play().catch(handlePlayRejection);
+      } else {
+        state.audio.pause();
+      }
     });
     $('#player-close').addEventListener('click', closePlayer);
     $('#player-refresh').addEventListener('click', refreshPlayerPreview);

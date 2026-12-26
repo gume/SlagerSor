@@ -457,11 +457,64 @@ def test_sync_preview_endpoints_use_collector(db_client, monkeypatch):
     assert r.status_code == 200
     assert r.json() == {"song_id": ids["bohemian"], "ok": True, "detail": "audio/mpeg"}
     detail = client.get(f"/api/songs/{ids['bohemian']}").json()
+    assert detail["preview_url"] == "https://preview.example/fresh.mp3"
     assert detail["tracks"][0]["preview_ok"] is True
     assert detail["tracks"][0]["preview_checked_at"].endswith("Z")
 
     assert client.post("/api/songs/99999/refresh-preview").status_code == 404
     assert client.post("/api/songs/99999/check-audio").status_code == 404
+
+
+def test_check_audio_refreshes_expired_preview_url_before_reporting_failure(
+    db_client, monkeypatch
+):
+    import slagersor.server.main as main_module
+
+    client, ids = db_client
+    refreshed = make_deezer_detail(
+        track_id=101,
+        title="Bohemian Rhapsody",
+        artist="Queen",
+        preview="https://preview.example/renewed.mp3",
+    )
+
+    class FlakyAudio(FakeAudio):
+        def check_audio(self, url):
+            self.urls.append(url)
+            if "expired" in url:
+                return False, "HTTP 403"
+            return True, "audio/mpeg"
+
+    class FreshDeezer(FakeDeezer):
+        def track(self, track_id, *, refresh=False, fresh_preview=False):
+            if not fresh_preview:
+                raise AssertionError("expired preview must be re-fetched without the cache")
+            return super().track(track_id, refresh=refresh)
+
+    audio = FlakyAudio()
+    fake = FakeCollector(deezer=FreshDeezer(tracks={"101": refreshed}), audio=audio)
+    monkeypatch.setattr(main_module, "Collector", lambda: fake)
+
+    # Simulate a stored, expired signed preview URL.
+    from slagersor.db import session_scope
+    from slagersor.models import ExternalTrack
+
+    with session_scope() as session:
+        track = session.query(ExternalTrack).filter_by(external_id="101").one()
+        track.preview_url = "https://expired.example/101.mp3"
+    detail = client.get(f"/api/songs/{ids['bohemian']}").json()
+    assert detail["preview_url"] == "https://expired.example/101.mp3"
+
+    r = client.post(f"/api/songs/{ids['bohemian']}/check-audio")
+    assert r.status_code == 200
+    assert r.json() == {"song_id": ids["bohemian"], "ok": True, "detail": "audio/mpeg"}
+    assert audio.urls == [
+        "https://expired.example/101.mp3",
+        "https://preview.example/renewed.mp3",
+    ]
+    detail = client.get(f"/api/songs/{ids['bohemian']}").json()
+    assert detail["preview_url"] == "https://preview.example/renewed.mp3"
+    assert detail["tracks"][0]["preview_ok"] is True
 
 
 def test_static_console_assets_served(client):
@@ -477,4 +530,8 @@ def test_static_console_assets_served(client):
     js = client.get("/assets/app.js")
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
+    # Expired Deezer previews trigger one automatic refresh + retry.
+    assert "handleAudioError" in js.text
+    assert "refreshPreviewForSong" in js.text
+    assert "previewAutoRetryFor" in js.text
     assert client.get("/favicon.ico").status_code == 204

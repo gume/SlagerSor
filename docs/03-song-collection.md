@@ -587,9 +587,11 @@ presets:
 
 - **Cache directory:** `data/cache/{deezer,musicbrainz,wikidata}/…json` keyed by request
   (hash of method+URL+relevant params). TTLs: MusicBrainz/Wikidata long (30 days);
-  Deezer track metadata medium (7 days, preview URLs are refreshed at runtime anyway);
+  Deezer search/playlist metadata medium (7 days); Deezer `/track/{id}` only 10 minutes,
+  because the embedded preview URL is a signed link that expires after about an hour.
   `--refresh` bypasses. Cache files are not required in git; deleting them only costs
-  requests.
+  requests. Preview links are never copied between databases through the global song
+  cache; a player or `check-audio` fetches a fresh one when needed.
 - **Rate limiting:** one global limiter per provider in the CLI process: Deezer 0.15 s
   between calls; MusicBrainz 1.1 s between calls (must stay under 1/s); Wikidata/Wikimedia
   ≥ 1.1 s between calls; slightly slower is fine. A single CLI run is sequential (no

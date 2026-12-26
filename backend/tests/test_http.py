@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os as os_
+
 import httpx
 import pytest
 import respx
@@ -130,3 +132,63 @@ def test_cached_bytes_client_checks_audio(no_sleep):
             assert ok is False and "404" in detail
         finally:
             client.close()
+
+
+def test_deezer_track_cache_is_short_lived(tmp_path, no_sleep):
+    import time as time_module
+
+    from slagersor.collector.deezer import DeezerClient
+
+    payload = {
+        "id": 1,
+        "title": "Song",
+        "duration": 200,
+        "preview": "https://preview.example/1.mp3?exp=old",
+        "artist": {"name": "Artist"},
+        "album": {"title": "Album"},
+    }
+    client = DeezerClient(
+        base_url="https://api.example.test",
+        user_agent="SlagerSor/test",
+        min_interval_s=0,
+        max_retries=0,
+        cache_dir=tmp_path / "cache",
+    )
+    try:
+        with respx.mock(assert_all_called=False) as mock:
+            route = mock.get("https://api.example.test/track/1").mock(
+                return_value=httpx.Response(200, json=payload)
+            )
+            assert client.track("1")["preview_url"] == payload["preview"]
+            # Immediately reusable from cache.
+            client.track("1")
+            assert route.call_count == 1
+
+            # Simulate an entry cached long ago: the preview inside it is expired.
+            cache_files = list((tmp_path / "cache").glob("*.json"))
+            assert cache_files
+            old = time_module.time() - 3600
+            for path in cache_files:
+                os_.utime(path, (old, old))
+            payload["preview"] = "https://preview.example/1.mp3?exp=fresh"
+            route.mock(return_value=httpx.Response(200, json=payload))
+            assert client.track("1")["preview_url"] == payload["preview"]
+            assert route.call_count == 2
+
+            # fresh_preview bypasses a cached payload that lacks a preview
+            # (Deezer omits preview for some track payloads).
+            with_preview = dict(payload, id=2, preview="https://preview.example/2.mp3")
+            route2 = mock.get("https://api.example.test/track/2").mock(
+                return_value=httpx.Response(200, json=dict(payload, id=2, preview=""))
+            )
+            stale = client.track("2")
+            assert stale["preview_url"] is None
+            assert route2.call_count == 1
+            route2.mock(return_value=httpx.Response(200, json=with_preview))
+            assert client.track("2", fresh_preview=True)["preview_url"] == "https://preview.example/2.mp3"
+            # The fresh payload replaced the preview-less cache entry;
+            # without fresh_preview it is served from cache as-is.
+            assert client.track("2")["preview_url"] == "https://preview.example/2.mp3"
+            assert route2.call_count == 2
+    finally:
+        client.close()

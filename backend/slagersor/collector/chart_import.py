@@ -302,6 +302,7 @@ def import_chart_rows(
             else None
         )
         matched_info: dict[str, Any] | None = None
+        cached = False
         global_no_match = bool(
             global_record is not None
             and (not refresh)
@@ -311,6 +312,7 @@ def import_chart_rows(
         if global_record is not None and (song is None or not has_deezer or created_entry):
             cached_info = global_store.deezer_info(global_record)
             if cached_info is not None:
+                cached = True
                 cached_id = str(cached_info["deezer_id"])
                 existing_ids = {
                     str(track.external_id)
@@ -349,6 +351,12 @@ def import_chart_rows(
                 stats["warnings"].append(warning)
 
         if matched_info is not None:
+            if cached:
+                # Deezer preview URLs are short-lived signed links; never store
+                # (or copy into another database) a link from the global cache
+                # unless it is provably fresh. A missing URL is refreshed on
+                # playback by the console/API.
+                matched_info = dict(matched_info, preview_url=None)
             discovered_via = f"chart:{row.chart_source}:{row.chart_year}"
             if song is not None:
                 existing_ids = {

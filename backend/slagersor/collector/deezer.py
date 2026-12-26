@@ -8,9 +8,20 @@ from .http import JsonHttpClient, NotFoundError, ProviderError
 class DeezerClient(JsonHttpClient):
     provider_name = "deezer"
     cache_ttl_s = 7 * 24 * 3600
+    # Preview URLs are short-lived signed CDN links (~1 hour). Track payloads
+    # cached with a 7-day TTL would keep handing out expired previews, so
+    # track lookups use a much shorter cache lifetime.
+    track_cache_ttl_s = 10 * 60
 
-    def _get(self, path: str, params: dict[str, Any] | None = None, *, refresh: bool = False) -> Any:
-        data = self.get_json(path, params, use_cache=not refresh)
+    def _get(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        refresh: bool = False,
+        cache_ttl_s: int | None = None,
+    ) -> Any:
+        data = self.get_json(path, params, use_cache=not refresh, cache_ttl_s=cache_ttl_s)
         if isinstance(data, dict) and data.get("error"):
             error = data["error"]
             code = error.get("code")
@@ -60,9 +71,33 @@ class DeezerClient(JsonHttpClient):
         data = self._get(f"/artist/{artist_id}/top", {"limit": min(100, limit)})
         return list(data.get("data") or [])
 
-    def track(self, track_id: str | int, *, refresh: bool = False) -> dict:
-        """Fetch a track and return it in SlágerSor's normalized dictionary shape."""
-        detail = self._get(f"/track/{track_id}", refresh=refresh)
+    def track(
+        self,
+        track_id: str | int,
+        *,
+        refresh: bool = False,
+        fresh_preview: bool = False,
+    ) -> dict:
+        """Fetch a track and return it in SlágerSor's normalized dictionary shape.
+
+        Audiovisual-track/album lookups commonly embed no ``preview`` field even
+        though the track has one; when ``fresh_preview`` is set (playback
+        refresh, preview checks) a candidate without a preview is re-fetched
+        without the cache, using the same cache key/hash as the API route.
+        """
+        path = f"/track/{track_id}"
+        detail = self._get(path, refresh=refresh, cache_ttl_s=self.track_cache_ttl_s)
+        if (
+            fresh_preview
+            and isinstance(detail, dict)
+            and not detail.get("preview")
+        ):
+            try:
+                uncached = self._get(path, refresh=True)
+            except ProviderError:
+                uncached = None
+            if isinstance(uncached, dict) and uncached.get("preview"):
+                return map_deezer_track(uncached)
         return map_deezer_track(detail)
 
 

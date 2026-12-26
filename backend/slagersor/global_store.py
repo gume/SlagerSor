@@ -586,7 +586,9 @@ def _deezer_info(record: dict[str, Any]) -> dict[str, Any] | None:
         "hint_year": hint_year,
         "duration_ms": record.get("deezer_duration_ms"),
         "bpm": record.get("deezer_bpm"),
-        "preview_url": record.get("deezer_preview_url"),
+        # Preview links expire after ~1 hour; never copy one from the cache.
+        "preview_url": None,
+        "cached_preview_url": record.get("deezer_preview_url"),
         "isrc": record.get("deezer_isrc"),
         "raw": raw if isinstance(raw, dict) else None,
     }

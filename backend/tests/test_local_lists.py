@@ -351,6 +351,9 @@ def test_global_song_database_reuses_enrichment_across_databases(db_env, tmp_pat
         assert second_song.mb_recording_id == "rec-1"
         assert second_song.preferred_track is not None
         assert second_song.preferred_track.external_id == "701"
+        # Preview links are short-lived signed URLs: the cached global record
+        # carries the Deezer track id but no reusable preview URL.
+        assert second_song.preferred_track.preview_url is None
         assert any(ev.source == "musicbrainz" for ev in second_song.evidence)
         assert len(session.scalars(select(ExternalTrack)).all()) == 1
         report = global_store.check_database(

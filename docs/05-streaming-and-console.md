@@ -48,17 +48,29 @@ background jobs, and the curation workflow. Related: rules in
 - The browser uses one persistent `<audio preload="none">` player bar. Clicking Play on a
   row or in the detail dialog sets the source to the Deezer preview URL and calls
   `play()` inside the user gesture; playback streams directly from Deezer's preview CDN.
+- Preview URLs are signed Deezer CDN links that expire (~1 hour), so stored links go
+  stale quickly. When `<audio>` reports an error, the player automatically calls
+  `POST /api/songs/{id}/refresh-preview` once and retries the refreshed URL; the
+  "preview link expired" toast only appears if the renewed URL also fails.
 - Controls: play/pause, seek bar, elapsed/total time, Deezer track link, refresh preview
   and close. A new play replaces the current clip; autoplay rejection or playback errors
   surface a toast and leave the player ready to retry.
-- `POST /api/songs/{id}/refresh-preview` bypasses the HTTP cache, calls Deezer
-  `/track/{external_id}`, stores the fresh `preview_url`, clears `preview_ok` /
-  `preview_checked_at` and returns `{song_id, preview_url}`. Provider failure returns 502;
-  missing song 404; missing Deezer track 400.
+- `POST /api/songs/{id}/refresh-preview` calls Deezer `/track/{external_id}` with a
+  forced cache bypass (and an uncached refetch when the payload carries no `preview`),
+  stores the fresh `preview_url`, clears `preview_ok` / `preview_checked_at` and returns
+  `{song_id, preview_url}`. Provider failure returns 502; missing song 404; missing
+  Deezer track 400. Track lookups use a short (10 min) HTTP cache because the preview
+  URL inside a cached payload expires.
 - `check_audio` does a ranged GET (`Range: bytes=0-1023`) against the preferred preview
   URL, accepts HTTP 200/206 with a non-empty body and an audio/MPEG content type, records
-  `preview_ok` and `preview_checked_at`, and never writes clip bytes to disk.
+  `preview_ok` and `preview_checked_at`, and never writes clip bytes to disk. A missing
+  stored URL is fetched from Deezer first; a failed check fetches the track again and
+  retries the renewed URL before reporting failure (so the stored state matches the
+  playable link).
 - `enrich` refreshes a missing preview URL when resolving a song.
+- The shared global song database never hands out a cached `preview_url` (chart
+  imports from the cache, and songs copied from it, store the Deezer track id but no
+  link); playback and `check-audio` fetch a fresh signed URL on demand.
 
 ### 2.2 Game round proxy (planned, M2)
 
@@ -282,7 +294,7 @@ slagersor-web   # http://127.0.0.1:8765
 
 ## 9. Testing
 
-- `pytest backend/tests` → 86 fixture-based tests, no live network:
+- `pytest backend/tests` → 88 fixture-based tests, no live network:
   - normalization/matching, MusicBrainz earliest-release selection (including
     malformed placeholder date handling), HTTP retries/cache/audio check;
   - service (ingest, discovery modes, enrichment with ISRC/title fallback, Wikidata
