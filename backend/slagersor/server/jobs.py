@@ -126,6 +126,7 @@ class JobManager:
     def _worker_loop(self) -> None:
         while True:
             job_id, kind, params = self._queue.get()
+            _STATE_LOCK.acquire()
             self._update(
                 job_id,
                 status="running",
@@ -152,6 +153,7 @@ class JobManager:
                 )
             finally:
                 self._queue.task_done()
+                _STATE_LOCK.release()
 
     def _execute(self, job_id: str, kind: str, params: dict[str, Any]) -> dict[str, Any]:
         if kind == "discover":
@@ -635,5 +637,12 @@ def _compact_years(years: list[int]) -> str:
     ranges.append(f"{start}-{prev}" if start != prev else str(start))
     return ", ".join(ranges)
 
+
+# Background jobs activate the console database, so the party game holds this
+# lock while it reads the catalogs / writes its session, and a job holds it for
+# its whole run. Plain threads only (no nesting), so RLock is not needed.
+_STATE_LOCK = threading.Lock()
+# Alembic upgrades and engine reconfiguration must not overlap a read.
+MIGRATION_LOCK = threading.Lock()
 
 job_manager = JobManager()

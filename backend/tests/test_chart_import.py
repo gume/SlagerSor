@@ -380,3 +380,64 @@ def test_import_duration_order_entry_has_no_rank_but_keeps_list_position(db_env)
         assert entry is not None
         assert entry.rank == 7
         assert entry.placement_label == "7."
+
+
+def test_find_deezer_match_uses_fallback_queries_and_requires_preview(db_env):
+    tracks = {
+        "301": make_deezer_detail(
+            track_id=301, title="Night Fever (From \"Saturday Night Fever\" Soundtrack)", artist="Bee Gees"
+        ),
+        "302": make_deezer_detail(track_id=302, title="Night Fever", artist="Karaoke Band", preview=None),
+    }
+
+    class StagedDeezer(FakeDeezer):
+        def __init__(self):
+            super().__init__(tracks=tracks)
+            self.queries = []
+
+        def search_tracks(self, query, *, limit=25, index=0):
+            self.queries.append(query)
+            # The chart credit differs from Deezer's credit: only the
+            # title-only round finds the real track.
+            if query.strip().lower() in {"the bee gees night fever!", "bee gees night fever"}:
+                return []
+            if query.strip().lower() == "night fever":
+                return [
+                    {"id": 302, "title": "Night Fever", "artist": {"name": "Karaoke Band"}, "preview": ""},
+                    {"id": 301, "title": "Night Fever (From \"Saturday Night Fever\" Soundtrack)", "artist": {"name": "Bee Gees"}, "preview": "x"},
+                ]
+            return []
+
+    row = chart_row(artist="The Bee Gees", title="Night Fever!")
+    deezer = StagedDeezer()
+    info, warning = chart_import.find_deezer_match(FakeCollector(deezer=deezer), row)
+    assert warning is None
+    assert deezer.queries[0] == "The Bee Gees Night Fever!"
+    assert "Night Fever" in deezer.queries
+    assert info is not None
+    assert info["deezer_id"] in ("301", 301)
+    assert info["match_method"] in ("clean", "loose", "title only")
+
+
+def test_find_deezer_match_survives_provider_errors(db_env):
+    class BrokenDeezer(FakeDeezer):
+        def search_tracks(self, query, *, limit=25, index=0):
+            raise RuntimeError("deezer down")
+
+    info, warning = chart_import.find_deezer_match(
+        FakeCollector(deezer=BrokenDeezer()), chart_row()
+    )
+    assert info is None
+    assert warning and "Deezer search failed" in warning
+
+
+def test_search_scores_combined_credits(db_env):
+    from slagersor.collector.normalization import artist_similarity, clean_for_search, title_similarity
+
+    assert artist_similarity("Patti Austin and James Ingram", ["Patti Austin"]) >= 0.95
+    assert artist_similarity("Beyoncé & Shakira", ["Beyoncé"]) >= 0.95
+    assert artist_similarity("Azahriah & DESH", ["Azahriah"]) >= 0.95
+    assert artist_similarity("No Angels", ["Eurythmics"]) < 0.5
+    assert title_similarity("Night Fever", 'Night Fever (From "Saturday Night Fever" Soundtrack)') >= 0.9
+    assert title_similarity("Some Song", "Some Song (Live)") >= 0.9
+    assert clean_for_search("(Sittin’ On) The Dock Of The Bay!") == "The Dock Of The Bay"

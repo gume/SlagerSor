@@ -17,15 +17,22 @@ def db_env(tmp_path, monkeypatch):
     from slagersor.collector import service
 
     url = f"sqlite:///{tmp_path / 'test.db'}"
+    # Never inherit a persisted console selection from the developer's real DB.
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "active_database.json").unlink(missing_ok=True)
     monkeypatch.setenv("SLAGERSOR_DATABASE_URL", url)
-    monkeypatch.setenv("SLAGERSOR_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SLAGERSOR_DATA_DIR", str(data_dir))
     monkeypatch.setenv("SLAGERSOR_DEEZER_MIN_INTERVAL_S", "0")
     monkeypatch.setenv("SLAGERSOR_MUSICBRAINZ_MIN_INTERVAL_S", "0")
     monkeypatch.setenv("SLAGERSOR_WIKIDATA_MIN_INTERVAL_S", "0")
     monkeypatch.setenv("SLAGERSOR_HTTP_MAX_RETRIES", "0")
 
+    from slagersor import game
+
     config.reset_settings()
     db.reset_engine()
+    game.reset_for_tests()
     db.run_migrations(url)
     db.configure_engine(url)
     with db.session_scope() as session:
@@ -97,7 +104,7 @@ class FakeDeezer:
     def artist_top_tracks(self, artist_id, *, limit: int = 25):
         return [{"id": tid} for tid in self.artist_track_ids[:limit]]
 
-    def track(self, track_id, *, refresh: bool = False):
+    def track(self, track_id, *, refresh: bool = False, fresh_preview: bool = False):
         return dict(self.tracks[str(track_id)])
 
     def close(self):

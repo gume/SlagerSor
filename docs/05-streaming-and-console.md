@@ -37,7 +37,8 @@ background jobs, and the curation workflow. Related: rules in
 - Bundling or redistributing MP3 files. Only short lived preview URLs are stored.
 - Full-featured production admin auth in v0.1 (see §8); password login/session/CSRF are
   planned for M2.
-- Game UI screens (planned for M3+). The console currently occupies `/`.
+- Game UI screens: the single-phone party game lives at `/play` (documented in
+  [06-party-game.md](06-party-game.md)); the console occupies `/`.
 
 ## 2. Streaming architecture
 

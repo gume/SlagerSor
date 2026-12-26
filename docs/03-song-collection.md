@@ -675,6 +675,12 @@ presets:
 - **Wikidata:** CC0; polite SPARQL use, caching, User-Agent. **Wikipedia:** text is CC
   BY-SA; citing a URL as manual evidence and showing the URL/attribution is fine; do not
   copy article text into the catalog.
+- **YouTube preview clips:** only for songs without any Deezer preview, only by a
+  manual console action; the excerpt is stored in `data/clips/` (git-ignored) and
+  never published as a pack. yt-dlp downloads may violate YouTube's terms and the
+  clip is copyrighted audio: get a legal review before streaming clips to other
+  people. Discogs (personal access token, optional) is used only to disambiguate a
+  song for the search, never as year evidence.
 - **Existing prototype MP3s:** `songs/*.mp3` and downloaded previews are legacy
   development artifacts, not part of the catalog pipeline. Do not commit new audio files
   to git; the production catalog references Deezer tracks, not local MP3s.

@@ -1,0 +1,1280 @@
+"""Single-phone party game ("one phone + paper") on top of the catalogs.
+
+A game session draws a filtered, shuffled deck from *any* of the catalog
+databases (plus the shared global song DB for extra metadata). Every round
+plays one secret song; the client never receives its metadata, only an opaque
+token which resolves to a short-lived Deezer preview URL. The player guesses
+whether the song is newer or older than the song's default playback date,
+optionally with one extra "date challenge" round. Only at reveal does the
+session return the artist, title and year.
+
+Persistence: a small SQLite file (``data/game/sessions.db``) so the server can
+be restarted mid-party without losing the game.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from . import databases, global_store
+from .config import Settings, get_settings
+
+TOKEN_TTL_S = 55 * 60  # Deezer preview links live about an hour
+PREVIEW_FRESH_S = 10 * 60
+DEFAULT_ROUNDS = 10
+MAX_ROUNDS = 40
+PLAYABLE_STATUSES = ("verified", "corroborated")
+NO_RANK_SOURCES = ("de_number_ones", "uk_top10_ranked")  # order-only lists
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS game_sessions (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT,
+    config_json TEXT NOT NULL,
+    deck_json TEXT NOT NULL,
+    rounds_json TEXT NOT NULL,
+    used_json TEXT NOT NULL DEFAULT '[]',
+    seed_json TEXT,
+    player_score REAL NOT NULL DEFAULT 0,
+    computer_score REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS game_tokens (
+    token TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    song_id INTEGER NOT NULL,
+    database_name TEXT NOT NULL,
+    deezer_id TEXT,
+    preview_url TEXT,
+    preview_at TEXT,
+    preview_ok INTEGER,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+"""
+
+_LOCK = threading.RLock()
+_INITIALIZED: set[str] = set()
+_SUMMARY_CACHE: dict[str, tuple[tuple[float, int], list[dict[str, Any]] | None]] = {}
+_SUMMARY_LOCK = threading.Lock()
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def sessions_path(settings: Settings | None = None) -> Path:
+    current = settings or get_settings()
+    return Path(current.data_dir) / "game" / "sessions.db"
+
+
+def _connect(settings: Settings | None = None) -> sqlite3.Connection:
+    path = sessions_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(str(path), timeout=30)
+    connection.row_factory = sqlite3.Row
+    key = str(path.resolve())
+    if key not in _INITIALIZED:
+        with _LOCK:
+            if key not in _INITIALIZED:
+                connection.executescript(_SCHEMA)
+                _INITIALIZED.add(key)
+    return connection
+
+
+def reset_for_tests() -> None:
+    with _LOCK:
+        _INITIALIZED.clear()
+
+
+# ---------------------------------------------------------------------------
+# Dates: the game compares year (+ month/day when known) of the secret song
+# with the "default playback date" shown to the player.
+
+
+def parse_partial_date(value: str | None) -> tuple[int, int | None, int | None] | None:
+    """Parse ``YYYY``, ``YYYY-MM`` or ``YYYY-MM-DD`` (MusicBrainz style)."""
+    if not value:
+        return None
+    match = re.match(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$", str(value).strip())
+    if not match:
+        return None
+    return (
+        int(match.group(1)),
+        int(match.group(2)) if match.group(2) else None,
+        int(match.group(3)) if match.group(3) else None,
+    )
+
+
+def date_key(components: dict[str, Any]) -> tuple[int, int, int]:
+    """Sortable key; unknown month/day sort after a known one in the same year."""
+    return (
+        int(components["year"]),
+        int(components.get("month") or 0),
+        int(components.get("day") or 0),
+    )
+
+
+def default_date_for_year(year: int) -> dict[str, Any]:
+    """Mid-year default when the catalog only knows the year.
+
+    Both sides of a guess then use the same (year-only) precision, so a
+    year-only song is neither luckily nor unfairly "newer".
+    """
+    return {"year": int(year), "month": 0, "day": 0, "precision": "year"}
+
+
+def song_date(song: dict[str, Any]) -> dict[str, Any]:
+    """Best-known date of the secret song (from the catalog release data)."""
+    parsed = parse_partial_date(song.get("year_date"))
+    year = int(song["year"])
+    if parsed is None or parsed[0] != year:
+        return default_date_for_year(year)
+    _, month, day = parsed
+    # Sanity bounds: avoid nonsense from upstream data.
+    if month is not None and not (1 <= month <= 12):
+        month = None
+    if day is not None and not (1 <= day <= 31):
+        day = None
+    if day and not month:
+        month = 6
+    if month and day:
+        return {"year": year, "month": month, "day": day, "precision": "day"}
+    if month:
+        return {"year": year, "month": month, "day": 0, "precision": "month"}
+    return default_date_for_year(year)
+
+
+def _compare(
+    secret: dict[str, Any],
+    reference: dict[str, Any],
+    guess_year: int | None = None,
+    guess_month: int | None = None,
+    guess_day: int | None = None,
+) -> int:
+    """-1 secret is older, 0 equal (unresolvable if precision differs), 1 newer.
+
+    ``guess_*`` override the reference components (date challenge); missing
+    components fall back to the same precision rules as the default date.
+    """
+    if guess_year is None:
+        ref_year = int(reference["year"])
+        ref_month = int(reference.get("month") or 0)
+        ref_day = int(reference.get("day") or 0)
+        precision = str(reference.get("precision") or "year")
+    else:
+        ref_year = int(guess_year)
+        ref_month = int(guess_month or 0)
+        ref_day = int(guess_day or 0)
+        precision = "day" if ref_month and ref_day else "month" if ref_month else "year"
+    compare_month = precision in ("month", "day")
+    compare_day = precision == "day"
+    secret_key = (
+        int(secret["year"]),
+        int(secret.get("month") or 0) if compare_month else 0,
+        int(secret.get("day") or 0) if compare_day else 0,
+    )
+    reference_key = (
+        ref_year,
+        ref_month if compare_month else 0,
+        ref_day if compare_day else 0,
+    )
+    if secret_key > reference_key:
+        return 1
+    if secret_key < reference_key:
+        return -1
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Default playback date (the anchor a player compares against)
+
+
+def floor_date(config: dict[str, Any]) -> dict[str, Any]:
+    years = config["years"]
+    # Boundary years usually have no known month/day either; compare by year.
+    return {"year": int(years["from"]), "month": 0, "day": 0, "precision": "year"}
+
+
+def _config_seed_mode(config: dict[str, Any]) -> tuple[str, int | None]:
+    return str(config.get("seed_mode") or "random"), config.get("seed_year")
+
+
+def _strategy_default(
+    strategy: str, dates: list[dict[str, Any]], floor: dict[str, Any]
+) -> dict[str, Any]:
+    if strategy == "floor":
+        return floor
+    if strategy == "same_year":
+        years: dict[int, int] = {}
+        for date in dates:
+            years[int(date["year"])] = years.get(int(date["year"]), 0) + 1
+        if years:
+            year = max(sorted(years), key=lambda item: years[item])
+            return default_date_for_year(year)
+        return floor
+    if strategy == "random":
+        if dates:
+            return random.choice(dates)
+        return floor
+    # "random_percentile": uniform by year, then by position among known dates.
+    if dates:
+        by_year: dict[int, list[dict[str, Any]]] = {}
+        for date in dates:
+            by_year.setdefault(int(date["year"]), []).append(date)
+        year = random.choice(sorted(by_year))
+        return random.choice(by_year[year])
+    return floor
+
+
+def _avoid_equal(
+    reference: dict[str, Any], candidates: list[dict[str, Any]], floor: dict[str, Any]
+) -> dict[str, Any]:
+    """Bias the default off songs that would tie with it at its precision."""
+    ties = [song for song in candidates if _compare(song["date"], reference) == 0]
+    if not ties:
+        return reference
+    if candidates and len(ties) < len(candidates):
+        fresh = [song for song in candidates if _compare(song["date"], reference) != 0]
+        # Move to the neighbouring region instead of tying.
+        reference = dict(reference)
+        if _compare(ties[0]["date"], reference) == 0:
+            reference["year"] = int(reference["year"]) + 1
+        if int(reference["year"]) > 2100:
+            return floor
+        return reference
+    return reference
+
+
+# ---------------------------------------------------------------------------
+# Pool building over several catalog databases
+
+
+def _catalog_path(name: str) -> Path | None:
+    """SQLite file of a registry name, without creating a new empty database."""
+    current = get_settings()
+    known = {item["name"]: item for item in databases.list_databases(current, include_counts=False)}
+    item = known.get(name)
+    if item is not None:
+        return databases._sqlite_path(item["url"])
+    if databases.is_valid_database_name(name):
+        candidate = databases.database_dir(current) / f"{name}.db"
+        return candidate
+    return databases._sqlite_path(databases.resolve_database(name)) if "://" in name else Path(name)
+
+
+def _summary_cache(name: str, path: Path) -> tuple[list[dict[str, Any]] | None, tuple[float, int] | None]:
+    """One catalog scan per mtime/size change (the summary is read often)."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None, None
+    signature = (float(stat.st_mtime), int(stat.st_size))
+    with _SUMMARY_LOCK:
+        cached = _SUMMARY_CACHE.get(str(path))
+    if cached is not None and cached[0] == signature:
+        return cached[1], signature
+    songs = _read_catalog_uncached(name, path)
+    with _SUMMARY_LOCK:
+        _SUMMARY_CACHE[str(path)] = (signature, songs)
+    return songs, signature
+
+
+def _read_catalog(name: str) -> list[dict[str, Any]] | None:
+    path = _catalog_path(name)
+    if path is None:
+        return None
+    songs, _ = _summary_cache(name, path)
+    return [dict(song, charts=list(song["charts"])) for song in songs] if songs else None
+
+
+def _read_catalog_uncached(name: str, path: Path) -> list[dict[str, Any]] | None:
+    path = _catalog_path(name)
+    if path is None or not path.exists():
+        return None
+    try:
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return None
+    connection.row_factory = sqlite3.Row
+    try:
+        song_rows = connection.execute(
+            "SELECT id, title, artist, year, year_date, year_status, year_locked, "
+            "scope, active FROM songs"
+        ).fetchall()
+        track_rows = connection.execute(
+            "SELECT song_id, external_id, raw FROM external_tracks "
+            "WHERE provider = 'deezer' AND is_preferred = 1"
+        ).fetchall()
+        entry_rows = connection.execute(
+            "SELECT song_id, chart_source, chart_year, rank, raw FROM chart_entries"
+        ).fetchall()
+    except sqlite3.Error:
+        connection.close()
+        return None
+    tracks: dict[int, dict[str, Any]] = {}
+    for row in track_rows:
+        raw: dict[str, Any] = {}
+        if row["raw"]:
+            try:
+                raw = json.loads(row["raw"])
+            except (TypeError, ValueError):
+                raw = {}
+        tracks[int(row["song_id"])] = {
+            "deezer_id": str(row["external_id"]),
+            "isrc": raw.get("isrc") or "",
+        }
+    entries: dict[int, list[dict[str, Any]]] = {}
+    for row in entry_rows:
+        raw = {}
+        if row["raw"]:
+            try:
+                raw = json.loads(row["raw"])
+            except (TypeError, ValueError):
+                raw = {}
+        entries.setdefault(int(row["song_id"]), []).append(
+            {
+                "source": row["chart_source"],
+                "chart_year": int(row["chart_year"]),
+                "rank": row["rank"],
+                "list_position": raw.get("list_position"),
+            }
+        )
+    songs: list[dict[str, Any]] = []
+    for row in song_rows:
+        song_id = int(row["id"])
+        track = tracks.get(song_id)
+        songs.append(
+            {
+                "id": song_id,
+                "database": name,
+                "title": row["title"],
+                "artist": row["artist"],
+                "year": row["year"],
+                "year_date": row["year_date"],
+                "year_status": row["year_status"],
+                "year_locked": bool(row["year_locked"]),
+                "scope": row["scope"],
+                "active": bool(row["active"]),
+                "deezer_id": track["deezer_id"] if track else None,
+                "isrc": track["isrc"] if track else "",
+                "charts": entries.get(song_id, []),
+            }
+        )
+    connection.close()
+    return songs
+
+
+def _global_release_dates(deezer_ids: Iterable[str]) -> dict[str, str]:
+    ids = {str(item) for item in deezer_ids if item}
+    if not ids:
+        return {}
+    result: dict[str, str] = {}
+    with global_store._LOCK:
+        connection = global_store._connect()
+        try:
+            for deezer_id in ids:
+                row = connection.execute(
+                    "SELECT deezer_release_date FROM global_songs "
+                    "WHERE deezer_id = ? ORDER BY updated_at DESC LIMIT 1",
+                    (deezer_id,),
+                ).fetchone()
+                if row and row["deezer_release_date"]:
+                    result[deezer_id] = str(row["deezer_release_date"])
+        finally:
+            connection.close()
+    return result
+
+
+def _global_deezer_lookup(songs: list[dict[str, Any]]) -> None:
+    missing = [song for song in songs if not song.get("deezer_id")]
+    if not missing:
+        return
+    with global_store._LOCK:
+        connection = global_store._connect()
+        try:
+            for song in missing:
+                key = global_store.song_key(song["title"], song["artist"])
+                row = connection.execute(
+                    "SELECT deezer_id, deezer_isrc, deezer_release_date FROM global_songs "
+                    "WHERE deezer_id IS NOT NULL AND id IN ("
+                    " SELECT global_song_id FROM global_song_keys "
+                    " WHERE key_type = 'norm' AND key_value = ?"
+                    ") ORDER BY updated_at DESC LIMIT 1",
+                    (key,),
+                ).fetchone()
+                if row:
+                    song["deezer_id"] = str(row["deezer_id"])
+                    song["isrc"] = row["deezer_isrc"] or song.get("isrc") or ""
+                    song["deezer_release_date"] = row["deezer_release_date"]
+        finally:
+            connection.close()
+
+
+def _source_breakdown(songs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    sources: dict[str, dict[str, Any]] = {}
+    for song in songs:
+        for entry in song.get("charts") or []:
+            item = sources.setdefault(
+                str(entry["source"]), {"source": str(entry["source"]), "entries": 0, "years": set()}
+            )
+            item["entries"] += 1
+            item["years"].add(int(entry["chart_year"]))
+    result = []
+    for item in sources.values():
+        years = sorted(item.pop("years"))
+        result.append(
+            {
+                **item,
+                "years": years,
+                "year_from": years[0] if years else None,
+                "year_to": years[-1] if years else None,
+            }
+        )
+    return sorted(result, key=lambda item: -item["entries"])
+
+
+def _overview(songs: list[dict[str, Any]]) -> dict[str, Any]:
+    playable = [song for song in songs if _playable(song)]
+    years = sorted(int(song["year"]) for song in songs if song.get("year") is not None)
+    playable_years = sorted(int(song["year"]) for song in playable)
+    streams = sum(
+        1
+        for song in playable
+        if any(song["year_status"] in PLAYABLE_STATUSES and song["active"] for _ in [0])
+    )
+    charted = [song for song in songs if song.get("charts")]
+    return {
+        "song_count": len(songs),
+        "playable_count": len([song for song in playable if song["year_status"] in PLAYABLE_STATUSES and song["active"]]),
+        "streamable_count": len([song for song in playable if song["year_status"] in PLAYABLE_STATUSES and song["active"]]),
+        "charted_count": len(charted),
+        "year_from": years[0] if years else None,
+        "year_to": years[-1] if years else None,
+        "playable_year_from": playable_years[0] if playable_years else None,
+        "playable_year_to": playable_years[-1] if playable_years else None,
+        "sources": _source_breakdown(songs),
+        "_streams": streams,
+    }
+
+
+def available_databases() -> list[dict[str, Any]]:
+    """Every discovered catalog with the game-relevant facts for the setup screen."""
+    items = []
+    for item in databases.list_databases(include_counts=False):
+        name = item["name"]
+        path = _catalog_path(name)
+        songs = _read_catalog(name)
+        if songs is None or path is None:
+            items.append(
+                {
+                    "name": name,
+                    "active": bool(item.get("active")),
+                    "path": item.get("path"),
+                    "status": "missing",
+                    "version": None,
+                    "overview": _overview([]),
+                }
+            )
+            continue
+        # Rows with updated_at for the version stamp (kept separate, read directly).
+        stamps: list[dict[str, Any]] = []
+        try:
+            connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            try:
+                stamps = connection.execute(
+                    "SELECT updated_at FROM songs WHERE updated_at IS NOT NULL"
+                ).fetchall()
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            stamps = []
+        version = (
+            max(str(row[0]) for row in stamps)[:10].replace("-", "") if stamps else ""
+        )
+        overview = _overview(songs)
+        overview.pop("_streams", None)
+        items.append(
+            {
+                "name": name,
+                "active": bool(item.get("active")),
+                "path": str(path),
+                "status": "ok",
+                "version": f"v{version}" if version else None,
+                "overview": overview,
+            }
+        )
+    return items
+
+
+def normalize_config(config: dict[str, Any] | None) -> dict[str, Any]:
+    data = dict(config or {})
+    chosen = [str(item) for item in (data.get("databases") or []) if str(item).strip()]
+    if not chosen:
+        chosen = [databases.databases_payload()["active"]["name"]]
+    years = data.get("years") or {}
+    try:
+        year_from = int(years.get("from") or 1900)
+        year_to = int(years.get("to") or 2100)
+    except (TypeError, ValueError):
+        year_from, year_to = 1900, 2100
+    if year_from > year_to:
+        year_from, year_to = year_to, year_from
+    scopes = [scope for scope in (data.get("scopes") or []) if scope in ("hu", "intl")]
+    try:
+        rounds = int(data.get("rounds") or DEFAULT_ROUNDS)
+    except (TypeError, ValueError):
+        rounds = DEFAULT_ROUNDS
+    charts: list[dict[str, Any]] = []
+    for item in data.get("charts") or []:
+        try:
+            top = int(item.get("top") or 0)
+        except (TypeError, ValueError):
+            top = 0
+        charts.append(
+            {
+                "source": str(item.get("source") or "").strip() or None,
+                "top": max(0, min(100, top)),
+            }
+        )
+    raw_db_years = data.get("database_years") or {}
+    database_years: dict[str, dict[str, int]] = {}
+    for name in chosen:
+        value = raw_db_years.get(name) or {}
+        try:
+            start = int(value.get("from") or year_from)
+            end = int(value.get("to") or year_to)
+        except (TypeError, ValueError):
+            start, end = year_from, year_to
+        database_years[name] = {"from": min(start, end), "to": max(start, end)}
+    if not database_years:
+        database_years[chosen[0]] = {"from": year_from, "to": year_to}
+    span_from = min(item["from"] for item in database_years.values())
+    span_to = max(item["to"] for item in database_years.values())
+    return {
+        "databases": chosen,
+        "years": {"from": span_from, "to": span_to},
+        "database_years": database_years,
+        "scopes": scopes or ["hu", "intl"],
+        "charts": charts,
+        "chart_years": {
+            str(source): sorted({int(year) for year in years if str(year).isdigit()})
+            for source, years in (data.get("chart_years") or {}).items()
+            if isinstance(years, (list, tuple, set))
+        },
+        "chart_year_ranges": {
+            str(source): {
+                "from": int(value.get("from", year_from)),
+                "to": int(value.get("to", year_to)),
+            }
+            for source, value in (data.get("chart_year_ranges") or {}).items()
+            if isinstance(value, dict)
+        },
+        "rounds": max(1, min(rounds, MAX_ROUNDS)),
+        "seed_mode": str(data.get("seed_mode") or "random"),
+        "seed_year": int(data["seed_year"]) if str(data.get("seed_year") or "").isdigit() else None,
+        "rand_period": str(data.get("rand_period") or "random"),
+        "rand_start": str(data.get("rand_start") or "floor"),
+    }
+
+
+def _entry_matches(
+    entry: dict[str, Any],
+    year: int,
+    filters: list[dict[str, Any]],
+    years_by_source: dict[str, list[int]],
+    ranges_by_source: dict[str, dict[str, int]] | None = None,
+) -> bool:
+    if entry["source"] in NO_RANK_SOURCES:
+        return False
+    if int(entry["chart_year"]) != year:
+        return False
+    for filt in filters:
+        if filt.get("source") and entry["source"] != filt["source"]:
+            continue
+        allowed_years = years_by_source.get(entry["source"]) or []
+        if allowed_years and year not in allowed_years:
+            continue
+        bounds = (ranges_by_source or {}).get(entry["source"])
+        if bounds and not (int(bounds["from"]) <= year <= int(bounds["to"])):
+            continue
+        top = int(filt.get("top") or 0)
+        if top and (entry.get("rank") is None or int(entry["rank"]) > top):
+            continue
+        return True
+    return False
+
+
+def _matches(
+    song: dict[str, Any],
+    config: dict[str, Any],
+    *,
+    seed: bool = False,
+    allow_unplayed_charts: bool = False,
+) -> bool:
+    if song.get("year") is None or not song.get("active"):
+        return False
+    if song["year_status"] not in PLAYABLE_STATUSES:
+        return False
+    if song["database"] not in config["databases"]:
+        return False
+    # Per-database years (fallback: the global boundary years).
+    db_years = config.get("database_years") or {}
+    db_range = db_years.get(song["database"]) or config["years"]
+    if not (int(db_range["from"]) <= int(song["year"]) <= int(db_range["to"])):
+        return False
+    years = config["years"]
+    if not (int(years["from"]) <= int(song["year"]) <= int(years["to"])):
+        return False
+    if song["scope"] not in config["scopes"]:
+        return False
+    if seed:
+        return True
+    filters = config.get("charts") or []
+    if allow_unplayed_charts and not filters:
+        # Setup preview: the catalog has a charted, playable, previewable song.
+        return _playable(song)
+    if not filters:
+        return False
+    years_by_source = config.get("chart_years") or {}
+    ranges_by_source = config.get("chart_year_ranges") or {}
+    return any(
+        _entry_matches(entry, int(song["year"]), filters, years_by_source, ranges_by_source)
+        for entry in song["charts"]
+    )
+
+
+def build_pool(
+    config: dict[str, Any],
+    *,
+    seed_song: dict[str, Any] | None = None,
+    allow_unplayed_charts: bool = False,
+) -> list[dict[str, Any]]:
+    """Union of the selected databases, deduplicated across databases.
+
+    The same recording can sit in several catalogs (e.g. a Billboard song that
+    is also a German number one). Songs are keyed by normalized artist+title,
+    Deezer id and ISRC; the first (database order) copy wins and missing
+    placements/images are merged from the siblings.
+    """
+    config = normalize_config(config)
+    merged: list[dict[str, Any]] = []
+    by_key: dict[str, dict[str, Any]] = {}
+    for name in config["databases"]:
+        songs = _read_catalog(name)
+        if songs is None:
+            continue
+        for song in songs:
+            if not _matches(song, config, allow_unplayed_charts=allow_unplayed_charts):
+                continue
+            song.setdefault("databases", [name])
+            keys = [f"norm:{global_store.song_key(song['title'], song['artist'])}"]
+            if song.get("deezer_id"):
+                keys.append(f"deezer:{song['deezer_id']}")
+            if song.get("isrc"):
+                keys.append(f"isrc:{song['isrc']}")
+            existing = next((by_key[key] for key in keys if key in by_key), None)
+            if existing is None:
+                by_key.update({key: song for key in keys})
+                merged.append(song)
+                continue
+            for field in ("deezer_id", "isrc"):
+                if not existing.get(field) and song.get(field):
+                    existing[field] = song[field]
+            if song["database"] not in existing["databases"]:
+                existing["databases"].append(song["database"])
+            seen = {
+                (entry["source"], int(entry["chart_year"]), entry.get("rank"))
+                for entry in existing["charts"]
+            }
+            for entry in song["charts"]:
+                sig = (entry["source"], int(entry["chart_year"]), entry.get("rank"))
+                if sig not in seen:
+                    existing["charts"].append(entry)
+                    seen.add(sig)
+    if seed_song and seed_song.get("deezer_id"):
+        pass
+    _global_deezer_lookup(merged)
+    dates = _global_release_dates(song.get("deezer_id") for song in merged)
+    # Playback default requirement: only songs whose release date is actually
+    # known (year, or year+month, or full date) against the selected boundary
+    # years. Songs whose known date would land exactly on the default date are
+    # excluded, because "newer or older" could not be answered correctly.
+    known_dates: dict[str, str | None] = {}
+    for song in merged:
+        release_date = song.get("deezer_release_date") or dates.get(song.get("deezer_id") or "")
+        parsed = parse_partial_date(release_date)
+        if parsed and parsed[0] == int(song["year"]) and (parsed[1] or parsed[2]):
+            song["year_date"] = release_date
+        elif not song.get("year_date"):
+            song["year_date"] = str(int(song["year"]))
+        song["date"] = song_date(song)
+        known_dates[song["id"]] = release_date
+    has_global_date = any(parsed for parsed in (parse_partial_date(v) for v in known_dates.values()))
+    if not has_global_date:
+        pass
+    return merged
+
+
+def _playable(song: dict[str, Any]) -> bool:
+    return bool(song.get("deezer_id"))
+
+
+# ---------------------------------------------------------------------------
+# Session storage
+
+
+def _load_row(session_id: str) -> dict[str, Any]:
+    connection = _connect()
+    try:
+        row = connection.execute(
+            "SELECT * FROM game_sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        raise KeyError(f"Game {session_id} not found")
+    return {
+        "id": row["id"],
+        "status": row["status"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "finished_at": row["finished_at"],
+        "config": json.loads(row["config_json"]),
+        "deck": json.loads(row["deck_json"]),
+        "rounds": json.loads(row["rounds_json"] or "[]"),
+        "used": json.loads(row["used_json"] or "[]"),
+        "seed": json.loads(row["seed_json"]) if row["seed_json"] else None,
+        "player_score": float(row["player_score"]),
+        "computer_score": float(row["computer_score"]),
+    }
+
+
+def _save(state: dict[str, Any]) -> None:
+    connection = _connect()
+    try:
+        connection.execute(
+            "UPDATE game_sessions SET status = ?, updated_at = ?, finished_at = ?, "
+            "deck_json = ?, rounds_json = ?, used_json = ?, player_score = ?, "
+            "computer_score = ? WHERE id = ?",
+            (
+                state["status"],
+                _now(),
+                state["finished_at"],
+                json.dumps(state["deck"], ensure_ascii=False),
+                json.dumps(state["rounds"], ensure_ascii=False),
+                json.dumps(state["used"], ensure_ascii=False),
+                state["player_score"],
+                state["computer_score"],
+                state["id"],
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _active(state: dict[str, Any]) -> dict[str, Any] | None:
+    for item in reversed(state["rounds"]):
+        if item.get("state") == "active":
+            return item
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Tokens (opaque preview handles)
+
+
+def issue_token(session_id: str, song: dict[str, Any]) -> str:
+    token = uuid.uuid4().hex
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    connection = _connect()
+    try:
+        connection.execute(
+            "INSERT INTO game_tokens (token, session_id, song_id, database_name, deezer_id, "
+            "preview_url, preview_at, preview_ok, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)",
+            (
+                token,
+                session_id,
+                int(song["id"]),
+                song["database"],
+                song.get("deezer_id"),
+                now.isoformat(timespec="seconds"),
+                (now + timedelta(seconds=TOKEN_TTL_S)).isoformat(timespec="seconds"),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    return token
+
+
+def token_preview(token: str, collector: Any) -> dict[str, Any]:
+    """Resolve a game token to a fresh, playable Deezer preview URL."""
+    connection = _connect()
+    try:
+        row = connection.execute(
+            "SELECT * FROM game_tokens WHERE token = ?", (token,)
+        ).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        raise KeyError("Unknown preview token")
+    if row["preview_url"]:
+        try:
+            age = (
+                datetime.now(timezone.utc).replace(tzinfo=None)
+                - datetime.fromisoformat(row["preview_at"] or row["created_at"])
+            ).total_seconds()
+        except ValueError:
+            age = TOKEN_TTL_S
+        if age < PREVIEW_FRESH_S:
+            return {"preview_url": row["preview_url"], "cached": True}
+    if not row["deezer_id"]:
+        raise ValueError("No Deezer track for this song")
+    info = collector.deezer.track(row["deezer_id"], fresh_preview=True)
+    preview_url = info.get("preview_url")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    connection = _connect()
+    try:
+        connection.execute(
+            "UPDATE game_tokens SET preview_url = ?, preview_at = ?, preview_ok = ? "
+            "WHERE token = ?",
+            (preview_url, now.isoformat(timespec="seconds"), 1 if preview_url else 0, token),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    if not preview_url:
+        raise ValueError("Deezer returned no preview for this song")
+    return {"preview_url": preview_url, "cached": False}
+
+
+# ---------------------------------------------------------------------------
+# Views
+
+
+def _public_song(song: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": int(song["id"]),
+        "database": song["database"],
+        "databases": song.get("databases") or [song["database"]],
+        "title": song["title"],
+        "artist": song["artist"],
+        "year": int(song["year"]),
+        "year_date": song.get("year_date"),
+        "date": song.get("date") or song_date(song),
+    }
+
+
+def _revealed_round(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "number": item["number"],
+        "state": item["state"],
+        "song": _public_song(item["song"]),
+        "challenge": bool(item.get("challenge")),
+        "verse_challenge": bool(item.get("verse_challenge")),
+        "correct": bool(item.get("correct")),
+        "points": item.get("points", 0),
+        "guess": item.get("guess"),
+        "wrong_guesses": item.get("wrong_guesses") or [],
+    }
+
+
+def view(state: dict[str, Any]) -> dict[str, Any]:
+    rounds = [_revealed_round(item) for item in state["rounds"] if item.get("state") != "active"]
+    active = _active(state)
+    active_view = None
+    if active is not None:
+        token = issue_token(state["id"], active["song"])
+        active_view = {
+            "number": active["number"],
+            "token": token,
+            "default_date": active.get("default_date"),
+            "challenge": bool(active.get("challenge")),
+            "verse_challenge": bool(active.get("verse_challenge")),
+        }
+    if state["player_score"] > state["computer_score"]:
+        result = "player"
+    elif state["player_score"] < state["computer_score"]:
+        result = "computer"
+    else:
+        result = "draw"
+    return {
+        "id": state["id"],
+        "status": state["status"],
+        "config": state["config"],
+        "created_at": state["created_at"],
+        "updated_at": state["updated_at"],
+        "finished_at": state["finished_at"],
+        "seed": _public_song(state["seed"]) if state.get("seed") else None,
+        "rounds": rounds,
+        "active_round": active_view,
+        "round_number": len(state["rounds"]) + 1,
+        "rounds_total": int(state["config"]["rounds"]),
+        "player_score": state["player_score"],
+        "computer_score": state["computer_score"],
+        "result": result,
+        "floor": floor_date(state["config"]),
+        "database_years": state["config"].get("database_years") or {},
+    }
+
+
+def get_session(session_id: str) -> dict[str, Any]:
+    return view(_load_row(session_id))
+
+
+def list_sessions(limit: int = 20) -> list[dict[str, Any]]:
+    connection = _connect()
+    try:
+        rows = connection.execute(
+            "SELECT id, status, created_at, config_json, player_score, computer_score, "
+            "rounds_json FROM game_sessions ORDER BY created_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    finally:
+        connection.close()
+    items = []
+    for row in rows:
+        try:
+            config = json.loads(row["config_json"])
+        except ValueError:
+            config = {}
+        items.append(
+            {
+                "id": row["id"],
+                "status": row["status"],
+                "created_at": row["created_at"],
+                "databases": config.get("databases") or [],
+                "rounds": len(json.loads(row["rounds_json"] or "[]")),
+                "player_score": float(row["player_score"]),
+                "computer_score": float(row["computer_score"]),
+            }
+        )
+    return items
+
+
+# ---------------------------------------------------------------------------
+# Flow
+
+
+def create_session(
+    config: dict[str, Any],
+    *,
+    seed_mode: str = "random",
+    seed_year: int | None = None,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    config = normalize_config(config)
+    rng = rng or random.Random()
+    pool = build_pool(config)
+    playable = [song for song in pool if _playable(song)]
+    if len(playable) < 2:
+        raise ValueError("Not enough songs with a Deezer preview match the filters")
+    seeds = list(pool)
+    if seed_mode == "year" and seed_year is not None:
+        seeds = [song for song in pool if int(song["year"]) == int(seed_year)]
+        if not seeds:
+            raise ValueError(f"No songs from {seed_year} match the filters")
+    seed = rng.choice(seeds)
+    deck = [
+        song
+        for song in playable
+        if id(song) != id(seed) and int(song["id"]) != int(seed["id"])
+    ]
+    rng.shuffle(deck)
+    # Occasional date challenges: only songs whose month/day is known.
+    date_ready = [song for song in deck if song["date"]["precision"] != "year"]
+    rng.shuffle(date_ready)
+    challenges = max(0, len(deck) // 50)
+    for song in date_ready[:challenges]:
+        song["verse_challenge"] = True
+    session_id = f"g-{uuid.uuid4().hex[:10]}"
+    now = _now()
+    connection = _connect()
+    try:
+        connection.execute(
+            "INSERT INTO game_sessions (id, status, created_at, updated_at, finished_at, "
+            "config_json, deck_json, rounds_json, used_json, seed_json, player_score, "
+            "computer_score) VALUES (?, 'playing', ?, ?, NULL, ?, ?, '[]', '[]', ?, 0, 0)",
+            (
+                session_id,
+                now,
+                now,
+                json.dumps(config, ensure_ascii=False),
+                json.dumps(deck, ensure_ascii=False),
+                json.dumps(
+                    {key: seed[key] for key in seed if key != "verse_challenge"},
+                    ensure_ascii=False,
+                ),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    state = _load_row(session_id)
+    return view(state)
+
+
+def _next_song(state: dict[str, Any]) -> dict[str, Any] | None:
+    used = set(int(item) for item in state["used"])
+    for song in state["deck"]:
+        if int(song["id"]) not in used and _playable(song):
+            return song
+    return None
+
+
+def next_round(session_id: str) -> dict[str, Any]:
+    state = _load_row(session_id)
+    if state["status"] != "playing":
+        raise ValueError("This game is not running")
+    if _active(state) is not None:
+        raise ValueError("Finish the current round first")
+    if len(state["rounds"]) >= int(state["config"]["rounds"]):
+        return finish(session_id)
+    song = _next_song(state)
+    if song is None:
+        return finish(session_id)
+    verse = bool(song.get("verse_challenge"))
+    state["used"].append(int(song["id"]))
+    state["rounds"].append(
+        {
+            "number": len(state["rounds"]) + 1,
+            "state": "active",
+            "song": {key: value for key, value in song.items() if key != "verse_challenge"},
+            "challenge": False,
+            "verse_challenge": verse,
+            "correct": None,
+            "points": 0,
+            "guess": None,
+            "wrong_guesses": [],
+            "default_date": _anchor_for_round(state, song),
+        }
+    )
+    _save(state)
+    return view(state)
+
+
+def _anchor_for_round(state: dict[str, Any], song: dict[str, Any]) -> dict[str, Any]:
+    """The date shown before the guess.
+
+    Default: the lower year (``floor``) or a strategy default. With the
+    "move forward from the secret song" start mode the anchor is the previous
+    round's revealed song, so the anchor keeps moving forward after each guess
+    (the classic timeline game).
+    """
+    if (state["config"].get("rand_start") or "floor") == "period":
+        previous = next(
+            (item for item in reversed(state["rounds"]) if item.get("state") == "revealed"),
+            None,
+        )
+        if previous is not None:
+            return dict(
+                previous["song"].get("date")
+                or default_date_for_year(int(previous["song"]["year"]))
+            )
+    return _round_default(state, song)
+
+
+def _round_default(state: dict[str, Any], song: dict[str, Any]) -> dict[str, Any]:
+    """Playback anchor for one round, according to the configured strategy.
+
+    The default date is never the secret song's own date; if the strategy
+    accidentally picks it, the anchor is nudged to a neighbouring year.
+    """
+    config = state["config"]
+    strategy = config.get("rand_period") or "random"
+    start = config.get("rand_start") or "floor"
+    floor = floor_date(config)
+    candidates = [item for item in state["deck"] if _playable(item)]
+    dates = [
+        item["date"] for item in candidates if int(item["id"]) != int(song["id"])
+    ]
+    reference = _strategy_default(strategy, dates, floor)
+    if strategy == "random" and start == "period":
+        # Start the range at a random song of the deck (instead of the floor).
+        reference = random.choice(dates) if dates else floor
+    if _compare(song["date"], reference) == 0:
+        reference = _avoid_equal(reference, candidates, floor)
+        reference = {
+            **reference,
+            "year": min(2100, int(song["date"]["year"]) + 1),
+            "month": 0,
+            "day": 0,
+            "precision": "year",
+        }
+    return reference
+
+
+def _current(state: dict[str, Any]) -> dict[str, Any]:
+    active = _active(state)
+    if active is None:
+        raise ValueError("No active round; start the next round")
+    return active
+
+
+def _resolve(
+    state: dict[str, Any],
+    item: dict[str, Any],
+    *,
+    correct: bool,
+    reason: str,
+    guessed: dict[str, Any],
+) -> dict[str, Any]:
+    item["correct"] = correct
+    item["guess"] = {**guessed, "correct": correct}
+    item["points"] = 1 if correct else 0
+    item["state"] = "revealed"
+    if correct:
+        state["player_score"] += 1
+    else:
+        state["computer_score"] += 1
+    _save(state)
+    return {"correct": correct, "result": _revealed_round(item), "game": view(state)}
+
+
+def guess_newer_older(
+    session_id: str,
+    side: str,
+    *,
+    guess_year_value: int | None = None,
+    guess_month: int | None = None,
+    guess_day: int | None = None,
+) -> dict[str, Any]:
+    """Guess whether the secret song is newer or older than the shown anchor.
+
+    The anchor is either the lower year (or a strategy default) or, with
+    "move forward" start mode, the previous secret song's release date. The
+    player may refine it to a full date (``guess_year_value`` + month/day).
+    """
+    if side not in ("newer", "older"):
+        raise ValueError("side must be 'newer' or 'older'")
+    state = _load_row(session_id)
+    item = _current(state)
+    if item.get("verse_challenge"):
+        raise ValueError("This is a date-challenge round; enter the year instead")
+    song = item["song"]
+    reference = dict(item.get("default_date") or default_date_for_year(int(song["year"])))
+    if guess_year_value is not None:
+        if guess_month and guess_day:
+            precision = "day"
+        elif guess_month:
+            precision = "month"
+        else:
+            precision = "year"
+        reference = {
+            "year": int(guess_year_value),
+            "month": int(guess_month or 0),
+            "day": int(guess_day or 0),
+            "precision": precision,
+        }
+    comparison = _compare(song["date"], reference)
+    expected = "newer" if comparison > 0 else "older"
+    correct = side == expected if comparison != 0 else False
+    return _resolve(
+        state,
+        item,
+        correct=correct,
+        reason=f"side:{comparison}",
+        guessed={"side": side, "anchor": reference},
+    )
+
+
+def guess_year(session_id: str, year: int) -> dict[str, Any]:
+    state = _load_row(session_id)
+    item = _current(state)
+    if not item.get("verse_challenge"):
+        raise ValueError("This round is a newer/older guess")
+    song = item["song"]
+    correct = int(year) == int(song["year"])
+    return _resolve(
+        state,
+        item,
+        correct=correct,
+        reason="year",
+        guessed={"year": int(year)},
+    )
+
+
+def reveal(session_id: str) -> dict[str, Any]:
+    """Reveal without guessing (the player gave up); counts as a round lost."""
+    state = _load_row(session_id)
+    item = _current(state)
+    return _resolve(state, item, correct=False, reason="gave_up", guessed={})
+
+
+def finish(session_id: str) -> dict[str, Any]:
+    state = _load_row(session_id)
+    if state["status"] == "playing":
+        item = _active(state)
+        if item is not None:
+            item.update({"state": "revealed", "correct": False, "points": 0})
+        state["status"] = "finished"
+        state["finished_at"] = _now()
+        _save(state)
+    return view(state)
+
+
+def replay(session_id: str) -> dict[str, Any]:
+    """Rematch with the same filters (a fresh deck)."""
+    state = _load_row(session_id)
+    seed_mode, seed_year = _config_seed_mode(state["config"])
+    return create_session(state["config"], seed_mode=seed_mode, seed_year=seed_year)
+
+
+# ---------------------------------------------------------------------------
+# Chart catalogue for the setup screen
+
+
+def pool_preview(config: dict[str, Any], *, all_playable: bool = False) -> dict[str, Any]:
+    """How many songs match the current selection, and per-database counts.
+
+    ``all_playable`` ignores the per-database year range and top-N rules and
+    only keeps the songs that are playable and have a Deezer preview; the setup
+    screen uses it to warn when a catalog contributes nothing.
+    """
+    config = normalize_config(config)
+    if all_playable:
+        # Only the catalog choice and the scene matter here; the per-database
+        # years/top rules are what the player is adjusting.
+        config["database_years"] = {}
+        config["chart_year_ranges"] = {}
+        config["years"] = {"from": 1850, "to": 2100}
+    try:
+        pool = build_pool(config, allow_unplayed_charts=all_playable)
+    except Exception as exc:  # noqa: BLE001 - the setup screen just shows 0
+        return {"count": 0, "playable": 0, "years": [], "by_database": {}, "error": str(exc)}
+    if all_playable:
+        pool = [
+            song
+            for song in pool
+            if _playable(song) and song["year_status"] in PLAYABLE_STATUSES and song["active"]
+        ]
+    playable = [song for song in pool if _playable(song)]
+    years = sorted({int(song["year"]) for song in pool})
+    by_database: dict[str, int] = {}
+    for song in pool:
+        for name in song.get("databases") or [song["database"]]:
+            by_database[name] = by_database.get(name, 0) + 1
+    return {
+        "count": len(pool),
+        "playable": len(playable),
+        "years": [years[0], years[-1]] if years else [],
+        "databases": config["databases"],
+        "by_database": by_database,
+    }

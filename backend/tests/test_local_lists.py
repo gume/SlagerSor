@@ -404,10 +404,12 @@ def test_global_song_database_reuses_enrichment_across_databases(db_env, tmp_pat
         )
         assert result2["import"]["entries_created"] == 1
         assert result2["import"]["songs_created"] == 1
+        # Cached Deezer metadata reuses the track id, but never a signed
+        # preview URL (those expire); enrichment starts from the global cache
+        # without repeating the MusicBrainz/Deezer search.
         assert result2["import"]["global_cache_hits"] >= 1
-        # The cached MB evidence promoted the song during import; enrichment
-        # has nothing left to process.
-        assert result2["enrich"]["processed"] == 0
+        assert result2["enrich"]["processed"] == 1
+        assert result2["enrich"]["summary"].get("verified") == 1
         second_song = session.scalar(select(Song))
         assert second_song is not None
         assert second_song.year_status == "verified"

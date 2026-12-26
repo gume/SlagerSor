@@ -41,6 +41,39 @@ def fold_accents(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
+_APOSTROPHES_TO_PLAIN = re.compile(r"[\u2018\u2019\u02bc\u00b4`]")
+_PAREN_GROUP = re.compile(r"\s*[(\[][^()\[\]]*[)\]]")
+_SPECIAL_END = re.compile(r"[!?]+\s*$")
+_SPECIAL_ALL = re.compile(r"[!?]+")
+_MULTI_SPACE = re.compile(r"\s+")
+
+
+def clean_for_search(text: str | None) -> str:
+    """Lightweight cleanup used before building a provider search query.
+
+    Typographic apostrophes become plain ``'``, bracketed extras such as
+    ``(From "...")`` or ``[Deluxe]`` are dropped, exclamation/question marks are
+    removed and whitespace collapses. Nothing is lost from the stored data; this
+    only makes the search string friendlier to Deezer.
+    """
+    value = _APOSTROPHES_TO_PLAIN.sub("'", str(text or ""))
+    # Repeat to handle "(... (nested))" reasonably.
+    for _ in range(3):
+        updated = _PAREN_GROUP.sub(" ", value)
+        if updated == value:
+            break
+        value = updated
+    value = _SPECIAL_ALL.sub(" ", value)
+    value = _MULTI_SPACE.sub(" ", value).strip(" -–—,;:/")
+    return value
+
+
+def strip_leading_article(text: str | None) -> str:
+    """Drop a leading English ``The `` (used only in the loose search round)."""
+    value = _MULTI_SPACE.sub(" ", str(text or "")).strip()
+    return re.sub(r"^the\s+", "", value, flags=re.I)
+
+
 def strip_cosmetic_annotations(title: str) -> str:
     cleaned = title
     for pattern in _COSMETIC:
@@ -107,6 +140,21 @@ def sequence_ratio(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
 
+def concatenated_similarity(left: str, right: str) -> float:
+    """Sequence ratio of the normalized strings with apostrophes/accents folded.
+
+    Catches simple spelling/space variants: ``Gangsta's Paradise`` vs
+    ``Gangsta Paradise``, ``Sledgehammer`` vs ``Sledge Hammer``.
+    """
+    a = _APOSTROPHES.sub("", strip_cosmetic_annotations(left))
+    b = _APOSTROPHES.sub("", strip_cosmetic_annotations(right))
+    a = normalize_text(a).replace(" ", "")
+    b = normalize_text(b).replace(" ", "")
+    if not a or not b:
+        return 0.0
+    return sequence_ratio(a, b)
+
+
 def title_similarity(deezer_title: str, mb_title: str) -> float:
     a = strip_cosmetic_annotations(deezer_title)
     b = strip_cosmetic_annotations(mb_title)
@@ -114,26 +162,88 @@ def title_similarity(deezer_title: str, mb_title: str) -> float:
     if a_tokens == b_tokens:
         return 1.0
     na, nb = normalize_text(a), normalize_text(b)
-    return round(0.5 * jaccard(a_tokens, b_tokens) + 0.5 * sequence_ratio(na, nb), 4)
+    # Apostrophes are dropped by normalization ("Gangsta's" -> "gangstas"), so
+    # compare variants with and without them and keep the better one.
+    no_apos_a = normalize_text(_APOSTROPHES.sub("", str(a)))
+    no_apos_b = normalize_text(_APOSTROPHES.sub("", str(b)))
+    sequence = max(
+        sequence_ratio(na, nb),
+        sequence_ratio(no_apos_a, no_apos_b),
+        concatenated_similarity(deezer_title, mb_title),
+    )
+    score = 0.5 * jaccard(a_tokens, b_tokens) + 0.5 * sequence
+    # Provider titles often keep a subtitle/annotation the chart source omits
+    # ("Night Fever (From "Saturday Night Fever" Soundtrack)",
+    # "Havana (feat. Young Thug)"). When the cleaned core titles are equal or
+    # one is a token-prefix of the other (at least two tokens), treat it as a
+    # strong match; a single coinciding word is never enough.
+    core_a = normalize_text(clean_for_search(a))
+    core_b = normalize_text(clean_for_search(b))
+    if core_a and core_a == core_b:
+        score = max(score, 0.98)
+    else:
+        core_a_tokens = tokenize(clean_for_search(a))
+        core_b_tokens = tokenize(clean_for_search(b))
+        if len(core_a_tokens) <= len(core_b_tokens):
+            short, long = core_a_tokens, core_b_tokens
+        else:
+            short, long = core_b_tokens, core_a_tokens
+        if len(short) >= 2 and long[: len(short)] == short:
+            score = max(score, 0.9)
+    return round(score, 4)
+
+
+_ARTIST_SPLIT = re.compile(
+    r"\s*(?:,|&|/|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\bx\b|\band\b|\bund\b|\bvs\.?\b)\s*",
+    re.I,
+)
+
+
+def artist_parts(value: str | None) -> list[str]:
+    """Split a combined credit such as ``A & B feat. C`` into single acts."""
+    parts = [part.strip() for part in _ARTIST_SPLIT.split(str(value or "")) if part.strip()]
+    return parts or ([str(value).strip()] if str(value or "").strip() else [])
+
+
+def _artist_score(target_tokens: set[str], candidate_tokens: set[str]) -> float:
+    if not target_tokens or not candidate_tokens:
+        return 0.0
+    if target_tokens == candidate_tokens:
+        return 1.0
+    if target_tokens <= candidate_tokens or candidate_tokens <= target_tokens:
+        # One credit is a subset of the other (e.g. "Beyoncé" vs
+        # "Beyoncé & Shakira", "T-Pain" vs "T-Pain feat. Yung Joc").
+        overlap = len(target_tokens & candidate_tokens) / max(
+            len(target_tokens), len(candidate_tokens)
+        )
+        return round(0.85 + 0.1 * overlap, 4)
+    return 0.5 * jaccard(target_tokens, candidate_tokens) + 0.5 * sequence_ratio(
+        " ".join(sorted(target_tokens)), " ".join(sorted(candidate_tokens))
+    )
 
 
 def artist_similarity(deezer_artist: str, mb_artists: list[str]) -> float:
+    """Similarity between a credited artist and provider artist strings.
+
+    A multi-act credit ("A & B feat. C") also matches when the provider only
+    lists one of the acts; a single provider act matches any credited part of
+    the chart row.
+    """
     if not mb_artists:
         return 0.0
-    target_variants = {deezer_artist}
+    target_variants = {deezer_artist, *(artist_parts(deezer_artist))} - {""}
     split = re.split(r"\s+(?:feat\.?|ft\.?|featuring)\s+", deezer_artist, maxsplit=1, flags=re.I)
-    if split:
-        target_variants.add(split[0])
+    if split and split[0]:
+        target_variants.add(split[0].strip())
     best = 0.0
     for variant in target_variants:
         target = token_set(variant) - {"the"}
         for candidate in mb_artists:
-            cand = token_set(candidate) - {"the"}
-            if target == cand:
-                score = 1.0
-            else:
-                score = 0.5 * jaccard(target, cand) + 0.5 * sequence_ratio(
-                    normalize_text(variant), normalize_text(candidate)
-                )
-            best = max(best, score)
+            for cand_variant in {candidate, *(artist_parts(candidate))} - {""}:
+                cand = token_set(cand_variant) - {"the"}
+                if target == cand:
+                    score = 1.0
+                else:
+                    score = _artist_score(target, cand)
+                best = max(best, score)
     return round(best, 4)

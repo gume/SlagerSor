@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 from sqlalchemy import select
@@ -13,7 +14,9 @@ from . import service
 from .charts import ChartRow, ProgressFn
 from .normalization import (
     artist_similarity,
+    clean_for_search,
     has_reject_marker,
+    strip_leading_article,
     title_similarity,
     versions_compatible,
 )
@@ -45,96 +48,205 @@ def _deezer_match_score(row: ChartRow, info: dict[str, Any]) -> float | None:
     return round(score, 4)
 
 
+# Deezer search hit scores below this are not considered a song match.
+MATCH_FLOOR = 0.55
+PREVIEW_MISSING_PENALTY = 0.25
+
+
+def _search_queries(row: ChartRow) -> list[tuple[str, str, str]]:
+    """Successive (query, kind, label) search strings for one chart row.
+
+    All three rounds are plain text searches because Deezer ignores quoted
+    field filters in practice:
+    1. full credits as written (``A & B feat. C``) with light cleanup;
+    2. cleaned credits (brackets/!?/typographic apostrophes removed);
+    3. loose: title-only and ``clean_artist clean_title`` (leading ``The``
+       dropped), which helps when the chart credit is far from Deezer's.
+    """
+    clean_artist = clean_for_search(row.artist)
+    clean_title = clean_for_search(row.title)
+    loose_artist = strip_leading_article(clean_artist)
+    loose_title = strip_leading_article(clean_title)
+    queries: list[tuple[str, str, str]] = []
+
+    def add(query: str, kind: str, label: str) -> None:
+        query = re.sub(r"\s+", " ", query or "").strip()
+        if query and all(existing[0].casefold() != query.casefold() for existing in queries):
+            queries.append((query, kind, label))
+
+    add(f"{row.artist} {row.title}", "full", "full credit")
+    add(f"{clean_artist} {clean_title}", "clean", "cleaned credit")
+    add(f"{loose_artist} {loose_title}", "loose", "loose title+artist")
+    add(loose_title, "title", "title only")
+    return queries
+
+
+def _score_candidates(
+    row: ChartRow,
+    collector: Any,
+    stubs: list[Any],
+    *,
+    refresh: bool,
+    seen: set[str],
+    limit: int,
+) -> list[tuple[float, dict[str, Any]]]:
+    """Score search stubs without fetching every one of them.
+
+    The stub's own title/artist are enough to order candidates; full details
+    (preview, ISRC, release date) are only fetched for the best few. Hits that
+    already report an empty preview are deprioritised instead of dropped.
+    """
+    scored: list[tuple[float, str, bool]] = []
+    unscored_stubs: list[Any] = []
+    for stub in stubs or []:
+        if not isinstance(stub, dict) or stub.get("id") is None:
+            continue
+        external_id = str(stub["id"])
+        if external_id in seen:
+            continue
+        seen.add(external_id)
+        title = stub.get("title")
+        artist = stub.get("artist")
+        artist_name = (
+            artist.get("name")
+            if isinstance(artist, dict)
+            else artist if isinstance(artist, str) else None
+        )
+        if not title or not artist_name:
+            unscored_stubs.append(stub)
+            continue
+        base = _deezer_match_score(row, {"title": str(title), "artist": str(artist_name)})
+        if base is None:
+            continue
+        has_preview = bool(stub.get("preview"))
+        score = base - (0.0 if has_preview else PREVIEW_MISSING_PENALTY)
+        scored.append((score, external_id, has_preview))
+    scored.sort(key=lambda item: (not item[2], -item[0]))
+    results: list[tuple[float, dict[str, Any]]] = []
+    for score, external_id, _has_preview in scored[:limit]:
+        try:
+            info = collector.deezer.track(external_id, refresh=refresh)
+        except Exception:  # noqa: BLE001 - try other search results
+            continue
+        actual = _deezer_match_score(row, info)
+        if actual is None or actual < MATCH_FLOOR:
+            continue
+        if not info.get("preview_url"):
+            actual -= PREVIEW_MISSING_PENALTY
+        results.append((actual, info))
+    if unscored_stubs:
+        # Minimal stubs without title/artist: fetch those ids to score them.
+        # They are already marked as seen, so use a throwaway set.
+        results.extend(
+            _score_unscored(row, collector, unscored_stubs, refresh=refresh, seen=set())
+        )
+    results.sort(key=lambda item: item[0], reverse=True)
+    return results
+
+
+def _score_unscored(
+    row: ChartRow,
+    collector: Any,
+    stubs: list[Any],
+    *,
+    refresh: bool,
+    seen: set[str],
+) -> list[tuple[float, dict[str, Any]]]:
+    """Fallback for minimal stubs lacking title/artist: fetch and score each."""
+    results: list[tuple[float, dict[str, Any]]] = []
+    for stub in stubs or []:
+        if not isinstance(stub, dict) or stub.get("id") is None:
+            continue
+        external_id = str(stub["id"])
+        if external_id in seen:
+            continue
+        seen.add(external_id)
+        try:
+            info = collector.deezer.track(external_id, refresh=refresh)
+        except Exception:  # noqa: BLE001 - try other search results
+            continue
+        score = _deezer_match_score(row, info)
+        if score is None or score < MATCH_FLOOR:
+            continue
+        if not info.get("preview_url"):
+            score -= PREVIEW_MISSING_PENALTY
+        results.append((score, info))
+    return results
+
+
 def find_deezer_match(
     collector: Any,
     row: ChartRow,
     *,
     refresh: bool = False,
     limit: int = 8,
+    queries: list[str] | None = None,
+    progress: Any = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Search Deezer for a chart row and return (track_info, warning)."""
-    query = f"{row.artist} {row.title}".strip()
-    try:
-        stubs = collector.deezer.search_tracks(query, limit=limit)
-    except Exception as exc:  # noqa: BLE001 - report and keep importing
-        return None, f"Deezer search failed for {row.artist} — {row.title}: {exc}"
+    """Find the best Deezer track for a chart row with staged fallbacks.
 
-    best: tuple[float, dict[str, Any]] | None = None
+    Each round searches, scores and, if it finds a confident match with a
+    non-empty ``preview``, stops. Otherwise the next, looser query runs. The
+    best match seen across all rounds is returned; warnings are only reported
+    for provider errors (a missing song is not an error).
+    """
+    if queries is not None:
+        rounds: list[tuple[str, str, str]] = [
+            (query, "custom", "custom") for query in queries
+        ]
+    else:
+        rounds = _search_queries(row)
     seen: set[str] = set()
-
-    def candidate_ids(stubs: Any) -> list[tuple[str, dict[str, Any]]]:
-        items: list[tuple[str, dict[str, Any]]] = []
-        for stub in stubs or []:
-            if not isinstance(stub, dict):
-                continue
-            track_id = stub.get("id")
-            if track_id is None:
-                continue
-            external_id = str(track_id)
-            if external_id in seen:
-                continue
-            seen.add(external_id)
-            items.append((external_id, stub))
-        return items
-
-    candidates = candidate_ids(stubs)
-    prefiltered: list[tuple[float, str]] = []
-    unscored = False
-    for external_id, stub in candidates:
-        title = stub.get("title")
-        artist = stub.get("artist")
-        artist_name = (
-            artist.get("name") if isinstance(artist, dict) else artist if isinstance(artist, str) else None
-        )
-        if title and artist_name:
-            prefiltered.append(
-                (
-                    _deezer_match_score(
-                        row, {"title": str(title), "artist": str(artist_name)}
-                    )
-                    or 0.0,
-                    external_id,
-                )
-            )
-        else:
-            # Minimal stubs (some API responses/tests) lack title/artist until
-            # fetched, so keep the full-detail scoring path for them.
-            unscored = True
+    best: tuple[float, dict[str, Any], str] | None = None
+    search_failures = 0
+    for query, kind, label in rounds:
+        if progress is not None:
+            progress(f"search {label}: {query}")
+        try:
+            stubs = collector.deezer.search_tracks(query, limit=limit)
+        except Exception:  # noqa: BLE001 - try the next round
+            search_failures += 1
+            continue
+        for score, info in _score_candidates(
+            row, collector, stubs, refresh=refresh, seen=seen, limit=3
+        ):
+            if best is None or score > best[0]:
+                best = (score, info, label)
+        if best is not None and best[1].get("preview_url") and best[0] >= MATCH_FLOOR:
             break
+    # Last resort: ask Discogs what the row really is (spelling, main artist,
+    # medley release sides) and search Deezer again with those suggestions.
+    # Discogs is optional: without a token this step is skipped entirely.
+    if queries is None:
+        try:
+            from . import discogs as discogs_module
 
-    if not unscored:
-        # Deezer search results already carry title/artist/duration. Score
-        # them first and only fetch the best candidate's full track metadata
-        # (preview, ISRC, release date) instead of calling /track for every
-        # search hit.
-        prefiltered = [item for item in prefiltered if item[0] > 0.0]
-        prefiltered.sort(key=lambda item: item[0], reverse=True)
-        for _, external_id in prefiltered:
-            try:
-                info = collector.deezer.track(external_id, refresh=refresh)
-            except Exception:  # noqa: BLE001 - try other search results
-                continue
-            score = _deezer_match_score(row, info)
-            if score is None:
-                continue
-            if best is None or score > best[0]:
-                best = (score, info)
-                break
-
-    if best is None and unscored:
-        for external_id, _stub in candidates:
-            try:
-                info = collector.deezer.track(external_id, refresh=refresh)
-            except Exception:  # noqa: BLE001 - try other search results
-                continue
-            score = _deezer_match_score(row, info)
-            if score is None:
-                continue
-            if best is None or score > best[0]:
-                best = (score, info)
+            if discogs_module.has_token():
+                lookup = discogs_module.find(row.title, row.artist)
+                for extra in discogs_module.alternative_queries(row.title, row.artist, lookup)[:4]:
+                    if progress is not None:
+                        progress(f"search discogs suggestion: {extra}")
+                    try:
+                        stubs = collector.deezer.search_tracks(extra, limit=limit)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    for score, info in _score_candidates(
+                        row, collector, stubs, refresh=refresh, seen=seen, limit=3
+                    ):
+                        score -= 0.02  # slightly prefer plain Deezer matches
+                        if best is None or score > best[0]:
+                            best = (score, info, "discogs")
+                    if best is not None and best[1].get("preview_url") and best[2] == "discogs":
+                        break
+        except Exception:  # noqa: BLE001 - optional helper must never break imports
+            pass
     if best is None:
+        if rounds and search_failures == len(rounds):
+            return None, f"Deezer search failed for {row.artist} — {row.title}"
         return None, None
-    return best[1], None
+    info = dict(best[1])
+    info["match_method"] = best[2]
+    return info, None
 
 
 def _ensure_genres(session: Session, song: Song, slugs: Iterable[str]) -> None:
@@ -349,7 +461,19 @@ def import_chart_rows(
             matched_info, warning = find_deezer_match(collector, row, refresh=refresh)
             if warning:
                 stats["warnings"].append(warning)
+            if matched_info is not None:
+                stats["match_methods"] = dict(stats.get("match_methods") or {})
+                method = str(matched_info.get("match_method") or "unknown")
+                stats["match_methods"][method] = stats["match_methods"].get(method, 0) + 1
 
+        if matched_info is not None and not matched_info.get("preview_url"):
+            # The catalog plays 30 s previews only: a Deezer track without a
+            # preview is no better than no match (it would look playable). A
+            # crawl-found track may still get a preview later, so keep it
+            # attached; only a *new* track without preview is rejected.
+            if song is None:
+                stats["previewless_matches"] = stats.get("previewless_matches", 0) + 1
+                matched_info = None
         if matched_info is not None:
             if cached:
                 # Deezer preview URLs are short-lived signed links; never store

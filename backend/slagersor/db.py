@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
@@ -94,6 +95,12 @@ def session_scope() -> Iterator[Session]:
         session.close()
 
 
+def _migration_lock() -> Any:
+    from .server.jobs import MIGRATION_LOCK
+
+    return MIGRATION_LOCK
+
+
 def run_migrations(url: str | None = None) -> None:
     """Run Alembic migrations to head against a specific database URL."""
     from alembic import command
@@ -105,7 +112,8 @@ def run_migrations(url: str | None = None) -> None:
     cfg.set_main_option("script_location", str(backend_dir / "migrations"))
     cfg.set_main_option("sqlalchemy.url", target.replace("%", "%%"))
     cfg.attributes["database_url"] = target
-    command.upgrade(cfg, "head")
+    with _migration_lock():
+        command.upgrade(cfg, "head")
 
 
 def database_path(url: str | None = None) -> Path | None:

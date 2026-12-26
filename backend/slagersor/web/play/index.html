@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#2b1b4a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>SlágerSor – Play</title>
+  <link rel="stylesheet" href="/play/assets/game.css?v=3">
+</head>
+<body>
+  <a class="skip-link" href="#screen">Skip to game</a>
+
+  <header class="topbar">
+    <a class="brand" href="/play">
+      <span class="brand-mark" aria-hidden="true">♪</span>
+      <span>SlágerSor</span>
+    </a>
+    <div class="top-actions">
+      <button id="lang-toggle" class="icon-btn" type="button" aria-label="Switch language">HU</button>
+      <a class="icon-btn" href="/" title="Editor" data-i18n="editor">✎</a>
+    </div>
+  </header>
+
+  <main id="screen">
+    <!-- Setup -->
+    <section id="setup" class="screen" aria-labelledby="setup-title">
+      <h1 id="setup-title" class="screen-title" data-i18n="setupTitle">New game</h1>
+      <p class="lead" data-i18n="setupLead">One phone, everybody around it. Guess whether the next song is newer or older — then see what it was.</p>
+
+      <form id="setup-form" class="card" autocomplete="off">
+        <div class="group">
+          <h2 class="group-title" data-i18n="databases">Databases</h2>
+          <p class="hint" data-i18n="databasesHint">Every catalog found on the server. Put a catalog in the game and set its years and placements; songs are merged across the chosen catalogs without duplicates.</p>
+          <div id="db-list" class="database-list"></div>
+          <p id="chart-error" class="error" role="alert" hidden></p>
+        </div>
+
+        <details class="group details">
+          <summary data-i18n="moreSettings">More settings</summary>
+          <fieldset class="group sub">
+            <legend data-i18n="scopes">Music scene</legend>
+            <div class="check-row">
+              <label class="check"><input type="checkbox" id="scope-hu" checked><span data-i18n="scopeHu">Hungarian</span></label>
+              <label class="check"><input type="checkbox" id="scope-intl" checked><span data-i18n="scopeIntl">International</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="group sub">
+            <legend data-i18n="seedTitle">Starting song</legend>
+            <p class="hint" data-i18n="seedHint">The starting song is just the first anchor; it is shown with its year.</p>
+            <div class="segmented" role="radiogroup" aria-label="Seed mode" id="seed-mode">
+              <button type="button" data-seed="random" data-i18n="seedRandom">Random</button>
+              <button type="button" data-seed="year" data-i18n="seedYear">From a year</button>
+            </div>
+            <label class="field" id="seed-year-field" hidden>
+              <span data-i18n="seedYearLabel">Starting year</span>
+              <input id="seed-year" type="number" min="1850" max="2100" inputmode="numeric" value="1975">
+            </label>
+          </fieldset>
+          <fieldset class="group sub">
+            <legend data-i18n="playbackTitle">Reference date</legend>
+            <p class="hint" data-i18n="periodExplain">Each round shows a reference date (e.g. "1975. jún.") or a starting song, and you guess whether the secret song is newer or older than it. The reference date can come from different places:</p>
+            <label class="field">
+              <span data-i18n="periodTitle">Where does the reference date come from?</span>
+              <select id="rand-period">
+                <option value="random" data-i18n="periodRandom" selected>A random song's release date from the game</option>
+                <option value="same_year" data-i18n="periodSameYear">A random year: the most common release year in the game</option>
+                <option value="floor" data-i18n="periodFloor">The lower boundary year you set above</option>
+                <option value="random_percentile" data-i18n="periodPercentile">Uniformly random by release date (every year equally likely)</option>
+              </select>
+            </label>
+            <p class="hint" data-i18n="startExplain">"From the shown date" is a variant of the usual timeline game: the anchor moves to the secret song's year after every round instead of always starting from the lower boundary year.</p>
+            <div class="segmented" role="radiogroup" aria-label="Start mode" id="rand-start">
+              <button type="button" data-start="floor" data-i18n="startFloor">Reset to the lower year every round</button>
+              <button type="button" data-start="period" data-i18n="startPeriod">Move forward from the secret song</button>
+            </div>
+          </fieldset>
+        </details>
+
+        <fieldset class="group">
+          <legend data-i18n="roundsTitle">Rounds</legend>
+          <div class="segmented" role="radiogroup" aria-label="Rounds" id="rounds">
+            <button type="button" data-rounds="5">5</button>
+            <button type="button" data-rounds="10" data-default="1">10</button>
+            <button type="button" data-rounds="15">15</button>
+            <button type="button" data-rounds="20">20</button>
+          </div>
+        </fieldset>
+
+        <div id="pool-summary" class="pool-summary" aria-live="polite"></div>
+        <button id="start-btn" class="btn primary big" type="submit" data-i18n="start">Start game</button>
+        <p id="setup-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <!-- Game -->
+    <section id="game" class="screen" hidden aria-labelledby="game-title">
+      <div class="score-bar">
+        <div class="score">
+          <span class="score-label" data-i18n="you">You</span>
+          <strong id="score-player">0</strong>
+        </div>
+        <div class="progress">
+          <span id="round-label" class="round-label"></span>
+          <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+        </div>
+        <div class="score">
+          <span class="score-label" data-i18n="computer">Computer</span>
+          <strong id="score-computer">0</strong>
+        </div>
+      </div>
+
+      <div id="seed-card" class="seed-card" hidden>
+        <span class="tag" data-i18n="seedTag">Starting song</span>
+        <strong id="seed-title"></strong>
+        <span id="seed-artist" class="muted"></span>
+        <span id="seed-year" class="year-big"></span>
+      </div>
+
+      <div id="round-slot" aria-live="polite"></div>
+
+      <div id="actions" class="actions"></div>
+      <button id="end-game" class="btn ghost small" type="button" data-i18n="endGame">End game</button>
+    </section>
+
+    <!-- Results -->
+    <section id="results" class="screen" hidden aria-labelledby="results-title">
+      <h1 id="results-title" class="screen-title" data-i18n="resultsTitle">Results</h1>
+      <div id="result-hero" class="result-hero"></div>
+      <ol id="result-list" class="result-list"></ol>
+      <div class="actions">
+        <button id="replay-btn" class="btn primary big" type="button" data-i18n="replay">Play again</button>
+        <button id="setup-btn" class="btn" type="button" data-i18n="newSetup">New settings</button>
+        <a class="btn ghost" href="/" data-i18n="consoleLink">Collection console</a>
+      </div>
+    </section>
+  </main>
+
+  <audio id="audio" preload="none"></audio>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+
+  <script src="/play/assets/game.js?v=3" defer></script>
+</body>
+</html>

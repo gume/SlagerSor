@@ -101,6 +101,12 @@ class Song(Base):
         order_by="YearEvidence.id",
         lazy="selectin",
     )
+    clips: Mapped[list["SongClip"]] = relationship(
+        back_populates="song",
+        cascade="all, delete-orphan",
+        order_by="SongClip.id",
+        lazy="selectin",
+    )
     chart_entries: Mapped[list["ChartEntry"]] = relationship(
         back_populates="song",
         cascade="all, delete-orphan",
@@ -218,6 +224,37 @@ class ChartEntry(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     song: Mapped[Song] = relationship(back_populates="chart_entries")
+
+
+class SongClip(Base):
+    """A server-side preview clip (download fallback for songs without Deezer).
+
+    The audio bytes live in ``data/clips/`` (git-ignored); this row tracks the
+    source video, the chosen excerpt and the processing state.
+    """
+
+    __tablename__ = "song_clips"
+    __table_args__ = (UniqueConstraint("song_id", "provider", name="uq_song_clip_provider"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    song_id: Mapped[int] = mapped_column(
+        ForeignKey("songs.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    provider: Mapped[str] = mapped_column(String(24), default="youtube")
+    video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    video_title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    start_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    length_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    song: Mapped["Song"] = relationship(back_populates="clips")
 
 
 class AdminAudit(Base):

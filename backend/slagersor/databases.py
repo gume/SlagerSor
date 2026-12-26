@@ -20,6 +20,15 @@ def database_dir(settings: Settings | None = None) -> Path:
     return Path(current.data_dir) / DATABASES_SUBDIR
 
 
+def databases_dir_of(data_dir: Path) -> Path:
+    return Path(data_dir) / DATABASES_SUBDIR
+
+
+def project_data_dir() -> Path:
+    """The project's own data directory (where the collected databases live)."""
+    return Path(__file__).resolve().parents[2] / "data"
+
+
 def active_file(settings: Settings | None = None) -> Path:
     current = settings or get_settings()
     return Path(current.data_dir) / ACTIVE_FILE_NAME
@@ -157,16 +166,25 @@ def list_databases(
     active_url = effective_database_url(current)
     entries: list[tuple[str, str]] = [(_default_name(current.database_url, current), current.database_url)]
     seen_urls = {current.database_url}
-    directory = database_dir(current)
-    if directory.is_dir():
+    seen_names = {name for name, _ in entries}
+    directories = [database_dir(current)]
+    # Avoid duplicate names when a custom data dir is used with the project
+    # databases: also list the project-wide registry directory.
+    project_dir = databases_dir_of(project_data_dir())
+    if project_dir != directories[0]:
+        directories.append(project_dir)
+    for directory in directories:
+        if not directory.is_dir():
+            continue
         for path in sorted(directory.glob("*.db")):
             url = _url_for_path(path)
             if url in seen_urls:
                 continue
             seen_urls.add(url)
             name = path.stem
-            if any(existing == name for existing, _ in entries):
+            if name in seen_names:
                 name = f"{DATABASES_SUBDIR}/{path.stem}"
+            seen_names.add(name)
             entries.append((name, url))
     if active_url not in seen_urls:
         name = _default_name(active_url, current)
@@ -227,12 +245,17 @@ def activate_database(
         path = _sqlite_path(url)
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
-        if migrate:
-            db.run_migrations(url)
-        db.configure_engine(url)
-        if seed:
-            with db.session_scope() as session:
-                service.seed_genres(session)
-        if persist:
-            _persist_active(url, current)
-        return _describe(url, _default_name(url, current), url, current)
+        # Switching swaps the process-wide engine, so it must not race a game
+        # reading another database or a background job using the old engine.
+        from .server.jobs import _STATE_LOCK
+
+        with _STATE_LOCK:
+            if migrate:
+                db.run_migrations(url)
+            db.configure_engine(url)
+            if seed:
+                with db.session_scope() as session:
+                    service.seed_genres(session)
+            if persist:
+                _persist_active(url, current)
+            return _describe(url, _default_name(url, current), url, current)

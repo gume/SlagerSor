@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -24,6 +25,9 @@ class Settings(BaseSettings):
     user_agent: str = DEFAULT_USER_AGENT
     deezer_app_id: str | None = None
     deezer_access_token: str | None = None
+    # Optional personal access token (free Discogs account) for track search.
+    # Read from the standard env name DISCOGS_PAT as well as SLAGERSOR_DISCOGS_PAT.
+    discogs_pat: str | None = Field(default=None, validation_alias="DISCOGS_PAT")
 
     # Base URLs are overrideable for tests and for local proxies.
     deezer_base_url: str = "https://api.deezer.com"
@@ -42,6 +46,8 @@ class Settings(BaseSettings):
     musicbrainz_min_interval_s: float = 1.1
     wikidata_min_interval_s: float = 1.1
     chart_min_interval_s: float = 0.5
+    # Free Discogs accounts allow ~60 requests/minute; stay well below it.
+    discogs_min_interval_s: float = 1.1
     http_max_retries: int = 7
 
 

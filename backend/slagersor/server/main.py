@@ -5,12 +5,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
 
-from .. import databases, global_store
+from .. import databases, game, global_store
 from ..config import get_settings
 from ..db import session_scope
 from ..models import (
@@ -23,15 +23,16 @@ from ..models import (
     ExternalTrack,
     Genre,
     Song,
+    SongClip,
 )
-from ..collector import chart_import, charts, local_lists, service
+from ..collector import chart_import, charts, clips, local_lists, service
 from ..collector.http import ProviderError
 from ..collector.service import Collector
 
 # Charts sorted by play duration rather than by a year-end position. Their
 # entries have no numeric rank; the list order lives in ``raw.list_position``.
 DURATION_ORDER_SOURCES = (charts.DE_NUMBER_ONES_SOURCE, charts.UK_TOP10_SOURCE)
-from .jobs import job_manager, load_presets
+from .jobs import _STATE_LOCK, job_manager, load_presets
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
@@ -66,6 +67,33 @@ def _track_dict(track: ExternalTrack) -> dict[str, Any]:
         "is_preferred": track.is_preferred,
         "discovered_via": track.discovered_via,
     }
+
+
+def _clip_dict(clip: SongClip) -> dict[str, Any]:
+    downloadable = bool(clip.status == "ready" and clip.path and Path(clip.path).exists())
+    return {
+        "id": clip.id,
+        "song_id": clip.song_id,
+        "status": clip.status,
+        "provider": clip.provider,
+        "video_id": clip.video_id,
+        "video_url": f"https://www.youtube.com/watch?v={clip.video_id}" if clip.video_id else None,
+        "video_title": clip.video_title,
+        "start_s": clip.start_s,
+        "length_s": clip.length_s,
+        "error": clip.error,
+        "detail": clip.detail,
+        "requested_at": _iso(clip.requested_at),
+        "finished_at": _iso(clip.finished_at),
+        "url": f"/api/songs/{clip.song_id}/clip" if downloadable else None,
+    }
+
+
+def _preferred_clip(song: Song) -> SongClip | None:
+    for clip in song.clips:
+        if clip.provider == "youtube" and clip.status == "ready" and clip.path and Path(clip.path).exists():
+            return clip
+    return None
 
 
 def _evidence_dict(item: Any) -> dict[str, Any]:
@@ -161,6 +189,18 @@ def _song_with_chart_placement(song: Song, chart_year: int) -> dict[str, Any]:
     return data
 
 
+def _clip_public(song: Song) -> dict[str, Any] | None:
+    preferred = _preferred_clip(song)
+    if preferred is not None:
+        return _clip_dict(preferred)
+    # A running/queued or failed request is worth showing without the audio.
+    for clip in song.clips:
+        if clip.provider == "youtube":
+            data = _clip_dict(clip)
+            return data
+    return None
+
+
 def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
     track = song.preferred_track
     data: dict[str, Any] = {
@@ -193,6 +233,7 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
         ),
         "evidence_count": len(song.evidence),
         "chart_count": len(song.chart_entries),
+        "clip": _clip_public(song),
         "chart_best_rank": min(
             (entry.rank for entry in song.chart_entries if entry.rank is not None),
             default=None,
@@ -216,6 +257,7 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
     if detail:
         audits = []
         data["tracks"] = [_track_dict(item) for item in song.external_tracks]
+        data["clips"] = [_clip_dict(clip) for clip in song.clips]
         data["evidence"] = [_evidence_dict(item) for item in song.evidence]
         data["charts"] = [
             _chart_dict(item)
@@ -372,6 +414,38 @@ class ChartImportRequest(BaseModel):
     genres: list[str] = Field(default_factory=lambda: ["pop"])
     refresh: bool = False
     retry_missing: bool = True
+
+
+class GameSetupRequest(BaseModel):
+    databases: list[str] = Field(default_factory=list)
+    year_from: int = Field(default=1960, ge=1850, le=2100)
+    year_to: int = Field(default=2026, ge=1850, le=2100)
+    # One range per database: {"billboard": {"from": 1959, "to": 2026}, ...}
+    database_years: dict[str, dict[str, int]] = Field(default_factory=dict)
+    scopes: list[Literal["hu", "intl"]] = Field(default_factory=lambda: ["hu", "intl"])
+    charts: list[dict[str, Any]] = Field(default_factory=list)
+    chart_years: dict[str, list[int]] = Field(default_factory=dict)
+    chart_year_ranges: dict[str, dict[str, int]] = Field(default_factory=dict)
+    rounds: int = Field(default=game.DEFAULT_ROUNDS, ge=1, le=game.MAX_ROUNDS)
+    seed_mode: Literal["random", "year"] = "random"
+    seed_year: int | None = Field(default=None, ge=1850, le=2100)
+    rand_period: Literal["floor", "same_year", "random", "random_percentile"] = "random"
+    rand_start: Literal["floor", "period"] = "floor"
+
+
+class GameGuessRequest(BaseModel):
+    # The date shown was the lower year: "newer" means the song came after it.
+    # A seeded anchor (the starting song's year is shown): "newer" means after
+    # that year. Both are the same question for the player.
+    side: Literal["newer", "older"]
+    year: int | None = Field(default=None, ge=1850, le=2100)
+    guess_year: int | None = Field(default=None, ge=1850, le=2100)
+    guess_month: int | None = Field(default=None, ge=1, le=12)
+    guess_day: int | None = Field(default=None, ge=1, le=31)
+
+
+class GameYearRequest(BaseModel):
+    year: int = Field(ge=1850, le=2100)
 
 
 class LocalImportRequest(BaseModel):
@@ -934,6 +1008,181 @@ def create_app() -> FastAPI:
                 database=global_store.current_database_label(),
             )
 
+    # -- party game ---------------------------------------------------------
+
+    def _game_config(body: GameSetupRequest) -> dict[str, Any]:
+        if not body.databases:
+            raise HTTPException(status_code=400, detail="Select at least one database")
+        known = {item["name"] for item in game.available_databases()}
+        unknown = [name for name in body.databases if name not in known]
+        if unknown:
+            raise HTTPException(
+                status_code=400, detail=f"Unknown or empty database: {', '.join(unknown)}"
+            )
+        if body.year_from > body.year_to:
+            raise HTTPException(status_code=400, detail="year_from must be <= year_to")
+        if body.seed_mode == "year" and body.seed_year is None:
+            raise HTTPException(status_code=400, detail="Choose a seed year")
+        database_years = {}
+        for name in dict.fromkeys(body.databases):
+            value = body.database_years.get(name) or {}
+            start = int(value.get("from", body.year_from))
+            end = int(value.get("to", body.year_to))
+            if start > end:
+                raise HTTPException(
+                    status_code=400, detail=f"Database {name}: 'from' year is after 'to' year"
+                )
+            database_years[name] = {"from": start, "to": end}
+        return {
+            "databases": list(dict.fromkeys(body.databases)),
+            "years": {"from": body.year_from, "to": body.year_to},
+            "database_years": database_years,
+            "scopes": body.scopes or ["hu", "intl"],
+            "charts": body.charts,
+            "chart_years": body.chart_years,
+            "chart_year_ranges": body.chart_year_ranges,
+            "rounds": body.rounds,
+            "seed_mode": body.seed_mode,
+            "seed_year": body.seed_year,
+            "rand_period": body.rand_period,
+            "rand_start": body.rand_start,
+        }
+
+    @app.get("/api/game/meta")
+    def game_meta() -> dict[str, Any]:
+        items = game.available_databases()
+        with session_scope() as session:
+            genres = _genres_payload(session)
+        # Labels for every chart source found in the catalogs.
+        labels = {}
+        for item in items:
+            for source in item.get("overview", {}).get("sources", []):
+                meta = charts.SOURCE_META.get(source["source"], {})
+                labels[source["source"]] = {
+                    "label_en": meta.get("label_en", source["source"]),
+                    "label_hu": meta.get("label_hu", source["source"]),
+                    "ranked_only": source["source"] in game.NO_RANK_SOURCES,
+                }
+        return {
+            "databases": items,
+            "scopes": [
+                {"value": "hu", "label_en": "Hungarian", "label_hu": "Magyar"},
+                {"value": "intl", "label_en": "International", "label_hu": "Nemzetközi"},
+            ],
+            "genres": genres,
+            "source_labels": labels,
+            "defaults": {
+                "year_from": 1960,
+                "year_to": 2026,
+                "rounds": game.DEFAULT_ROUNDS,
+            },
+        }
+
+    @app.post("/api/game/setup")
+    def game_setup_preview(
+        body: GameSetupRequest, all_playable: bool = False
+    ) -> dict[str, Any]:
+        config = _game_config(body)
+        with _STATE_LOCK:
+            return game.pool_preview(config, all_playable=all_playable)
+
+    @app.post("/api/game/sessions")
+    def game_create(body: GameSetupRequest) -> dict[str, Any]:
+        config = _game_config(body)
+        with _STATE_LOCK:
+            try:
+                return game.create_session(
+                    config, seed_mode=body.seed_mode, seed_year=body.seed_year
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/game/sessions")
+    def game_sessions(limit: int = Query(default=10, ge=1, le=50)) -> dict[str, Any]:
+        return {"items": game.list_sessions(limit)}
+
+    @app.get("/api/game/sessions/{session_id}")
+    def game_session(session_id: str) -> dict[str, Any]:
+        try:
+            return game.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/game/sessions/{session_id}/round")
+    def game_next_round(session_id: str) -> dict[str, Any]:
+        with _STATE_LOCK:
+            try:
+                return game.next_round(session_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/game/sessions/{session_id}/guess")
+    def game_guess(session_id: str, body: GameGuessRequest) -> dict[str, Any]:
+        try:
+            if body.year is not None:
+                return game.guess_year(session_id)
+            return game.guess_newer_older(
+                session_id,
+                body.side,
+                guess_year_value=body.guess_year,
+                guess_month=body.guess_month,
+                guess_day=body.guess_day,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/game/sessions/{session_id}/guess-year")
+    def game_guess_year(session_id: str, body: GameYearRequest) -> dict[str, Any]:
+        try:
+            return game.guess_year(session_id, body.year)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/game/sessions/{session_id}/reveal")
+    def game_reveal(session_id: str) -> dict[str, Any]:
+        try:
+            return game.reveal(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/game/sessions/{session_id}/finish")
+    def game_finish(session_id: str) -> dict[str, Any]:
+        try:
+            return game.finish(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/game/sessions/{session_id}/replay")
+    def game_replay(session_id: str) -> dict[str, Any]:
+        with _STATE_LOCK:
+            try:
+                return game.replay(session_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/game/preview/{token}")
+    def game_preview(token: str) -> dict[str, Any]:
+        with Collector() as collector:
+            try:
+                result = game.token_preview(token, collector)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except ProviderError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"token": token, **result}
+
     # -- export -------------------------------------------------------------
 
     @app.get("/api/export.csv")
@@ -962,6 +1211,14 @@ def create_app() -> FastAPI:
     @app.get("/favicon.ico")
     def favicon() -> Response:
         return Response(status_code=204)
+
+    play_dir = WEB_DIR / "play"
+    if play_dir.is_dir():
+        app.mount("/play/assets", StaticFiles(directory=play_dir / "assets"), name="play-assets")
+
+        @app.get("/play")
+        def play_index() -> FileResponse:
+            return FileResponse(play_dir / "index.html", media_type="text/html; charset=utf-8")
 
     return app
 
