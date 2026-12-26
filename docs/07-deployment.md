@@ -10,7 +10,7 @@ everything to another machine.
 | Piece | Where | Notes |
 | --- | --- | --- |
 | **Application code** | this repository (`gume/SlagerSor`) | Python package `slagersor`, console (`/`), party game (`/play`), collector CLI. |
-| **Catalog data** | separate repository (`gume/SlagerSor-data`, see §4) | SQLite databases, the global song cache and (optionally) preview clips. Never committed to the code repo (`data/` is git-ignored). |
+| **Catalog data** | separate **private** repository [`gume/SlagerSor-data`](https://github.com/gume/SlagerSor-data) (see §4) | SQLite databases, the global song cache and (optionally) preview clips. Never committed to the code repo (`data/` is git-ignored). |
 | **Reverse proxy** | nginx / Caddy / Traefik on the server | TLS, the domain name, and forwarding to `slagersor-web` on `127.0.0.1:8765`. |
 | **Application process** | `slagersor-web` (uvicorn) | Systemd service or container; only listens on localhost. |
 
@@ -101,6 +101,8 @@ include the prefix.
 ## 4. The data repository
 
 The databases are versioned separately and pulled on the server:
+<https://github.com/gume/SlagerSor-data> (private; clone over SSH with an account that
+has access, e.g. deploy keys).
 
 ```
 gume/SlagerSor-data
@@ -140,7 +142,7 @@ updated SQLite files, so the server only needs `git pull`.
 2. On the new machine:
    ```bash
    git clone git@github.com:gume/SlagerSor.git /srv/slagersor
-   git clone <data repo> /srv/slagersor/data
+   git clone git@github.com:gume/SlagerSor-data.git /srv/slagersor/data
    cd /srv/slagersor && python3 -m venv .venv && .venv/bin/pip install -e ./backend
    cp /path/to/.env .env        # then adjust paths inside it
    .venv/bin/slagersor-collect db list      # registration sanity check
