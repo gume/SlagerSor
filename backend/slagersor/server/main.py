@@ -245,6 +245,13 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
         "preview_url": track.preview_url if track else None,
         "preview_ok": track.preview_ok if track else None,
         "has_preview": bool(track and track.preview_url) or _has_clip(song),
+        # Playable audio for the console player: a Deezer preview URL, or the
+        # server-side preview clip when there is no Deezer track at all.
+        "stream_url": (
+            track.preview_url
+            if track and track.preview_url
+            else (f"/api/songs/{song.id}/clip" if _has_clip(song) else None)
+        ),
         "deezer_url": (
             f"https://www.deezer.com/track/{track.external_id}"
             if track and track.provider == "deezer"
@@ -498,6 +505,12 @@ class IdentifyRequest(BaseModel):
 
 class EvidenceDecision(BaseModel):
     status: Literal["active", "dismissed"]
+
+
+class SecondSourceRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=64)
+    url: str | None = Field(default=None, max_length=500)
+    detail: str | None = Field(default=None, max_length=2000)
 
 
 class LocalImportRequest(BaseModel):
@@ -1392,7 +1405,9 @@ def create_app() -> FastAPI:
             if clip is not None:
                 clip.status = "ready"
                 clip.video_id = result.video.video_id
-                clip.video_title = result.video.title
+                video_title = str(result.video.title or "").strip()
+                if video_title and not video_title.startswith("http"):
+                    clip.video_title = video_title
                 clip.start_s = result.start_s
                 clip.length_s = result.length_s
                 clip.path = result.path
@@ -1446,6 +1461,36 @@ def create_app() -> FastAPI:
             session.expire_all()
             result["song"] = _song_detail(session, song_id)
         return result
+
+    @app.post("/api/songs/{song_id}/second-source")
+    def add_second_source(song_id: int, body: SecondSourceRequest) -> dict[str, Any]:
+        """Document a reviewer-cited second source on a song (no year change)."""
+        with session_scope() as session:
+            song = _get_song_or_404(session, song_id)
+            stamp = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
+            service.upsert_evidence(
+                session,
+                song_id,
+                source=f"second:{body.source.strip()}"[:32],
+                external_id=f"second-{stamp}",
+                source_url=body.url or None,
+                proposed_year=song.year,
+                proposed_date=song.year_date,
+                detail=(
+                    f"Second source ({body.source.strip()}) cited by the reviewer"
+                    + (f": {body.detail.strip()}" if body.detail and body.detail.strip() else "")
+                ),
+            )
+            service.add_audit(
+                session,
+                actor="web",
+                action="second_source",
+                song_id=song_id,
+                note=f"Second source {body.source.strip()} {body.url or ''}".strip(),
+            )
+            session.expire_all()
+            session.flush()
+            return _song_detail(session, song_id)
 
     @app.patch("/api/evidence/{evidence_id}")
     def evidence_decision(evidence_id: int, body: EvidenceDecision) -> dict[str, Any]:

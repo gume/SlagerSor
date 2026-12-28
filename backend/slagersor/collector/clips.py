@@ -116,6 +116,33 @@ def tools_available() -> dict[str, bool]:
     }
 
 
+def download_env() -> dict[str, str] | None:
+    """Environment for yt-dlp.
+
+    YouTube signs its media URLs with a JavaScript challenge; yt-dlp needs a
+    JavaScript runtime (Node/Deno/Bun) even for a single video. Services such as
+    systemd start with a minimal PATH, so add the usual install locations of the
+    runtimes to PATH (and keep the caller's environment otherwise).
+    """
+    import os
+
+    env = dict(os.environ)
+    extra = [os.path.expanduser("~/.nvm/versions/node"), "/usr/local/bin", "/usr/bin"]
+    node_dirs = []
+    for base in extra:
+        if base.endswith("versions/node") and os.path.isdir(base):
+            node_dirs.extend(os.path.join(base, name, "bin") for name in sorted(os.listdir(base)))
+        else:
+            node_dirs.append(base)
+    path = env.get("PATH", "")
+    parts = path.split(os.pathsep) if path else []
+    for directory in reversed(node_dirs):
+        if directory not in parts and os.path.isdir(directory):
+            parts.insert(0, directory)
+    env["PATH"] = os.pathsep.join(parts)
+    return env
+
+
 def _run(command: list[str], *, timeout: float = 900) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
@@ -125,6 +152,7 @@ def _run(command: list[str], *, timeout: float = 900) -> subprocess.CompletedPro
             text=True,
             timeout=timeout,
             check=False,
+            env=download_env(),
         )
     except subprocess.TimeoutExpired as exc:  # pragma: no cover - slow external
         raise ClipError(f"Command timed out: {command[0]}") from exc
@@ -251,7 +279,12 @@ def pick_video(
 
 
 def download_audio(video: YouTubeCandidate, directory: Path) -> Path:
-    """Download the best audio stream of a video into ``directory``."""
+    """Download the best audio stream of a video into ``directory``.
+
+    A failed first attempt (expired signature / "page needs to be reloaded") is
+    retried once after a short pause, which is often enough after the player
+    cache refreshes.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     template = str(directory / "%(id)s.%(ext)s")
     command = [
@@ -264,10 +297,25 @@ def download_audio(video: YouTubeCandidate, directory: Path) -> Path:
         template,
         f"https://www.youtube.com/watch?v={video.video_id}",
     ]
-    result = _run(command, timeout=900)
-    if result.returncode != 0:
+    last_error = ""
+    for attempt in range(2):
+        result = _run(command, timeout=900)
+        if result.returncode == 0:
+            break
         lines = [line for line in (result.stderr or "").strip().splitlines() if line.strip()]
-        raise ClipError(f"YouTube download failed: {lines[-1] if lines else 'unknown error'}")
+        last_error = lines[-1] if lines else "unknown error"
+        if attempt == 0:
+            import time
+
+            time.sleep(2)
+    if result.returncode != 0:
+        hint = ""
+        if "403" in last_error or "needs to be reloaded" in last_error:
+            hint = (
+                " — YouTube refused the media URL; yt-dlp needs a JavaScript runtime "
+                "(node/deno) on the server's PATH, and the video's player cache may be stale."
+            )
+        raise ClipError(f"YouTube download failed: {last_error}{hint}")
     downloaded = sorted(directory.glob(f"{video.video_id}.*"), key=lambda path: path.stat().st_size)
     audio = [path for path in downloaded if path.suffix.lower() not in {".part", ".json", ".ytdl"}]
     if not audio:

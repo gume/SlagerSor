@@ -199,7 +199,9 @@ def identify(
             row.discogs_url = result["discogs"].get("release_url")
         if chosen:
             row.video_id = str(chosen.get("video_id") or "") or row.video_id
-            row.video_title = chosen.get("title") or row.video_title
+            chosen_title = str(chosen.get("title") or "").strip()
+            if chosen_title and not chosen_title.startswith("http"):
+                row.video_title = chosen_title
             if row.status in ("pending", "error", "candidate", None) or not row.status:
                 row.status = "candidate"
         verdict = result.get("llm") or {}

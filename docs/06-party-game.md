@@ -210,10 +210,19 @@ console's song dialog has the "Preview clip" section; a ready clip makes the son
 playable (Deezer missing) and the game serves it through
 `GET /api/game/preview/{token}/clip`.
 
+A **ready clip counts as playable audio**: song items expose `stream_url`
+(`/api/songs/{id}/clip`) while `preview_url` stays empty (there is no Deezer track), and the
+console player plays the clip without trying to refresh a Deezer link. An identified but
+not yet built clip is shown as a `candidate` badge (not playable). YouTube video titles
+are stored as the video's own title (never the URL).
+
 Tools: `ffmpeg`/`ffprobe` (system) and `yt-dlp` (system binary or
 `pip install 'slagersor[clips]'`). YouTube downloads are volatile (player changes,
-SABR-only streams) and need a JavaScript runtime for yt-dlp; failures are reported per
-song. Downloading copyrighted audio for public streaming needs a legal review — see
+SABR-only streams) and need a **JavaScript runtime** (node/deno/bun) for yt-dlp; the clip
+builder adds the usual node install locations to `PATH` and retries once, so a service
+started without a login shell (systemd) still works. When YouTube refuses the media URL
+(“HTTP 403” / “the page needs to be reloaded”) the error message now says so; retrying
+later usually helps. Failures are reported per song. Downloading copyrighted audio for public streaming needs a legal review — see
 [03-song-collection.md §12](03-song-collection.md#12-legal-and-ethical-notes).
 
 ## 7. Planned: Discogs / YouTube / LLM verification pipeline (concept)
@@ -297,6 +306,14 @@ chart row ─ Discogs release ─ YouTube video(s) ─ LLM check ─ excerpt ─
   heuristic. Instrumental songs keep the calm-section rule.
 - The clip is served as `audio/mp4` through the opaque game token; the file never
   leaves the server except to the player's browser.
+
+### 7.5b Second source without Deezer/MusicBrainz
+
+When neither Deezer nor MusicBrainz has the song, any reviewer-cited source can verify
+the year: the console's manual override stores the source name (`second:<name>`), its
+URL and a note, and `POST /api/songs/{id}/second-source` adds the same evidence row
+without changing the year (for documenting a source next to a manual decision). Only a
+manual override (`year_locked`) makes the year playable.
 
 ### 7.6 Operator flow (planned UI)
 

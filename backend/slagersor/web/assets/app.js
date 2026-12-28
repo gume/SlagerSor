@@ -180,6 +180,16 @@
       chartNone: 'none',
       chartsSection: 'Chart entries',
       clipSection: 'Preview clip (YouTube fallback)',
+      clipCandidate: 'clip?',
+      clipCandidateHint:
+        'A video is identified but no clip is built yet — press “Download preview clip” to download and cut it.',
+      secondSourceTitle: 'Second source',
+      secondSourceHint2:
+        'Source the year from any reference (Wikipedia, Discogs, label discography, book…). It is stored as an auditable evidence row and only a manual override can make the year playable.',
+      secondSourceAdd: 'Add second source',
+      secondSourceSaved: 'Second source saved',
+      openGame: 'Open the game',
+
       identify: 'Identify (Discogs → YouTube → LLM)',
       identifyRunning: 'Identifying… (Discogs, YouTube, LLM)',
       identifyDone: 'Identification ready',
@@ -528,6 +538,16 @@
       chartNone: 'nincs',
       chartsSection: 'Slágerlista-bejegyzések',
       clipSection: 'Előzetes klip (YouTube tartalék)',
+      clipCandidate: 'klip?',
+      clipCandidateHint:
+        'A videó azonosítva van, de a klip még nincs legyártva – nyomd meg az „Előzetes klip letöltése” gombot.',
+      secondSourceTitle: 'Második forrás',
+      secondSourceHint2:
+        'Az évet bármilyen forrásból igazolhatod (Wikipédia, Discogs, kiadói diszkográfia, könyv…). Ellenőrizhető bizonyíték-sorként tároljuk; csak a kézi felülírás teheti lejátszhatóvá az évet.',
+      secondSourceAdd: 'Második forrás hozzáadása',
+      secondSourceSaved: 'Második forrás elmentve',
+      openGame: 'Játék megnyitása',
+
       identify: 'Azonosítás (Discogs → YouTube → LLM)',
       identifyRunning: 'Azonosítás… (Discogs, YouTube, LLM)',
       identifyDone: 'Az azonosítás kész',
@@ -1043,7 +1063,8 @@
   }
 
   function canPlay(song) {
-    return Boolean(song && song.preview_url) && song.has_preview !== false;
+    if (!song) return false;
+    return Boolean(song.preview_url || song.stream_url) && song.has_preview !== false;
   }
 
   // ---------------------------------------------------------------------
@@ -2011,7 +2032,9 @@
                 song.clip && song.clip.status === 'ready'
                   ? `<span class="badge ok" title="${esc(song.clip.video_title || '')}">${esc(t('clipSource'))}</span>`
                   : song.clip && song.clip.status === 'error'
-                  ? `<span class="badge danger" title="${esc(song.clip.error || '')}">${esc(t('clipSource'))}</span>`
+                  ? `<span class="badge danger" title="${esc(song.clip.error || '')}">${esc(t('clipSource'))} ✕</span>`
+                  : song.clip && song.clip.status === 'candidate'
+                  ? `<span class="badge info" title="${esc(song.clip.video_title || '')}">${esc(t('clipCandidate'))}</span>`
                   : ''
               }
             </td>
@@ -2415,7 +2438,8 @@
       id: song.id,
       title: song.title,
       artist: song.artist,
-      preview_url: song.preview_url,
+      preview_url: song.preview_url || song.stream_url,
+      is_clip: Boolean(!song.preview_url && song.stream_url),
       deezer_url:
         song.deezer_url ||
         (song.deezer_id ? `https://www.deezer.com/track/${song.deezer_id}` : null),
@@ -2432,7 +2456,7 @@
     } else {
       link.hidden = true;
     }
-    audio.src = song.preview_url;
+    audio.src = song.preview_url || song.stream_url;
     try {
       audio.currentTime = 0;
     } catch {
@@ -2463,6 +2487,11 @@
   }
 
   async function refreshPreviewForSong(songId, { silent = false } = {}) {
+    const current = state.songs.find((song) => song.id === songId);
+    if (current && current.stream_url && !current.preview_url) {
+      if (!silent) toast(t('clipAudition'), 'ok');
+      return { preview_url: current.stream_url };
+    }
     try {
       const result = await postJson(`/api/songs/${songId}/refresh-preview`, {});
       applyPreviewUpdate(songId, result.preview_url);
@@ -2508,6 +2537,11 @@
     updatePlayerToggle();
     syncPlayButtons();
     if (!ps || !audio || !audio.getAttribute('src')) return;
+    if (ps.is_clip) {
+      // The server-side clip is already stored; nothing to refresh.
+      toast(t('playError'), 'error');
+      return;
+    }
     if (state.previewRefreshInFlight === ps.id) return;
     if (state.previewAutoRetryFor === ps.id) {
       toast(t('playError'), 'error');
@@ -2921,6 +2955,13 @@
         }
         <div id="clip-status" class="hint"></div>
         <div id="clip-candidates" class="clip-candidates"></div>
+        ${
+          d.clip && d.clip.status === 'candidate'
+            ? `<p class="hint warn">${esc(t('clipCandidateHint'))}</p>`
+            : d.clip && d.clip.status === 'error'
+            ? `<p class="hint warn">${esc(t('clipFailed', { error: d.clip.error || '' }))}</p>`
+            : ''
+        }
         <div class="modal-actions">
           ${d.clip && d.clip.url ? `<a class="btn" href="${esc(d.clip.url)}" target="_blank" rel="noopener">▶ ${esc(t('clipAudition'))}</a>` : ''}
           ${d.clip && d.clip.video_url ? `<a class="btn ghost" href="${esc(d.clip.video_url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ''}
@@ -2930,6 +2971,36 @@
           ${d.clip ? `<button type="button" class="btn ghost" id="clip-delete-btn">${esc(t('clipDelete'))}</button>` : ''}
         </div>
         <p class="hint">${esc(t('clipLegal'))}</p>
+      </section>
+
+      <section class="modal-section" id="second-source-section">
+        <h3>${esc(t('secondSourceTitle'))}</h3>
+        <p class="hint">${esc(t('secondSourceHint2'))}</p>
+        <div class="modal-grid">
+          <label class="field">
+            <span>${esc(t('sourceLabel'))}</span>
+            <input type="text" id="ss-name" maxlength="64" list="second-source-options2" placeholder="${esc(
+              t('sourcePlaceholder')
+            )}">
+          </label>
+          <datalist id="second-source-options2">
+            ${SECOND_SOURCES.map((name) => `<option value="${esc(name)}"></option>`).join('')}
+          </datalist>
+          <label class="field full">
+            <span>${esc(t('sourceUrlLabel'))}</span>
+            <input type="url" id="ss-url" placeholder="https://…">
+          </label>
+          <label class="field full">
+            <span>${esc(t('sourceDetailLabel'))}</span>
+            <input type="text" id="ss-detail" maxlength="2000" placeholder="${esc(
+              t('sourceDetailPlaceholder')
+            )}">
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="ss-save">${esc(t('secondSourceAdd'))}</button>
+          <a class="btn ghost" href="/play" target="_blank" rel="noopener">${esc(t('openGame'))}</a>
+        </div>
       </section>
 
       <section class="modal-section">
@@ -3135,6 +3206,29 @@
         }
       });
     }
+
+    $('#ss-save')?.addEventListener('click', async () => {
+      const d = state.detail;
+      if (!d) return;
+      const name = $('#ss-name').value.trim();
+      const url = $('#ss-url').value.trim();
+      if (!name) {
+        toast(t('chooseStatus'), 'error');
+        return;
+      }
+      try {
+        state.detail = await postJson(`/api/songs/${d.id}/second-source`, {
+          source: name,
+          url: url || null,
+          detail: $('#ss-detail').value.trim() || null,
+        });
+        if (state.modalOpen) renderModal();
+        await loadSongs();
+        toast(t('secondSourceSaved'), 'ok');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
 
     const identifyBtn = $('#identify-btn');
     if (identifyBtn) {

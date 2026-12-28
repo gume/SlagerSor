@@ -439,7 +439,7 @@ def _source_breakdown(songs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _overview(songs: list[dict[str, Any]]) -> dict[str, Any]:
-    playable = [song for song in songs if _playable(song)]
+    playable = [song for song in songs if _playable(song) and song.get("year") is not None]
     years = sorted(int(song["year"]) for song in songs if song.get("year") is not None)
     playable_years = sorted(int(song["year"]) for song in playable)
     streams = sum(
