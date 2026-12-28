@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -90,7 +91,7 @@ def _clip_dict(clip: SongClip) -> dict[str, Any]:
         "llm_confidence": clip.llm_confidence,
         "requested_at": _iso(clip.requested_at),
         "finished_at": _iso(clip.finished_at),
-        "url": f"/api/songs/{clip.song_id}/clip" if downloadable else None,
+        "url": f"/api/clips/{clip.song_id}" if downloadable else None,
     }
 
 
@@ -197,6 +198,65 @@ def _song_with_chart_placement(song: Song, chart_year: int) -> dict[str, Any]:
     return data
 
 
+def _audio_file_response(
+    path: Path,
+    range_header: str | None,
+    *,
+    download: bool = False,
+    song_id: int | None = None,
+) -> Response:
+    """Serve a stored clip with correct content type and byte ranges.
+
+    A plain "give me the file" request (no Range header, or ``bytes=0-``) is
+    answered with the whole file (200), which every player accepts; only a real
+    sub-range gets a 206 answer.
+    """
+    size = path.stat().st_size
+    media_type = "audio/mp4"
+    headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
+    if download and song_id is not None:
+        headers["Content-Disposition"] = f'attachment; filename="slagersor-{song_id}.m4a"'
+    stripped_range = (range_header or "").strip()
+    # "bytes=0-" (or "bytes=-") means "the whole file": answer 200, not 206.
+    match = None if stripped_range in ("bytes=0-", "bytes=-", "bytes=") else (
+        re.match(r"^bytes=(\d*)-(\d*)$", stripped_range) if stripped_range else None
+    )
+    if match and (match.group(1) or match.group(2)):
+        start = int(match.group(1) or 0)
+        end_group = match.group(2)
+        end = int(end_group) if end_group else size - 1
+        end = min(end, size - 1)
+        if start > end or start >= size:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+        length = end - start + 1
+        return StreamingResponse(
+            _read_file_chunk(path, start, length),
+            status_code=206,
+            media_type=media_type,
+            headers={
+                **headers,
+                "Content-Range": f"bytes {start}-{end}/{size}",
+                "Content-Length": str(length),
+            },
+        )
+    return FileResponse(
+        path, media_type=media_type, headers={**headers, "Content-Length": str(size)}
+    )
+
+
+def _read_file_chunk(path: Path, start: int, length: int):
+    chunk_size = 64 * 1024
+    with path.open("rb") as handle:
+        handle.seek(start)
+        remaining = length
+        while remaining > 0:
+            chunk = handle.read(min(chunk_size, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
 def _has_clip(song: Song) -> bool:
     return _preferred_clip(song) is not None
 
@@ -250,7 +310,7 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
         "stream_url": (
             track.preview_url
             if track and track.preview_url
-            else (f"/api/songs/{song.id}/clip" if _has_clip(song) else None)
+            else (f"/api/clips/{song.id}" if _has_clip(song) else None)
         ),
         "deezer_url": (
             f"https://www.deezer.com/track/{track.external_id}"
@@ -1314,13 +1374,6 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"token": token, **result}
 
-    @app.get("/api/game/preview/{token}/clip")
-    def game_preview_clip(token: str) -> Response:
-        try:
-            path = game.clip_audio_path(token)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return FileResponse(path, media_type="audio/mp4")
 
     # -- preview clips (YouTube fallback) ----------------------------------
 
@@ -1520,8 +1573,16 @@ def create_app() -> FastAPI:
                 "song": _song_detail(session, evidence.song_id) if song is not None else None,
             }
 
-    @app.get("/api/songs/{song_id}/clip")
-    def clip_stream(song_id: int, download: bool = False) -> Response:
+    @app.get("/api/game/preview/{token}/clip")
+    def game_preview_clip(token: str, request: Request) -> Response:
+        try:
+            path = game.clip_audio_path(token)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _audio_file_response(path, request.headers.get("range"))
+
+    @app.get("/api/clips/{song_id}")
+    def clip_stream(song_id: int, request: Request, download: bool = False) -> Response:
         with session_scope() as session:
             song = _get_song_or_404(session, song_id)
             clip = _preferred_clip(song)
@@ -1531,11 +1592,9 @@ def create_app() -> FastAPI:
             title, artist = song.title, song.artist
         if not path.exists():
             raise HTTPException(status_code=404, detail="Clip file is missing")
-        media_type = "audio/mp4"
-        headers = {"Cache-Control": "private, max-age=3600"}
-        if download:
-            headers["Content-Disposition"] = f'attachment; filename="slagersor-{song_id}.m4a"'
-        return FileResponse(path, media_type=media_type, headers=headers)
+        return _audio_file_response(
+            path, request.headers.get("range"), download=download, song_id=song_id
+        )
 
     @app.delete("/api/songs/{song_id}/clip")
     def clip_delete(song_id: int) -> dict[str, Any]:

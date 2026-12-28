@@ -166,9 +166,9 @@ def test_clip_upload_api_search_build_and_stream(client, db_env, monkeypatch, tm
     assert built.status_code == 200, built.text
     payload = built.json()
     assert payload["status"] == "ready"
-    assert payload["url"] == f"/api/songs/{song_id}/clip"
+    assert payload["url"] == f"/api/clips/{song_id}"
 
-    streamed = client.get(f"/api/songs/{song_id}/clip")
+    streamed = client.get(f"/api/clips/{song_id}")
     assert streamed.status_code == 200
     assert len(streamed.content) == 4096
     detail = client.get(f"/api/songs/{song_id}").json()
@@ -194,4 +194,4 @@ def test_clip_upload_api_search_build_and_stream(client, db_env, monkeypatch, tm
 
     deleted = client.delete(f"/api/songs/{song_id}/clip")
     assert deleted.status_code == 200
-    assert client.get(f"/api/songs/{song_id}/clip").status_code == 404
+    assert client.get(f"/api/clips/{song_id}").status_code == 404

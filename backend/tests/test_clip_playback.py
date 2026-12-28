@@ -49,7 +49,7 @@ def test_ready_clip_makes_the_song_playable_without_deezer(client, db_env, tmp_p
     detail = client.get(f"/api/songs/{song_id}").json()
     assert detail["preview_url"] is None  # no Deezer track
     assert detail["has_preview"] is True
-    assert detail["stream_url"] == f"/api/songs/{song_id}/clip"
+    assert detail["stream_url"] == f"/api/clips/{song_id}"
     assert detail["clip"]["status"] == "ready"
     streamed = client.get(detail["stream_url"])
     assert streamed.status_code == 200 and len(streamed.content) == 4096

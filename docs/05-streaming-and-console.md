@@ -139,7 +139,8 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
   "Repair in background" queues a `deezer_gaps` job that re-runs the staged Deezer
   search and writes found tracks into the catalog (doc 06 §4.1).
 - **Song dialog – preview clip section:** for songs without a Deezer preview the
-  dialog offers "Find video" (`POST /api/songs/{id}/clip/search`, scored YouTube
+  dialog offers "Identify (Discogs → YouTube → LLM)", "Find video"
+  (`POST /api/songs/{id}/clip/search`, scored YouTube
   candidates), "Download preview clip" (`POST /api/songs/{id}/clip`, downloads and cuts
   a ~30 s excerpt into `data/clips/`), an audition link, the YouTube link and "Delete
   clip". A ready clip makes the song playable (doc 06 §6).
@@ -197,7 +198,7 @@ failure on `refresh-preview`.
 | GET | `/clips/tools` | Availability of `ffmpeg`, `ffprobe` and `yt-dlp`. |
 | POST | `/songs/{id}/clip/search` | YouTube candidates for the song (score, channel, duration, URL). 502 when the search fails. |
 | POST | `/songs/{id}/clip` | `{video_url?, start_s?, instrumental?}`: download, analyse and cut the ~30 s clip (synchronous, ~30 s); stores a `song_clips` row; 502 with a readable error. |
-| GET | `/songs/{id}/clip` | The stored clip as `audio/mp4` (`?download=1` adds an attachment name); 404 when there is none. |
+| GET | `/clips/{id}` | The stored clip as `audio/mp4` (whole file for no/`bytes=0-` range, 206 for real sub-ranges; `?download=1` adds an attachment name); 404 when there is none. |
 | DELETE | `/songs/{id}/clip` | Remove the clip row and file. |
 | POST | `/game/deezer-gaps/scan` | Count songs of a catalog without a Deezer track (`{database?}` defaults to the active one). |
 | POST | `/game/deezer-gaps/repair` | Retry the staged Deezer search; `{database?, limit?}` — with `limit` synchronous, otherwise a `deezer_gaps` job. The party game's own endpoints are listed in [06-party-game.md §4](06-party-game.md#4-http-api-prefix-apigame). |

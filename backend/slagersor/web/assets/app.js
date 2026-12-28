@@ -1059,6 +1059,9 @@
     if (!song.has_preview && !song.preview_url) {
       return { cls: '', label: t('previewMissing'), title: t('noPreview') };
     }
+    if (song.clip && song.clip.status === 'ready' && !song.preview_url) {
+      return { cls: 'ok', label: t('clipSource'), title: song.clip.video_title || t('clipAudition') };
+    }
     if (song.preview_ok === false) {
       return { cls: 'bad', label: t('previewBad'), title: t('previewBad') };
     }
@@ -2388,6 +2391,22 @@
     toast(t('playError'), 'error');
   }
 
+  // One place that starts playback: a finished clip restarts, a loaded one
+  // resumes. Re-assigning the same src is avoided: browsers may drop the
+  // ready state and silently refuse to play.
+  function requestPlay() {
+    const audio = state.audio;
+    if (!audio || !state.playerSong) return;
+    try {
+      if (audio.ended) audio.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+    if (audio.readyState === 0) audio.load();
+    const promise = audio.play();
+    if (promise && promise.catch) promise.catch(handlePlayRejection);
+  }
+
   function updatePlayerToggle() {
     const btn = $('#player-toggle');
     if (!btn || !state.audio) return;
@@ -2436,7 +2455,7 @@
     state.previewAutoRetryFor = null;
     state.previewRefreshInFlight = null;
     if (state.playerSong && state.playerSong.id === song.id) {
-      if (audio.paused) audio.play().catch(handlePlayRejection);
+      if (audio.paused) requestPlay();
       else audio.pause();
       return;
     }
@@ -2472,7 +2491,7 @@
     if (seek) seek.value = '0';
     const time = $('#player-time');
     if (time) time.textContent = '0:00 / 0:30';
-    audio.play().catch(handlePlayRejection);
+    requestPlay();
     updatePlayerToggle();
     syncPlayButtons();
   }
@@ -2551,10 +2570,10 @@
         toast(t('clipPlayError'), 'error');
       } else {
         ps.clipRetried = true;
-        ps.preview_url = `/api/songs/${ps.id}/clip`;
+        ps.preview_url = `/api/clips/${ps.id}`;
         audio.src = ps.preview_url;
         audio.load();
-        audio.play().catch(() => toast(t('clipPlayError'), 'error'));
+        requestPlay();
       }
       if (state.editingId === ps.id && state.modalOpen) {
         api(`/api/songs/${ps.id}`)
@@ -2590,7 +2609,7 @@
     } catch {
       /* ignore */
     }
-    audio.play().catch(handlePlayRejection);
+    requestPlay();
   }
 
   function syncPlayButtons() {
@@ -3453,7 +3472,7 @@
       if (state.audio.paused) {
         state.previewAutoRetryFor = null;
         state.previewRefreshInFlight = null;
-        state.audio.play().catch(handlePlayRejection);
+        requestPlay();
       } else {
         state.audio.pause();
       }

@@ -205,13 +205,14 @@ speech model is assumed, the excerpt may occasionally need manual correction lat
 API: `GET /api/clips/tools` (tool availability), `POST /api/songs/{id}/clip/search`
 (candidate videos with scores), `POST /api/songs/{id}/clip`
 (`{video_url?, start_s?, instrumental?}`, synchronous, ~30 s), `GET
-/api/songs/{id}/clip` (audio; `?download=1`), `DELETE /api/songs/{id}/clip`. The
+/api/clips/{id}` (audio, whole-file 200 / real sub-range 206; `?download=1`),
+`DELETE /api/songs/{id}/clip`. The
 console's song dialog has the "Preview clip" section; a ready clip makes the song
 playable (Deezer missing) and the game serves it through
 `GET /api/game/preview/{token}/clip`.
 
 A **ready clip counts as playable audio**: song items expose `stream_url`
-(`/api/songs/{id}/clip`) while `preview_url` stays empty (there is no Deezer track), and the
+(`/api/clips/{id}`) while `preview_url` stays empty (there is no Deezer track), and the
 console player plays the clip without trying to refresh a Deezer link. An identified but
 not yet built clip is shown as a `candidate` badge (not playable). YouTube video titles
 are stored as the video's own title (never the URL).
