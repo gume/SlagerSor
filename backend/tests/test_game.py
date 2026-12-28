@@ -28,7 +28,7 @@ def seed_catalog(url: str, songs: list[dict]) -> None:
             song = Song(
                 title=item["title"],
                 artist=item["artist"],
-                year=item["year"],
+                year=item.get("year"),
                 year_date=item.get("year_date"),
                 year_precision=item.get("year_precision"),
                 year_status="verified",

@@ -337,6 +337,8 @@
       previewCheckOk: 'Preview reachable ({detail})',
       previewCheckFail: 'Preview check failed: {detail}',
       playError: 'Playback failed. The preview URL may have expired — try refreshing it.',
+      clipPlayError:
+        'The clip could not be played. Check the song dialog (try “Download preview clip” again if the file is missing).',
       noPreviewPlay:
         'This song has no Deezer preview yet. Run enrichment or refresh the preview.',
       previewHint: 'Deezer preview (30 s) — hint date: {date}',
@@ -697,6 +699,8 @@
       previewCheckFail: 'Az előzetes ellenőrzése sikertelen: {detail}',
       playError:
         'A lejátszás nem sikerült. Lehet, hogy az előzetes link lejárt – próbáld frissíteni.',
+      clipPlayError:
+        'A klipet nem sikerült lejátszani. Nézd meg a dal párbeszédablakát (ha a fájl hiányzik, töltsd le újra a klipet).',
       noPreviewPlay:
         'Ehhez a dalhoz még nincs Deezer előzetes. Indíts ellenőrzést vagy frissítsd az előzetest.',
       previewHint: 'Deezer előzetes (30 mp) – tipp dátum: {date}',
@@ -2540,8 +2544,26 @@
     syncPlayButtons();
     if (!ps || !audio || !audio.getAttribute('src')) return;
     if (ps.is_clip) {
-      // The server-side clip is already stored; nothing to refresh.
-      toast(t('playError'), 'error');
+      // The server-side clip is already stored: retry it once through the
+      // canonical clip URL (the stored link may be from an older response),
+      // then refresh the song data so the dialog shows the real clip state.
+      if (ps.clipRetried) {
+        toast(t('clipPlayError'), 'error');
+      } else {
+        ps.clipRetried = true;
+        ps.preview_url = `/api/songs/${ps.id}/clip`;
+        audio.src = ps.preview_url;
+        audio.load();
+        audio.play().catch(() => toast(t('clipPlayError'), 'error'));
+      }
+      if (state.editingId === ps.id && state.modalOpen) {
+        api(`/api/songs/${ps.id}`)
+          .then((detail) => {
+            state.detail = detail;
+            if (state.modalOpen) renderModal();
+          })
+          .catch(() => {});
+      }
       return;
     }
     if (state.previewRefreshInFlight === ps.id) return;

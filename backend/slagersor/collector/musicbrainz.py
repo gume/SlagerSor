@@ -139,9 +139,23 @@ class MusicBrainzClient(JsonHttpClient):
     cache_ttl_s = 30 * 24 * 3600
 
     def search_recordings(
-        self, title: str, artist: str, *, limit: int = 15, refresh: bool = False
+        self,
+        title: str,
+        artist: str,
+        *,
+        limit: int = 15,
+        refresh: bool = False,
+        plain: bool = False,
     ) -> list[dict]:
-        query = f'recording:"{_escape_lucene(title)}" AND artist:"{_escape_lucene(artist)}"'
+        """Search recordings by quoted title+artist (``plain=True``: free text).
+
+        The free-text variant tolerates accent/spelling differences (e.g.
+        ``Szecsi Pal`` for ``Szécsi Pál``) that the quoted Lucene fields miss.
+        """
+        if plain:
+            query = f"{title} {artist}".strip()
+        else:
+            query = f'recording:"{_escape_lucene(title)}" AND artist:"{_escape_lucene(artist)}"'
         data = self.get_json(
             "/recording",
             {"query": query, "fmt": "json", "limit": limit},

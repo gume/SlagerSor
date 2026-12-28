@@ -318,8 +318,12 @@ decision**: `year`, `year_date`, status `verified` (the normal enrichment can la
 it to corroborated), plus a `manual` evidence row and a `second:LLM <model>` row with the
 video/release URL and the model's reasoning. A locked year is never overwritten. The API
 can keep it informational with `POST /api/songs/{id}/identify {"apply_year": false}`.
-Live example: *Szécsi Pál – Csak egy tánc volt* → year 1967 (video, confidence 0.85),
-locked and playable with its clip.
+Year sources, in order: the LLM's explicit year → the Discogs release year → (when the
+candidate choice is confident but no year came back) the LLM dating its own identification
+(“LLM knowledge”, second call) → a MusicBrainz search of the identified recording (stored as
+regular `musicbrainz` evidence, not a manual lock). Low-confidence answers never apply a
+year; an existing lock is never overwritten. Live examples: *Csak egy tánc volt* → 1967
+(video), *Carolina* → 1974 (Discogs), both locked and playable with their clips.
 
 ### 7.5b Second source without Deezer/MusicBrainz
 

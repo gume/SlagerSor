@@ -90,6 +90,11 @@ def identify(
                 "artists": found.artists,
                 "formats": found.formats,
                 "title_spellings": found.title_spellings,
+                # The release year (never a release date for old vinyl): used for
+                # the year decision when the LLM does not supply one.
+                "year": found.year,
+                "released": found.released,
+                "country": found.country,
             }
             upsert_evidence(
                 session,
@@ -237,8 +242,10 @@ def _identified_year(song: Any, result: dict[str, Any]) -> dict[str, Any] | None
     """Pick the year the identification found: {"year", "date", "source", "note"}."""
     verdict = result.get("llm") or {}
     confidence = verdict.get("confidence")
+    confident = confidence is None or float(confidence) >= MIN_CONFIDENT
+    video_url = ((result.get("youtube") or {}).get("chosen") or {}).get("url")
     year = verdict.get("year_hint")
-    if year and (confidence is None or float(confidence) >= MIN_CONFIDENT):
+    if year and confident:
         return {
             "year": int(year),
             "date": verdict.get("year_date"),
@@ -249,7 +256,7 @@ def _identified_year(song: Any, result: dict[str, Any]) -> dict[str, Any] | None
                 + (f" ({verdict.get('year_source')})" if verdict.get("year_source") else "")
                 + (f": {verdict.get('reason')}" if verdict.get("reason") else "")
             ),
-            "url": ((result.get("youtube") or {}).get("chosen") or {}).get("url"),
+            "url": video_url,
         }
     discogs = result.get("discogs") or {}
     if discogs.get("year"):
@@ -263,7 +270,132 @@ def _identified_year(song: Any, result: dict[str, Any]) -> dict[str, Any] | None
             ),
             "url": discogs.get("release_url"),
         }
+    # The candidate choice itself is confident but no year came back (common for
+    # older Hungarian records where Discogs has no year and the video title has
+    # none): ask the LLM to date its own identification, then fall back to a
+    # MusicBrainz search of the identified recording.
+    if confident and verdict.get("choice"):
+        knowledge_year = _llm_knowledge_year(song, result, verdict)
+        if knowledge_year is not None:
+            return knowledge_year
+        mb_year = _musicbrainz_year(song, result, verdict)
+        if mb_year is not None:
+            return mb_year
     return None
+
+
+def _musicbrainz_year(song: Any, result: dict[str, Any], verdict: dict[str, Any]) -> dict[str, Any] | None:
+    """Look the identified recording up on MusicBrainz (title/artist search)."""
+    try:
+        from ..config import get_settings
+        from .musicbrainz import MusicBrainzClient, extract_earliest_release
+
+        client = MusicBrainzClient(
+            base_url=get_settings().musicbrainz_base_url,
+            user_agent=get_settings().user_agent,
+            min_interval_s=get_settings().musicbrainz_min_interval_s,
+            cache_dir=get_settings().data_dir / "cache" / "musicbrainz",
+        )
+        try:
+            recordings = client.search_recordings(song.artist, song.title, limit=10)
+            if not recordings:
+                # Free-text fallback: accent/spelling variants of the artist.
+                recordings = client.search_recordings(
+                    song.artist, song.title, limit=10, plain=True
+                )
+            best = None
+            from .normalization import artist_similarity, title_similarity
+
+            for record in recordings or []:
+                artists = [
+                    str((credit.get("artist") or {}).get("name") or credit.get("name") or "")
+                    for credit in record.get("artist-credit") or []
+                    if isinstance(credit, dict)
+                ]
+                t_sim = title_similarity(song.title, str(record.get("title") or ""))
+                a_sim = artist_similarity(song.artist, artists) if artists else 0.0
+                if t_sim >= 0.9 and a_sim >= 0.7:
+                    best = record
+                    break
+            if best is None:
+                return None
+            lookup = client.lookup_recording(str(best.get("id")))
+            release = extract_earliest_release(lookup)
+            if release is None:
+                return None
+            return {
+                "year": release.year,
+                "date": release.date,
+                "source": "MusicBrainz",
+                "note": (
+                    f"Identified recording found on MusicBrainz ({best.get('id')}), "
+                    f"earliest release {release.date} ({release.release_group_title or '?'})"
+                ),
+                "url": f"https://musicbrainz.org/recording/{best.get('id')}",
+                "reuse": True,
+            }
+        finally:
+            client.close()
+    except Exception as exc:  # noqa: BLE001 - optional helper
+        result.setdefault("warnings", []).append(f"MusicBrainz year lookup failed: {exc}")
+        return None
+
+
+def _llm_knowledge_year(song: Any, result: dict[str, Any], verdict: dict[str, Any]) -> dict[str, Any] | None:
+    """Ask the LLM to date a recording it has already identified (second call)."""
+    try:
+        import json as json_module
+
+        from . import llm
+
+        if not llm.is_configured():
+            return None
+        answer = llm.complete(
+            "You are a music metadata assistant. Answer with JSON only. Use your own "
+            "knowledge of the release history of this artist; do not invent facts. "
+            'Shape: {"year": <number or null>, "date": "<YYYY|YYYY-MM|YYYY-MM-DD or null>", '
+            '"confidence": <0.0-1.0>, "reason": "<short>"}',
+            json_module.dumps(
+                {
+                    "artist": str((result.get("discogs") or {}).get("artists") or [song.artist]),
+                    "title": song.title,
+                    "identified_video": ((result.get("youtube") or {}).get("chosen") or {}).get("title"),
+                    "chart": [entry.chart_source for entry in song.chart_entries],
+                    "earliest_chart_year": min(
+                        (entry.chart_year for entry in song.chart_entries), default=None
+                    ),
+                },
+                ensure_ascii=False,
+            ),
+        )
+        data = answer.get("json") or {}
+        year = data.get("year")
+        try:
+            year_value = int(year) if year else None
+        except (TypeError, ValueError):
+            year_value = None
+        confidence = data.get("confidence")
+        if year_value is None or not (1850 <= year_value <= 2100):
+            return None
+        if confidence is not None and float(confidence) < MIN_CONFIDENT:
+            return None
+        date_value = data.get("date")
+        return {
+            "year": year_value,
+            "date": str(date_value) if date_value else None,
+            "source": f"LLM knowledge ({verdict.get('model') or ''})".strip(),
+            "note": (
+                f"LLM ({verdict.get('model') or 'llm'}) identified the recording and dated it "
+                f"from its own knowledge to {year_value}"
+                + (f" (confidence {confidence})" if confidence is not None else "")
+                + (f": {data.get('reason')}" if data.get("reason") else "")
+            ),
+            "url": ((result.get("youtube") or {}).get("chosen") or {}).get("url"),
+            "reuse": False,
+        }
+    except Exception as exc:  # noqa: BLE001 - optional helper
+        result.setdefault("warnings", []).append(f"LLM year lookup failed: {exc}")
+        return None
 
 
 def _apply_identified_year(
@@ -283,6 +415,33 @@ def _apply_identified_year(
         )
         return
     before = _song_snapshot(song)
+    if decision.get("reuse"):
+        # MusicBrainz gave the year: store it as regular year evidence (not a
+        # manual lock) so the status rules treat it like any enriched song.
+        date_value = decision.get("date") or str(year)
+        upsert_evidence(
+            session,
+            song.id,
+            source="musicbrainz",
+            external_id=f"identify-{year}",
+            source_url=decision.get("url"),
+            proposed_year=year,
+            proposed_date=date_value,
+            detail=decision["note"][:1000],
+        )
+        recompute_song_status(session, song)
+        add_audit(
+            session,
+            actor="collector",
+            action="identify_year",
+            song_id=song.id,
+            before=before,
+            after=_song_snapshot(song),
+            note=decision["note"][:500],
+        )
+        session.flush()
+        result["year"] = {"year": year, "date": date_value, "source": decision["source"], "note": decision["note"]}
+        return
     date_value = decision.get("date") or str(year)
     precision = "day" if len(date_value) == 10 else "month" if len(date_value) == 7 else "year"
     song.year = year
