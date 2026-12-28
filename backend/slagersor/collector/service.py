@@ -1384,16 +1384,36 @@ def update_song(
         song.year_locked = True
         auto_note = note or payload.get("note") or "Manual edit in collection console"
         manual_external_id = f"manual-{int(datetime.utcnow().timestamp() * 1000)}"
+        source_url = payload.get("source_url") or None
         upsert_evidence(
             session,
             song.id,
             source="manual",
             external_id=manual_external_id,
-            source_url=payload.get("source_url") or None,
+            source_url=source_url,
             proposed_year=song.year,
             proposed_date=song.year_date,
             detail=auto_note,
         )
+        # A reviewer-cited second source (e.g. a Wikipedia page or a book) is
+        # kept as its own, named evidence row: the manual lock is the authority,
+        # the row documents where the reviewer checked it.
+        second_source = str(payload.get("second_source") or "").strip()
+        if second_source:
+            source_detail = str(payload.get("second_source_detail") or "").strip()
+            upsert_evidence(
+                session,
+                song.id,
+                source=f"second:{second_source}"[:32],
+                external_id=f"second-{manual_external_id}",
+                source_url=source_url,
+                proposed_year=song.year,
+                proposed_date=song.year_date,
+                detail=(
+                    f"Second source ({second_source}) cited by the reviewer"
+                    + (f": {source_detail}" if source_detail else "")
+                ),
+            )
         # upsert_evidence sets fetched_at/created_at etc. and flushes
         if not song.status_note:
             song.status_note = auto_note

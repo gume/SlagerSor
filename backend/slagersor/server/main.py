@@ -113,6 +113,7 @@ def _evidence_dict(item: Any) -> dict[str, Any]:
         "detail": item.detail,
         "kind": getattr(item, "kind", "year"),
         "status": getattr(item, "status", "active"),
+        "is_second_source": str(item.source).startswith("second:"),
         "fetched_at": _iso(item.fetched_at),
     }
 
@@ -414,6 +415,9 @@ class SongPatch(BaseModel):
     year_locked: bool | None = None
     source_url: str | None = None
     note: str | None = None
+    # Reviewer-cited second source (named; stored as its own evidence row).
+    second_source: str | None = Field(default=None, max_length=64)
+    second_source_detail: str | None = Field(default=None, max_length=1000)
 
 
 class BulkRequest(BaseModel):

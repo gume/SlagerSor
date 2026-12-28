@@ -283,6 +283,16 @@
       overrideNoteLabel: 'Reason / evidence note',
       overrideNotePh: 'e.g. Single release 1975-11-21, confirmed on label discography',
       sourceUrlLabel: 'Source URL (optional)',
+      sourceLabel: 'Source (second source)',
+      sourcePlaceholder: 'e.g. Wikipedia, Discogs, label discography',
+      sourceDetailLabel: 'What does the source say? (optional)',
+      sourceDetailPlaceholder: 'e.g. “single released 1975, catalogue S 123” or the cited sentence',
+      secondSourceHint:
+        'The year you enter is the manual decision (locked). A named second source is stored as its own evidence row with its URL, so the review stays auditable.',
+      sourceUrlRequired: 'Give the URL of the second source.',
+      sourceUrlLabel: 'Evidence URL',
+      secondSourceBadge: 'second source',
+
       saveMeta: 'Save organization',
       saveOverride: 'Save override & lock year',
       overrideHint:
@@ -621,6 +631,16 @@
       overrideNoteLabel: 'Indoklás / bizonyíték megjegyzés',
       overrideNotePh: 'pl. Kislemez megjelenés 1975-11-21, kiadói diszkográfia alapján',
       sourceUrlLabel: 'Forrás URL (opcionális)',
+      sourceLabel: 'Forrás (második forrás)',
+      sourcePlaceholder: 'pl. Wikipédia, Discogs, kiadói diszkográfia',
+      sourceDetailLabel: 'Mit mond a forrás? (opcionális)',
+      sourceDetailPlaceholder: 'pl. „1975-ben megjelent kislemez, S 123-as katalógusszám” vagy az idézett mondat',
+      secondSourceHint:
+        'A beírt év a kézi döntés (zárolva). A megnevezett második forrás saját bizonyíték-sorként kerül be az URL-lel, így az ellenőrzés visszakövethető marad.',
+      sourceUrlRequired: 'Add meg a második forrás URL-jét.',
+      sourceUrlLabel: 'Bizonyíték URL',
+      secondSourceBadge: 'második forrás',
+
       saveMeta: 'Rendszerezés mentése',
       saveOverride: 'Felülírás mentése és zárolás',
       overrideHint:
@@ -1135,6 +1155,20 @@
       label: scopeLabel(scope.value),
     }));
   }
+
+  const SECOND_SOURCES = [
+    'Wikipedia',
+    'Discogs',
+    'MusicBrainz',
+    'Wikidata',
+    'AllMusic',
+    'RateYourMusic',
+    '45cat',
+    'label discography',
+    'book',
+    'interview',
+    'other',
+  ];
 
   function statusOptions() {
     return (state.meta?.statuses || []).map((status) => ({
@@ -2546,6 +2580,7 @@
   }
 
   function evidenceSourceClass(source) {
+    if (source.startsWith('second:')) return 'primary';
     return (
       {
         musicbrainz: 'info',
@@ -2703,7 +2738,9 @@
             (ev) => `
             <div class="evidence-row">
               <div class="evidence-top">
-                <span class="badge ${evidenceSourceClass(ev.source)}">${esc(ev.source)}</span>
+                <span class="badge ${evidenceSourceClass(ev.source)}">${esc(
+                  ev.source.startsWith('second:') ? `${t('secondSourceBadge')}: ${ev.source.slice(7)}` : ev.source
+                )}</span>
                 <strong>${ev.proposed_year ?? '—'}${
                   ev.proposed_date
                     ? ` <span class="hint">(${esc(ev.proposed_date)})</span>`
@@ -2836,11 +2873,27 @@
             <span>${esc(t('overrideNoteLabel'))}</span>
             <textarea id="override-note" required placeholder="${esc(t('overrideNotePh'))}"></textarea>
           </label>
+          <label class="field">
+            <span>${esc(t('sourceLabel'))}</span>
+            <input type="text" id="override-source-name" maxlength="64" list="second-source-options" placeholder="${esc(
+              t('sourcePlaceholder')
+            )}">
+          </label>
+          <datalist id="second-source-options">
+            ${SECOND_SOURCES.map((name) => `<option value="${esc(name)}"></option>`).join('')}
+          </datalist>
           <label class="field full">
             <span>${esc(t('sourceUrlLabel'))}</span>
             <input type="url" id="override-source" placeholder="https://…">
           </label>
+          <label class="field full">
+            <span>${esc(t('sourceDetailLabel'))}</span>
+            <input type="text" id="override-source-detail" maxlength="1000" placeholder="${esc(
+              t('sourceDetailPlaceholder')
+            )}">
+          </label>
         </div>
+        <p class="hint">${esc(t('secondSourceHint'))}</p>
         <div class="modal-actions">
           <button type="submit" class="btn primary">${esc(t('saveOverride'))}</button>
           ${d.year_locked ? `<button type="button" class="btn" id="unlock-btn">${esc(t('unlockYear'))}</button>` : ''}
@@ -3001,13 +3054,22 @@
           toast(t('noteRequired'), 'error');
           return;
         }
+        const sourceName = $('#override-source-name').value.trim();
+        const sourceDetail = $('#override-source-detail').value.trim();
+        const sourceUrl = $('#override-source').value.trim() || null;
+        if (sourceName && !sourceUrl) {
+          toast(t('sourceUrlRequired'), 'error');
+          return;
+        }
         const payload = {
           year,
           year_date: date || null,
           year_status: $('#override-status').value,
           year_locked: true,
           note,
-          source_url: $('#override-source').value.trim() || null,
+          source_url: sourceUrl,
+          second_source: sourceName || null,
+          second_source_detail: sourceDetail || null,
         };
         try {
           const updated = await patchJson(`/api/songs/${d.id}`, payload);

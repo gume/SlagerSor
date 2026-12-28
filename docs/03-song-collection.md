@@ -388,6 +388,16 @@ Operator actions (CLI and the embedded collection console, see
   [--date YYYY[-MM[-DD]]] [--source-url …]`. Either sets year/date, writes a `manual`
   evidence row, sets `year_locked = true`, and logs an audit row with before/after. Use
   `corroborated` when a second source was checked and cite it in `--source-url`/`--note`.
+- **Second source when Deezer is unavailable:** a song can be verified from any
+  reviewer-cited source (Wikipedia article, Discogs entry, label discography, 45cat,
+  a book or interview) even when neither Deezer nor MusicBrainz has it. In the console,
+  the manual override form takes the **source name** (a picker with the common ones),
+  the **evidence URL** (required when a name is given) and an optional “what does the
+  source say” note; the API accepts `second_source`, `second_source_detail`,
+  `source_url` and `note` (`PATCH /api/songs/{id}` with `year`, `year_status`,
+  `year_locked: true`). The decision is stored as a `manual` evidence row plus a named
+  `second:<source>` row with the URL, so the review is auditable; the manual lock stays
+  the authority and the second source never re-resolves or unlocks it.
 - Console metadata form / CLI `set-status <song_id> disputed|rejected|unverified|verified|corroborated --note …` for problems; rejecting also can be combined with
   `set-tags --inactive` / bulk deactivate.
 - Manual approval should cite why (e.g. "hu.wikipedia article lists 1981 single; MB

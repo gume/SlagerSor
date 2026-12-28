@@ -157,7 +157,9 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
 - **Detail dialog:** external links (Deezer, MusicBrainz recording, Wikidata), play /
   refresh-preview / check-preview buttons and state, metadata form (title, artist,
   scope, genres, active), manual override form (year, date, status, required note,
-  optional source URL, save; unlock button when locked), external tracks table,
+  optional source URL, optional **second source** name (Wikipedia, Discogs, label
+  discography, 45cat…), its URL and a “what does the source say” note, save; unlock
+  button when locked), external tracks table,
   evidence rows and audit history (newest first, up to 40, with before/after summaries).
 - **Player bar:** persistent bottom `<audio>` streaming UI described in §2.1.
 - **i18n & theming:** complete EN/HU dictionary in `app.js` via `data-i18n` and
