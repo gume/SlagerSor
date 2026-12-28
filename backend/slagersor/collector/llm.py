@@ -28,7 +28,7 @@ import httpx
 
 from ..config import Settings, get_settings
 
-PROMPT_VERSION = "llm-check-v1"
+PROMPT_VERSION = "llm-check-v2"
 
 
 class LLMError(RuntimeError):
@@ -41,6 +41,8 @@ class LLMVerdict:
     confidence: float | None
     reason: str
     year_hint: int | None = None
+    year_date: str | None = None
+    year_source: str | None = None
     model: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
     cached: bool = False
@@ -51,6 +53,8 @@ class LLMVerdict:
             "confidence": self.confidence,
             "reason": self.reason,
             "year_hint": self.year_hint,
+            "year_date": self.year_date,
+            "year_source": self.year_source,
             "model": self.model,
             "cached": self.cached,
         }
@@ -179,11 +183,15 @@ SYSTEM_PROMPT = (
     "YouTube videos). Decide which candidate is the SAME recording the chart row "
     "refers to (same song, same act; remasters are fine, different recordings, "
     "covers, karaoke, live or remix versions are not). "
-    "Do not invent facts and do not use outside knowledge about release dates "
-    "unless the supplied data contains it. Answer with JSON only, no prose: "
+    "Also state the first official release year of that recording: prefer the "
+    "year shown on the Discogs release or in the video's description/title; if "
+    "neither gives it, you may use your own music knowledge, but then lower the "
+    "confidence and say so in the reason. Do not invent facts. "
+    "Answer with JSON only, no prose: "
     '{"choice": <candidate id or null>, "confidence": <0.0-1.0>, '
     '"reason": "<one short sentence quoting the supplied fields>", '
-    '"year_hint": <year number or null>}'
+    '"year": <release year number or null>, "date": "<YYYY-MM-DD or YYYY-MM or null>", '
+    '"year_source": "<discogs | video | other | knowledge | null>"}'
 )
 
 
@@ -226,16 +234,24 @@ def check_identification(
         confidence_value = max(0.0, min(1.0, float(confidence))) if confidence is not None else None
     except (TypeError, ValueError):
         confidence_value = None
-    year_hint = data.get("year_hint")
+    year_hint = data.get("year") if "year" in data else data.get("year_hint")
     try:
         year_value = int(year_hint) if year_hint else None
     except (TypeError, ValueError):
         year_value = None
+    if year_value is not None and not (1850 <= year_value <= 2100):
+        year_value = None
+    date_value = data.get("date")
+    date_value = str(date_value).strip() if date_value else None
+    if date_value and not re.match(r"^\d{4}(-\d{2}(-\d{2})?)?$", date_value):
+        date_value = None
     return LLMVerdict(
         choice=choice if choice in valid_ids else None,
         confidence=confidence_value,
         reason=str(data.get("reason") or "").strip()[:500],
         year_hint=year_value,
+        year_source=str(data.get("year_source") or "").strip()[:24] or None,
+        year_date=date_value,
         model=str(result.get("model") or ""),
         raw=data,
         cached=bool(result.get("_cached")),

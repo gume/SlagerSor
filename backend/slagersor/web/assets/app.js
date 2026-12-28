@@ -195,6 +195,7 @@
       identifyDone: 'Identification ready',
       identifyFailed: 'Identification failed: {error}',
       identifyResult: 'Discogs: {discogs} · YouTube: {video} · LLM: {llm}',
+      identifyYearApplied: 'Identified year applied: {year} (locked, source stored as evidence)',
       identifyNone: 'No candidates',
       openDiscogs: 'Discogs release ↗',
       openVideo: 'YouTube candidate ↗',
@@ -204,7 +205,7 @@
       evidenceActivate: 'Restore',
       evidenceDismissed: 'dismissed',
       clipHint:
-        'For songs without a Deezer preview: find a matching YouTube video, download it on the server and cut a ~30 s excerpt.',
+        'For songs without a Deezer preview: identify it (Discogs → YouTube → LLM), download it on the server and cut a ~30 s excerpt. The identified year is applied and locked when one is found.',
       clipSearch: 'Find video',
       clipDownload: 'Download preview clip',
       clipNoClip: 'No clip yet.',
@@ -553,6 +554,7 @@
       identifyDone: 'Az azonosítás kész',
       identifyFailed: 'Az azonosítás nem sikerült: {error}',
       identifyResult: 'Discogs: {discogs} · YouTube: {video} · LLM: {llm}',
+      identifyYearApplied: 'Azonosított év beállítva: {year} (zárolva, a forrás bizonyítékként eltárolva)',
       identifyNone: 'Nincs jelölt',
       openDiscogs: 'Discogs kiadás ↗',
       openVideo: 'YouTube jelölt ↗',
@@ -562,7 +564,7 @@
       evidenceActivate: 'Visszaállítás',
       evidenceDismissed: 'elvetve',
       clipHint:
-        'Deezer-előzetes nélküli dalokhoz: keress egyező YouTube-videót, töltsd le a szerveren, és vágj belőle kb. 30 mp-es részletet.',
+        'Deezer-előzetes nélküli dalokhoz: azonosítsd (Discogs → YouTube → LLM), töltsd le a szerveren, és vágj belőle kb. 30 mp-es részletet. Ha talál évet, azt beállítja és zárolja.',
       clipSearch: 'Videó keresése',
       clipDownload: 'Előzetes klip letöltése',
       clipNoClip: 'Még nincs klip.',
@@ -3242,7 +3244,12 @@
           const result = await postJson(`/api/songs/${d.id}/identify`, { use_llm: true });
           state.detail = await api(`/api/songs/${d.id}`);
           if (state.modalOpen) renderModal();
-          if (status) status.textContent = t('identifyDone');
+          const foundYear = result.year && result.year.year;
+          if (status) {
+            status.textContent = foundYear
+              ? t('identifyYearApplied', { year: foundYear })
+              : t('identifyDone');
+          }
           const info = result.llm || {};
           toast(
             t('identifyResult', {

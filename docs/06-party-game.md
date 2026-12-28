@@ -307,6 +307,20 @@ chart row ─ Discogs release ─ YouTube video(s) ─ LLM check ─ excerpt ─
 - The clip is served as `audio/mp4` through the opaque game token; the file never
   leaves the server except to the player's browser.
 
+### 7.5a Identify applies the year
+
+“Identify (Discogs → YouTube → LLM)” is not only about the clip: the LLM is asked for the
+first official release year (and date, when known) together with its chosen candidate,
+preferring the Discogs release / video description and falling back to its own knowledge
+(lower confidence, stated in the reason). When a year is found with confidence ≥ 0.6 — or
+the Discogs release itself is dated — it is **applied to the song as a locked manual
+decision**: `year`, `year_date`, status `verified` (the normal enrichment can later promote
+it to corroborated), plus a `manual` evidence row and a `second:LLM <model>` row with the
+video/release URL and the model's reasoning. A locked year is never overwritten. The API
+can keep it informational with `POST /api/songs/{id}/identify {"apply_year": false}`.
+Live example: *Szécsi Pál – Csak egy tánc volt* → year 1967 (video, confidence 0.85),
+locked and playable with its clip.
+
 ### 7.5b Second source without Deezer/MusicBrainz
 
 When neither Deezer nor MusicBrainz has the song, any reviewer-cited source can verify

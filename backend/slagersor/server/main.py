@@ -501,6 +501,8 @@ class ClipBuildRequest(BaseModel):
 class IdentifyRequest(BaseModel):
     use_llm: bool = True
     limit: int = Field(default=5, ge=1, le=10)
+    # Apply the identified year (locked, auditable). Off keeps it informational.
+    apply_year: bool = True
 
 
 class EvidenceDecision(BaseModel):
@@ -1452,7 +1454,11 @@ def create_app() -> FastAPI:
             song = _get_song_or_404(session, song_id)
             try:
                 result = identify_mod.identify(
-                    session, song, use_llm=body.use_llm, limit=body.limit
+                    session,
+                    song,
+                    use_llm=body.use_llm,
+                    limit=body.limit,
+                    apply_year=body.apply_year,
                 )
             except Exception as exc:  # noqa: BLE001 - optional helpers must not 500
                 raise HTTPException(status_code=502, detail=str(exc)) from exc

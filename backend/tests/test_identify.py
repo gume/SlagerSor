@@ -106,20 +106,22 @@ def test_identify_flow_discogs_youtube_llm(ident_song, monkeypatch):
     assert result["clip"]["discogs_release_id"] == "4242"
     assert result["clip"]["llm_model"] == "fake-lm"
     assert result["clip"]["status"] == "candidate"
+    # The identified year is applied as a locked manual decision.
+    assert result["year"]["year"] == 1969
     with db.session_scope() as session:
-        from slagersor.models import YearEvidence
+        from slagersor.models import YearEvidence, Song
 
         rows = session.query(YearEvidence).filter_by(song_id=song_id).all()
         kinds = {(row.source, row.kind) for row in rows}
         assert ("discogs", "identification") in kinds
         assert ("youtube", "identification") in kinds
         assert ("llm", "identification") in kinds
-        # Identification never touches the year evidence of the status rules.
-        assert all(row.proposed_year is None for row in rows)
-        from slagersor.models import Song
-
+        manual = [row for row in rows if row.source == "manual" and row.kind == "year"]
+        assert manual and manual[0].proposed_year == 1969
+        assert any(row.source.startswith("second:LLM") for row in rows)
         song = session.get(Song, song_id)
-        assert song.year == 1969  # untouched
+        assert song.year == 1969 and song.year_locked is True
+        assert song.year_status in ("verified", "corroborated")
 
 
 def test_llm_evidence_decision_recomputes_years(ident_song):
@@ -201,3 +203,31 @@ def test_llm_errors_are_readable(tmp_path, monkeypatch):
     assert "no longer available" in str(excinfo.value)
     with pytest.raises(llm.LLMError):
         llm.complete("s", "u", settings=Settings(data_dir=tmp_path))
+
+
+def test_identify_can_keep_the_year_informational(ident_song, monkeypatch):
+    path, song_id = ident_song
+    from slagersor.collector import clips, discogs, llm
+    from slagersor.collector.discogs import DiscogsLookup
+
+    monkeypatch.setattr(discogs, "has_token", lambda settings=None: True)
+    monkeypatch.setattr(
+        discogs, "find",
+        lambda title, artist, settings=None, **kw: DiscogsLookup(
+            title=f"{artist} - {title}", artists=[artist], release_id=1, year=1970
+        ),
+    )
+    chosen = clips.YouTubeCandidate(video_id="vX", title="Carolina", duration=200)
+    monkeypatch.setattr(clips, "pick_video", lambda *a, **k: (chosen, [{**chosen.as_dict(), "score": 0.9}]))
+    monkeypatch.setattr(llm, "is_configured", lambda settings=None: True)
+    monkeypatch.setattr(
+        llm, "check_identification",
+        lambda **kw: llm.LLMVerdict(choice="vX", confidence=0.9, reason="ok", model="m", year_hint=1970),
+    )
+    with db.session_scope() as session:
+        from slagersor.models import Song
+
+        song = session.get(Song, song_id)
+        result = identify.identify(session, song, apply_year=False)
+        assert "year" not in result or result.get("year") is None
+        assert song.year_locked is False

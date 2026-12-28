@@ -64,6 +64,7 @@ def identify(
     limit: int = 5,
     settings: Any = None,
     with_clip_row: bool = True,  # kept for API compatibility; the row is always stored
+    apply_year: bool = True,
 ) -> dict[str, Any]:
     """Identify a song via Discogs (+ YouTube candidates, + optional LLM)."""
     result: dict[str, Any] = {
@@ -189,6 +190,13 @@ def identify(
             detail=f"YouTube candidate: {chosen.get('title')} ({chosen.get('channel') or '?'})",
             kind="identification",
         )
+    # The identified year: the LLM's answer when it comes with a confident
+    # candidate choice, otherwise the Discogs release year. It is applied as a
+    # *manual* decision (locked, auditable, with the citing source) so the song
+    # becomes playable; MusicBrainz/Wikidata are retried by the normal enrich.
+    identified_year = _identified_year(song, result) if apply_year else None
+    if identified_year is not None:
+        _apply_identified_year(session, song, identified_year, result)
     # Store the identification on the clip row (without building the clip yet).
     if result["discogs"] or chosen:
         row = _ensure_clip_row(session, song.id)
@@ -220,6 +228,107 @@ def identify(
         }
     session.flush()
     return result
+
+
+MIN_CONFIDENT = 0.6
+
+
+def _identified_year(song: Any, result: dict[str, Any]) -> dict[str, Any] | None:
+    """Pick the year the identification found: {"year", "date", "source", "note"}."""
+    verdict = result.get("llm") or {}
+    confidence = verdict.get("confidence")
+    year = verdict.get("year_hint")
+    if year and (confidence is None or float(confidence) >= MIN_CONFIDENT):
+        return {
+            "year": int(year),
+            "date": verdict.get("year_date"),
+            "source": f"LLM {verdict.get('model') or ''}".strip(),
+            "note": (
+                f"LLM ({verdict.get('model') or 'llm'}) identified the recording "
+                f"(confidence {confidence}) and dated it to {year}"
+                + (f" ({verdict.get('year_source')})" if verdict.get("year_source") else "")
+                + (f": {verdict.get('reason')}" if verdict.get("reason") else "")
+            ),
+            "url": ((result.get("youtube") or {}).get("chosen") or {}).get("url"),
+        }
+    discogs = result.get("discogs") or {}
+    if discogs.get("year"):
+        return {
+            "year": int(discogs["year"]),
+            "date": None,
+            "source": "Discogs",
+            "note": (
+                f"Discogs release {discogs.get('title')} ({discogs.get('release_id')}) "
+                f"dated {discogs.get('year')}"
+            ),
+            "url": discogs.get("release_url"),
+        }
+    return None
+
+
+def _apply_identified_year(
+    session: Session,
+    song: Any,
+    decision: dict[str, Any],
+    result: dict[str, Any],
+) -> None:
+    """Lock the identified year (manual decision) and document its source."""
+    from ..models import YEAR_STATUSES
+    from .service import _song_snapshot, add_audit, recompute_song_status
+
+    year = int(decision["year"])
+    if song.year_locked and song.year not in (None, year):
+        result["warnings"].append(
+            f"A year is already locked ({song.year}); the identified {year} was not applied"
+        )
+        return
+    before = _song_snapshot(song)
+    date_value = decision.get("date") or str(year)
+    precision = "day" if len(date_value) == 10 else "month" if len(date_value) == 7 else "year"
+    song.year = year
+    song.year_date = date_value
+    song.year_precision = precision
+    status = str(song.year_status)
+    song.year_locked = True
+    if status not in ("verified", "corroborated"):
+        song.year_status = status if status in YEAR_STATUSES else "verified"
+    if song.year_status in ("unverified", "rejected", "disputed"):
+        song.year_status = "verified"
+    song.status_note = "Year " + decision["note"][:400]
+    upsert_evidence(
+        session,
+        song.id,
+        source="manual",
+        external_id=f"identify-{year}",
+        source_url=decision.get("url"),
+        proposed_year=year,
+        proposed_date=date_value,
+        detail=decision["note"][:1000],
+    )
+    source_name = str(decision.get("source") or "identification").strip() or "identification"
+    upsert_evidence(
+        session,
+        song.id,
+        source=f"second:{source_name}"[:32],
+        external_id=f"second-identify-{year}",
+        source_url=decision.get("url"),
+        proposed_year=year,
+        proposed_date=date_value,
+        detail=decision["note"][:1000],
+        kind="identification",
+    )
+    recompute_song_status(session, song)
+    add_audit(
+        session,
+        actor="collector",
+        action="identify_year",
+        song_id=song.id,
+        before=before,
+        after=_song_snapshot(song),
+        note=decision["note"][:500],
+    )
+    session.flush()
+    result["year"] = {"year": year, "date": date_value, "source": decision["source"], "note": decision["note"]}
 
 
 def confirmation_payload(result: dict[str, Any]) -> dict[str, Any]:
