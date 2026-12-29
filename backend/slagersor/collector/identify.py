@@ -102,6 +102,8 @@ def identify(
                 source=EVIDENCE_SOURCE_DISCOGS,
                 external_id=f"release:{found.release_id or found.title}",
                 source_url=url,
+                proposed_year=found.year,
+                proposed_date=(found.year_date() if found.year else None),
                 match_score=None,
                 detail=(
                     f"Discogs release {found.title} ({', '.join(found.formats[:3])}) — "
@@ -170,6 +172,8 @@ def identify(
                 song.id,
                 source=EVIDENCE_SOURCE_LLM,
                 external_id=f"{verdict.model or 'llm'}:{verdict.choice or 'none'}",
+                proposed_year=verdict.year_hint,
+                proposed_date=verdict.year_date,
                 match_score=verdict.confidence,
                 detail=(
                     f"LLM ({verdict.model}) picked {verdict.choice} with confidence "

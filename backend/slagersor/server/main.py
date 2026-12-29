@@ -328,9 +328,13 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
         "charts": [
             {
                 "source": entry.chart_source,
+                "chart_name": entry.chart_name,
                 "year": entry.chart_year,
                 "rank": entry.rank,
+                "placement_label": entry.placement_label,
+                "duration_order": entry.chart_source in DURATION_ORDER_SOURCES,
                 "list_position": (entry.raw or {}).get("list_position"),
+                "rank_note": (entry.raw or {}).get("rank_note"),
             }
             for entry in sorted(
                 song.chart_entries,

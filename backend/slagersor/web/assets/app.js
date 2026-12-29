@@ -179,10 +179,10 @@
       chartSourceSummary: '{name}: {entries} entries · present {present} · missing {missing}',
       chartNone: 'none',
       chartsSection: 'Chart entries',
-      clipSection: 'Preview clip (YouTube fallback)',
+      clipSection: 'Recorded audio clip (YouTube source)',
       clipCandidate: 'clip?',
       clipCandidateHint:
-        'A video is identified but no clip is built yet — press “Download preview clip” to download and cut it.',
+        'A video is identified but no clip is built yet — press “Download audio clip” to download and cut it.',
       secondSourceTitle: 'Second source',
       secondSourceHint2:
         'Source the year from any reference (Wikipedia, Discogs, label discography, book…). It is stored as an auditable evidence row and only a manual override can make the year playable.',
@@ -205,18 +205,18 @@
       evidenceActivate: 'Restore',
       evidenceDismissed: 'dismissed',
       clipHint:
-        'For songs without a Deezer preview: identify it (Discogs → YouTube → LLM), download it on the server and cut a ~30 s excerpt. The identified year is applied and locked when one is found.',
+        'Recorded audio for songs without a Deezer preview: identify it (Discogs → YouTube → LLM), download it on the server and cut a ~30 s clip. The identified year is applied and locked when one is found.',
       clipSearch: 'Find video',
-      clipDownload: 'Download preview clip',
+      clipDownload: 'Download audio clip',
       clipNoClip: 'No clip yet.',
       clipRunning: 'Building clip…',
       clipReady: 'Clip ready: {title} from {start}',
       clipFailed: 'Clip failed: {error}',
       clipToolsMissing: 'Missing tools: {tools}. Install ffmpeg/ffprobe and yt-dlp on the server.',
-      clipDownloaded: 'Preview clip built',
-      clipDeleted: 'Preview clip deleted',
+      clipDownloaded: 'Audio clip built',
+      clipDeleted: 'Audio clip deleted',
       clipSource: 'clip',
-      clipAudition: 'Preview clip',
+      clipAudition: 'Play clip',
       clipDelete: 'Delete clip',
       clipCandidates: 'Candidates (by score)',
       clipLegal:
@@ -267,8 +267,9 @@
       selectedCount: '{n} selected',
       selectRow: 'Select {title} by {artist}',
       selectPage: 'Select all songs on this page',
-      play: 'Play preview',
-      pause: 'Pause preview',
+      play: 'Play audio',
+      pause: 'Pause audio',
+      noAudioTitle: 'No audio available',
       edit: 'Edit',
       previewOk: 'OK',
       previewMissing: 'Missing',
@@ -280,7 +281,14 @@
       statsRefreshFailed: 'Could not refresh catalog data: {error}',
       secOrganize: 'Organize',
       secOverride: 'Manual year override',
-      secTracks: 'Deezer / external tracks',
+      secTracks: 'Deezer preview and tracks',
+      secDeezerHint:
+        'These controls only work for the 30-second Deezer preview of the linked Deezer track; they do not affect the recorded audio clip below.',
+      noDeezerTrack: 'No Deezer track',
+      noDeezerHint:
+        'No Deezer track matched this song. Refresh / check / play Deezer preview are unavailable; use the recorded audio clip below.',
+      playDeezerPreview: 'Play Deezer preview',
+      deezerPreviewUnavailable: 'No Deezer preview URL for this song — use Refresh preview.',
       secEvidence: 'Year evidence',
       secAudits: 'Audit history',
       titleLabel: 'Title',
@@ -312,6 +320,7 @@
       refreshPreviewBtn: 'Refresh preview',
       checkPreviewBtn: 'Check preview',
       playPreviewBtn: 'Play preview',
+      playAudioBtn: 'Play audio',
       deezerLink: 'Deezer ↗',
       mbLink: 'MusicBrainz ↗',
       wdLink: 'Wikidata ↗',
@@ -338,10 +347,12 @@
       previewCheckFail: 'Preview check failed: {detail}',
       playError: 'Playback failed. The preview URL may have expired — try refreshing it.',
       clipPlayError:
-        'The clip could not be played. Check the song dialog (try “Download preview clip” again if the file is missing).',
+        'The clip could not be played. Check the song dialog (try “Download audio clip” again if the file is missing).',
       noPreviewPlay:
-        'This song has no Deezer preview yet. Run enrichment or refresh the preview.',
+        'This song has no playable audio yet. Download an audio clip or refresh the Deezer preview.',
       previewHint: 'Deezer preview (30 s) — hint date: {date}',
+      clipPlaying: 'Playing the recorded audio clip',
+      noYear: 'no year',
       lockedBadge: 'locked',
       rerun: '↻ Re-run',
       rerunLoaded: 'Parameters loaded into the form',
@@ -540,10 +551,10 @@
       chartSourceSummary: '{name}: {entries} bejegyzés · elérhető {present} · hiányzó {missing}',
       chartNone: 'nincs',
       chartsSection: 'Slágerlista-bejegyzések',
-      clipSection: 'Előzetes klip (YouTube tartalék)',
+      clipSection: 'Rögzített hangklip (YouTube-forrás)',
       clipCandidate: 'klip?',
       clipCandidateHint:
-        'A videó azonosítva van, de a klip még nincs legyártva – nyomd meg az „Előzetes klip letöltése” gombot.',
+        'A videó azonosítva van, de a klip még nincs legyártva – nyomd meg a „Hangklip letöltése” gombot.',
       secondSourceTitle: 'Második forrás',
       secondSourceHint2:
         'Az évet bármilyen forrásból igazolhatod (Wikipédia, Discogs, kiadói diszkográfia, könyv…). Ellenőrizhető bizonyíték-sorként tároljuk; csak a kézi felülírás teheti lejátszhatóvá az évet.',
@@ -566,18 +577,18 @@
       evidenceActivate: 'Visszaállítás',
       evidenceDismissed: 'elvetve',
       clipHint:
-        'Deezer-előzetes nélküli dalokhoz: azonosítsd (Discogs → YouTube → LLM), töltsd le a szerveren, és vágj belőle kb. 30 mp-es részletet. Ha talál évet, azt beállítja és zárolja.',
+        'Rögzített hang Deezer-előzetes nélküli dalokhoz: azonosítsd (Discogs → YouTube → LLM), töltsd le a szerveren, és vágj belőle kb. 30 mp-es klipet. Ha talál évet, azt beállítja és zárolja.',
       clipSearch: 'Videó keresése',
-      clipDownload: 'Előzetes klip letöltése',
+      clipDownload: 'Hangklip letöltése',
       clipNoClip: 'Még nincs klip.',
       clipRunning: 'Klip készítése…',
       clipReady: 'Klip kész: {title} innen: {start}',
       clipFailed: 'A klip nem készült el: {error}',
       clipToolsMissing: 'Hiányzó eszközök: {tools}. Telepítsd a szerverre az ffmpeg/ffprobe és a yt-dlp programot.',
-      clipDownloaded: 'Előzetes klip elkészült',
-      clipDeleted: 'Előzetes klip törölve',
+      clipDownloaded: 'Hangklip elkészült',
+      clipDeleted: 'Hangklip törölve',
       clipSource: 'klip',
-      clipAudition: 'Előzetes klip',
+      clipAudition: 'Klip lejátszása',
       clipDelete: 'Klip törlése',
       clipCandidates: 'Jelöltek (pontszám szerint)',
       clipLegal:
@@ -628,8 +639,9 @@
       selectedCount: '{n} kijelölve',
       selectRow: '{title} – {artist} kijelölése',
       selectPage: 'Az oldal összes dalának kijelölése',
-      play: 'Előzetes lejátszása',
+      play: 'Hang lejátszása',
       pause: 'Lejátszás szüneteltetése',
+      noAudioTitle: 'Nincs elérhető hang',
       edit: 'Szerkesztés',
       previewOk: 'Rendben',
       previewMissing: 'Hiányzik',
@@ -641,7 +653,14 @@
       statsRefreshFailed: 'Nem sikerült frissíteni a katalógust: {error}',
       secOrganize: 'Rendszerezés',
       secOverride: 'Kézi év felülírás',
-      secTracks: 'Deezer / külső dalváltozatok',
+      secTracks: 'Deezer előzetes és dalváltozatok',
+      secDeezerHint:
+        'Ezek a vezérlők csak a Deezerhez kapcsolt dal 30 másodperces Deezer-előzetesére vonatkoznak; a lentebbi rögzített hangklipre nincsenek hatással.',
+      noDeezerTrack: 'Nincs Deezer-dal',
+      noDeezerHint:
+        'Ehhez a dalhoz nem találtunk Deezer-dalt. a Deezer-előzetes frissítése / ellenőrzése / lejátszása nem érhető el; használd a lentebbi rögzített hangklipet.',
+      playDeezerPreview: 'Deezer-előzetes lejátszása',
+      deezerPreviewUnavailable: 'Ehhez a dalhoz nincs Deezer-előzetes URL – használd az Előzetes frissítése gombot.',
       secEvidence: 'Év bizonyítékok',
       secAudits: 'Módosítási napló',
       titleLabel: 'Cím',
@@ -673,6 +692,7 @@
       refreshPreviewBtn: 'Előzetes frissítése',
       checkPreviewBtn: 'Előzetes ellenőrzése',
       playPreviewBtn: 'Előzetes lejátszása',
+      playAudioBtn: 'Hang lejátszása',
       deezerLink: 'Deezer ↗',
       mbLink: 'MusicBrainz ↗',
       wdLink: 'Wikidata ↗',
@@ -700,10 +720,12 @@
       playError:
         'A lejátszás nem sikerült. Lehet, hogy az előzetes link lejárt – próbáld frissíteni.',
       clipPlayError:
-        'A klipet nem sikerült lejátszani. Nézd meg a dal párbeszédablakát (ha a fájl hiányzik, töltsd le újra a klipet).',
+        'A klipet nem sikerült lejátszani. Nézd meg a dal párbeszédablakát (ha a fájl hiányzik, töltsd le újra a hangklipet).',
       noPreviewPlay:
-        'Ehhez a dalhoz még nincs Deezer előzetes. Indíts ellenőrzést vagy frissítsd az előzetest.',
+        'Ehhez a dalhoz még nincs lejátszható hang. Tölts le hangklipet vagy frissítsd a Deezer-előzetest.',
       previewHint: 'Deezer előzetes (30 mp) – tipp dátum: {date}',
+      clipPlaying: 'A rögzített hangklip lejátszása',
+      noYear: 'nincs év',
       lockedBadge: 'zárolva',
       rerun: '↻ Újrafuttatás',
       rerunLoaded: 'Paraméterek betöltve az űrlapba',
@@ -963,27 +985,23 @@
   }
 
   function chartPlacementBadges(song) {
-    const placements = song.chart_placements || [];
+    const yearPlacements = song.chart_placements || [];
     const category = $('#f-chart-source')?.value || '';
-    if (!placements.length && (category === 'local' || category === 'scraped')) {
-      // The API filters by scene; show every entry of the selected years.
-      const entries = (song.charts || []).filter(
-        (entry) => chartKind(entry.source) === category
-      );
-      const html = entries
-        .slice(0, 3)
-        .map((entry) => {
-          const label = chartSourceLabel(entry.source).split(/[(/(]/)[0].trim();
-          const value =
-            entry.rank === null
-              ? t('chartDuration', { n: entry.list_position ?? '–' })
-              : t('chartBest', { rank: entry.rank });
-          return `<span class="chart-badge ${entry.rank === null ? 'duration' : 'ranked'}" title="${esc(
-            `${label} · ${entry.year}`
-          )}">${esc(compactYears([entry.year]))} ${esc(value)}</span>`;
-        })
-        .join('');
-      return html || '<span class="hint">—</span>';
+    // The list API only attaches ``chart_placements`` when a chart-year filter
+    // is active. Fall back to the compact ``charts`` summaries so the Chart
+    // column (including the chart year) is always shown for the song.
+    const compact = (song.charts || []).map((entry) => ({
+      source: entry.source,
+      year: entry.year,
+      rank: entry.rank,
+      placement_label: entry.placement_label,
+      duration_order: Boolean(entry.duration_order),
+      list_position: entry.list_position,
+      rank_note: entry.rank_note,
+    }));
+    let placements = yearPlacements.length ? yearPlacements : compact;
+    if (!yearPlacements.length && (category === 'local' || category === 'scraped')) {
+      placements = placements.filter((entry) => chartKind(entry.source) === category);
     }
     if (!placements.length) return '<span class="hint">—</span>';
     const view = placements.slice(0, 3);
@@ -992,16 +1010,19 @@
       .map((placement) => {
         const label = chartSourceLabel(placement.source);
         const short = label.split(/[(/(]/)[0].trim();
+        const year = placement.year ?? '';
         if (placement.duration_order && placement.rank === null) {
           return `<span class="chart-badge duration" title="${esc(
-            `${label}: ${placement.rank_note || t('chartNoRank')}`
-          )}">${esc(short)} · ${esc(
+            `${label} ${year}: ${placement.rank_note || t('chartNoRank')}`
+          )}">${esc(year)} · ${esc(short)} · ${esc(
             t('chartDuration', { n: placement.list_position ?? '–' })
           )}</span>`;
         }
-        return `<span class="chart-badge ranked" title="${esc(`${label} ${placement.year}`)}">${esc(
-          short
-        )} ${esc(t('chartBest', { rank: placement.rank ?? '–' }))}</span>`;
+        return `<span class="chart-badge ranked" title="${esc(
+          `${label} ${year}`
+        )}">${esc(year)} · ${esc(short)} ${esc(
+          t('chartBest', { rank: placement.rank ?? '–' })
+        )}</span>`;
       })
       .join('');
     return `${html}${rest > 0 ? `<span class="chart-badge">+${rest}</span>` : ''}`;
@@ -1056,11 +1077,11 @@
   }
 
   function previewInfo(song) {
-    if (!song.has_preview && !song.preview_url) {
-      return { cls: '', label: t('previewMissing'), title: t('noPreview') };
-    }
-    if (song.clip && song.clip.status === 'ready' && !song.preview_url) {
+    if (song && song.clip && song.clip.status === 'ready' && !song.preview_url) {
       return { cls: 'ok', label: t('clipSource'), title: song.clip.video_title || t('clipAudition') };
+    }
+    if (!song.has_preview && !song.preview_url && !song.stream_url) {
+      return { cls: '', label: t('previewMissing'), title: t('noPreview') };
     }
     if (song.preview_ok === false) {
       return { cls: 'bad', label: t('previewBad'), title: t('previewBad') };
@@ -1071,9 +1092,16 @@
     return { cls: '', label: t('previewUnchecked'), title: t('previewUnchecked') };
   }
 
+  function audioSource(song) {
+    if (!song) return null;
+    if (song.preview_url) return song.preview_url;
+    if (song.stream_url) return song.stream_url;
+    if (song.clip && song.clip.status === 'ready' && song.clip.url) return song.clip.url;
+    return null;
+  }
+
   function canPlay(song) {
-    if (!song) return false;
-    return Boolean(song.preview_url || song.stream_url) && song.has_preview !== false;
+    return Boolean(audioSource(song));
   }
 
   // ---------------------------------------------------------------------
@@ -1999,7 +2027,8 @@
             ? `<span class="year-precision">${esc(song.year_precision)}</span>`
             : '';
         const yearTitle = song.year_date ? ` title="${esc(song.year_date)}"` : '';
-        const playDisabled = song.has_preview ? '' : 'disabled';
+        const playable = canPlay(song);
+        const playDisabled = playable ? '' : 'disabled';
         return `
           <tr data-id="${song.id}" class="${selected ? 'selected' : ''}">
             <td data-col="check" data-label="">
@@ -2050,7 +2079,9 @@
             <td data-col="actions" data-label="${esc(t('thActions'))}">
               <span class="actions-cell">
                 <button type="button" class="btn sm icon primary play-btn" data-action="play" data-id="${song.id}"
-                  aria-label="${esc(t('play'))}" title="${esc(t('play'))}" ${playDisabled}>▶</button>
+                  aria-label="${esc(playable ? t('play') : t('noAudioTitle'))}" title="${esc(
+                    playable ? t('play') : t('noAudioTitle')
+                  )}" ${playDisabled}>▶</button>
                 <button type="button" class="btn sm" data-action="edit" data-id="${song.id}">${esc(t('edit'))}</button>
               </span>
             </td>
@@ -2447,7 +2478,8 @@
 
   function playSong(song) {
     if (!song) return;
-    if (!canPlay(song)) {
+    const source = audioSource(song);
+    if (!source) {
       toast(t('noPreviewPlay'), 'error');
       return;
     }
@@ -2463,8 +2495,8 @@
       id: song.id,
       title: song.title,
       artist: song.artist,
-      preview_url: song.preview_url || song.stream_url,
-      is_clip: Boolean(!song.preview_url && song.stream_url),
+      preview_url: source,
+      is_clip: Boolean(!song.preview_url && source),
       deezer_url:
         song.deezer_url ||
         (song.deezer_id ? `https://www.deezer.com/track/${song.deezer_id}` : null),
@@ -2481,7 +2513,9 @@
     } else {
       link.hidden = true;
     }
-    audio.src = song.preview_url || song.stream_url;
+    const refreshPlayer = $('#player-refresh');
+    if (refreshPlayer) refreshPlayer.hidden = state.playerSong.is_clip;
+    audio.src = source;
     try {
       audio.currentTime = 0;
     } catch {
@@ -2514,7 +2548,7 @@
   async function refreshPreviewForSong(songId, { silent = false } = {}) {
     const current = state.songs.find((song) => song.id === songId);
     if (current && current.stream_url && !current.preview_url) {
-      if (!silent) toast(t('clipAudition'), 'ok');
+      if (!silent) toast(t('clipPlaying'), 'ok');
       return { preview_url: current.stream_url };
     }
     try {
@@ -2629,7 +2663,7 @@
     const modalBtn = $('#modal-play');
     if (modalBtn && state.detail) {
       const isCurrent = Boolean(current && current.id === state.detail.id && playing);
-      modalBtn.textContent = isCurrent ? `⏸ ${t('pause')}` : `▶ ${t('playPreviewBtn')}`;
+      modalBtn.textContent = isCurrent ? `⏸ ${t('pause')}` : `▶ ${t('playAudioBtn')}`;
       modalBtn.disabled = !canPlay(state.detail);
     }
   }
@@ -2725,12 +2759,25 @@
     )}${d.year_locked ? ` · 🔒 ${esc(t('lockedBadge'))}` : ''} · ${
       d.playable ? esc(t('playable')) : esc(t('nonPlayable'))
     }${d.active ? '' : ` · ${esc(t('inactiveOnly'))}`}`;
-    const pi = previewInfo(d);
-    const preferredTrack = (d.tracks || []).find((track) => track.is_preferred);
+    const deezerTracks = (d.tracks || []).filter((track) => track.provider === 'deezer');
+    const deezerTrack =
+      deezerTracks.find((track) => track.is_preferred) || deezerTracks[0] || null;
+    const hasDeezer = Boolean(d.deezer_id || deezerTrack);
+    const deezerPreviewUrl = deezerTrack
+      ? deezerTrack.preview_url
+      : d.deezer_id
+      ? d.preview_url
+      : null;
+    const deezerPreviewOk = deezerTrack ? deezerTrack.preview_ok : d.preview_ok;
     const previewDate =
-      (preferredTrack && preferredTrack.preview_checked_at) ||
-      preferredTrack?.release_date ||
-      '—';
+      (deezerTrack && (deezerTrack.preview_checked_at || deezerTrack.release_date)) || '—';
+    const dPi = hasDeezer
+      ? previewInfo({
+          has_preview: Boolean(deezerPreviewUrl),
+          preview_url: deezerPreviewUrl,
+          preview_ok: deezerPreviewOk,
+        })
+      : { cls: '', label: t('noDeezerTrack'), title: t('noDeezerTrack') };
 
     const genreChips = (state.meta?.genres || [])
       .map(
@@ -2811,33 +2858,56 @@
 
     const evidenceHtml = (d.evidence || []).length
       ? d.evidence
-          .map(
-            (ev) => `
+          .map((ev) => {
+            const yearText =
+              ev.proposed_year !== null && ev.proposed_year !== undefined
+                ? String(ev.proposed_year)
+                : t('noYear');
+            const toggle =
+              ev.kind === 'identification'
+                ? `<button type="button" class="btn sm ${
+                    ev.status === 'dismissed' ? '' : 'ghost'
+                  } evidence-toggle" data-evidence-id="${ev.id}" data-evidence-status="${
+                    ev.status === 'dismissed' ? 'active' : 'dismissed'
+                  }">${esc(
+                    ev.status === 'dismissed' ? t('evidenceActivate') : t('evidenceDismiss')
+                  )} · ${esc(ev.source)} · ${esc(ev.external_id || '')}</button>`
+                : '';
+            return `
             <div class="evidence-row">
               <div class="evidence-top">
                 <span class="badge ${evidenceSourceClass(ev.source)}">${esc(
-                  ev.source.startsWith('second:') ? `${t('secondSourceBadge')}: ${ev.source.slice(7)}` : ev.source
+                  ev.source.startsWith('second:')
+                    ? `${t('secondSourceBadge')}: ${ev.source.slice(7)}`
+                    : ev.source
                 )}</span>
-                <strong>${ev.proposed_year ?? '—'}${
+                <strong>${esc(yearText)}${
                   ev.proposed_date
                     ? ` <span class="hint">(${esc(ev.proposed_date)})</span>`
                     : ''
                 }</strong>
                 ${
                   ev.match_score !== null && ev.match_score !== undefined
-                    ? `<span class="score-pill">${esc(t('matchLabel'))} ${Number(ev.match_score).toFixed(3)}</span>`
+                    ? `<span class="score-pill">${esc(t('matchLabel'))} ${Number(
+                        ev.match_score
+                      ).toFixed(3)}</span>`
                     : ''
                 }
                 ${
                   ev.source_url
-                    ? `<a class="mono" href="${esc(ev.source_url)}" target="_blank" rel="noopener">${esc(ev.external_id)} ↗</a>`
+                    ? `<a class="mono" href="${esc(ev.source_url)}" target="_blank" rel="noopener">${esc(
+                        ev.external_id
+                      )} ↗</a>`
                     : `<span class="mono">${esc(ev.external_id)}</span>`
                 }
-                <span class="hint">${esc(t('fetchedLabel'))} ${esc(formatDate(ev.fetched_at))}</span>
+                <span class="hint">${esc(t('fetchedLabel'))} ${esc(
+                  formatDate(ev.fetched_at)
+                )}</span>
+                ${toggle}
               </div>
               ${ev.detail ? `<div class="evidence-detail">${esc(ev.detail)}</div>` : ''}
-            </div>`
-          )
+            </div>`;
+          })
           .join('')
       : `<p class="hint">${esc(t('evidenceEmpty'))}</p>`;
 
@@ -2877,10 +2947,7 @@
 
     $('#modal-body').innerHTML = `
       <div class="detail-links">
-        <button type="button" class="btn sm primary" id="modal-play">▶ ${esc(t('playPreviewBtn'))}</button>
-        <button type="button" class="btn sm" id="modal-refresh-preview">↻ ${esc(t('refreshPreviewBtn'))}</button>
-        <button type="button" class="btn sm" id="modal-check-preview">✓ ${esc(t('checkPreviewBtn'))}</button>
-        ${d.deezer_url ? `<a class="btn sm" href="${esc(d.deezer_url)}" target="_blank" rel="noopener">${esc(t('deezerLink'))}</a>` : ''}
+        <button type="button" class="btn sm primary" id="modal-play">▶ ${esc(t('playAudioBtn'))}</button>
         ${
           d.mb_recording_id
             ? `<a class="btn sm" href="https://musicbrainz.org/recording/${esc(d.mb_recording_id)}" target="_blank" rel="noopener">${esc(t('mbLink'))}</a>`
@@ -2892,11 +2959,6 @@
             : ''
         }
       </div>
-      <p class="hint"><span class="preview-dot ${pi.cls}"></span>${esc(t('preview'))}: ${esc(
-        pi.label
-      )}${d.album ? ` · ${esc(t('albumLabel'))}: ${esc(d.album)}` : ''} · ${esc(
-        t('previewHint', { date: previewDate })
-      )}</p>
 
       <form id="meta-form" class="modal-section" autocomplete="off">
         <h3>${esc(t('secOrganize'))}</h3>
@@ -2977,8 +3039,35 @@
         </div>
       </form>
 
-      <section class="modal-section">
+      <section class="modal-section" id="deezer-section">
         <h3>${esc(t('secTracks'))} <span class="badge muted">${(d.tracks || []).length}</span></h3>
+        <p class="hint">${esc(t('secDeezerHint'))}</p>
+        <p class="hint"><span class="preview-dot ${dPi.cls}"></span>${esc(t('preview'))}: ${esc(
+          dPi.label
+        )}${hasDeezer && d.album ? ` · ${esc(t('albumLabel'))}: ${esc(d.album)}` : ''}${
+          hasDeezer ? ` · ${esc(t('previewHint', { date: previewDate }))}` : ''
+        }</p>
+        ${
+          hasDeezer
+            ? ''
+            : `<p class="hint warn">${esc(t('noDeezerHint'))}</p>`
+        }
+        <div class="modal-actions">
+          <button type="button" class="btn sm" id="modal-play-deezer" ${
+            !hasDeezer || !deezerPreviewUrl ? 'disabled' : ''
+          }>▶ ${esc(t('playDeezerPreview'))}</button>
+          <button type="button" class="btn sm" id="modal-refresh-preview" ${
+            !hasDeezer ? 'disabled' : ''
+          }>↻ ${esc(t('refreshPreviewBtn'))}</button>
+          <button type="button" class="btn sm" id="modal-check-preview" ${
+            !hasDeezer ? 'disabled' : ''
+          }>✓ ${esc(t('checkPreviewBtn'))}</button>
+          ${
+            hasDeezer && d.deezer_url
+              ? `<a class="btn sm" href="${esc(d.deezer_url)}" target="_blank" rel="noopener">${esc(t('deezerLink'))}</a>`
+              : ''
+          }
+        </div>
         <div class="tracks-list">${tracksHtml}</div>
       </section>
 
@@ -3006,7 +3095,11 @@
             : ''
         }
         <div class="modal-actions">
-          ${d.clip && d.clip.url ? `<a class="btn" href="${esc(d.clip.url)}" target="_blank" rel="noopener">▶ ${esc(t('clipAudition'))}</a>` : ''}
+          ${
+            d.clip && d.clip.status === 'ready' && d.clip.url
+              ? `<button type="button" class="btn" id="clip-play-btn">▶ ${esc(t('clipAudition'))}</button>`
+              : ''
+          }
           ${d.clip && d.clip.video_url ? `<a class="btn ghost" href="${esc(d.clip.video_url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ''}
           <button type="button" class="btn" id="identify-btn">${esc(t('identify'))}</button>
           <button type="button" class="btn" id="clip-search-btn">${esc(t('clipSearch'))}</button>
@@ -3053,21 +3146,8 @@
 
       <section class="modal-section">
         <h3>${esc(t('secEvidence'))} <span class="badge muted">${(d.evidence || []).length}</span></h3>
-        <div class="evidence-table">${evidenceHtml}</div>
+        <div class="evidence-table" id="evidence-table">${evidenceHtml}</div>
         <p class="hint">${esc(t('evidenceHint'))}</p>
-        <div id="identification-actions" class="btn-row">
-          ${(d.evidence || [])
-            .filter((item) => item.kind === 'identification')
-            .map(
-              (item) =>
-                `<button type="button" class="btn sm ${item.status === 'dismissed' ? '' : 'ghost'}" data-evidence-id="${item.id}" data-evidence-status="${
-                  item.status === 'dismissed' ? 'active' : 'dismissed'
-                }">${esc(item.status === 'dismissed' ? t('evidenceActivate') : t('evidenceDismiss'))} · ${esc(
-                  item.source
-                )}</button>`
-            )
-            .join('')}
-        </div>
       </section>
 
       <section class="modal-section">
@@ -3337,7 +3417,7 @@
       });
     }
 
-    $('#identification-actions')?.addEventListener('click', async (event) => {
+    $('#evidence-table')?.addEventListener('click', async (event) => {
       const button = event.target.closest('[data-evidence-id]');
       if (!button) return;
       const d = state.detail;
@@ -3358,6 +3438,38 @@
     if (playBtn) {
       playBtn.addEventListener('click', () => {
         if (state.detail) playSong(state.detail);
+      });
+    }
+
+    const clipPlayBtn = $('#clip-play-btn');
+    if (clipPlayBtn) {
+      clipPlayBtn.addEventListener('click', () => {
+        if (state.detail) playSong(state.detail);
+      });
+    }
+
+    const deezerPlayBtn = $('#modal-play-deezer');
+    if (deezerPlayBtn) {
+      deezerPlayBtn.addEventListener('click', async () => {
+        const d = state.detail;
+        if (!d) return;
+        const tracks = d.tracks || [];
+        const deezerTrack =
+          tracks.find((track) => track.provider === 'deezer' && track.is_preferred) ||
+          tracks.find((track) => track.provider === 'deezer') ||
+          null;
+        let previewUrl =
+          (deezerTrack && deezerTrack.preview_url) ||
+          (d.deezer_id ? d.preview_url : null);
+        if (!previewUrl) {
+          const result = await refreshPreviewForSong(d.id, { silent: true });
+          if (!result || !result.preview_url) {
+            toast(t('deezerPreviewUnavailable'), 'error');
+            return;
+          }
+          previewUrl = result.preview_url;
+        }
+        playSong({ ...d, preview_url: previewUrl, stream_url: previewUrl, clip: null });
       });
     }
 

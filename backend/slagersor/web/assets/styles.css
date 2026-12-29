@@ -327,6 +327,18 @@ a {
   cursor: not-allowed;
 }
 
+.btn.play-btn:disabled {
+  opacity: 0.25;
+  filter: grayscale(1);
+}
+
+.evidence-toggle {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 .btn.primary {
   background: var(--primary);
   border-color: var(--primary);

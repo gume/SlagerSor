@@ -118,7 +118,10 @@ def test_identify_flow_discogs_youtube_llm(ident_song, monkeypatch):
         assert ("llm", "identification") in kinds
         manual = [row for row in rows if row.source == "manual" and row.kind == "year"]
         assert manual and manual[0].proposed_year == 1969
-        assert any(row.source.startswith("second:LLM") for row in rows)
+        llm_row = next(row for row in rows if row.source == "llm" and row.kind == "identification")
+        assert llm_row.proposed_year == 1969
+        second_row = next(row for row in rows if row.source.startswith("second:LLM"))
+        assert second_row.proposed_year == 1969
         song = session.get(Song, song_id)
         assert song.year == 1969 and song.year_locked is True
         assert song.year_status in ("verified", "corroborated")
@@ -181,6 +184,8 @@ def test_llm_complete_uses_openai_compatible_endpoint(tmp_path, monkeypatch):
     assert text["json"]["ok"] is True
     assert calls[0][0] == "https://llm.test/v1/chat/completions"
     assert calls[0][1] == "Bearer secret"
+    # Some reasoning models reject temperature: never send it.
+    assert "temperature" not in calls[0][2]
     # A repeat question is served from the cache.
     again = llm.complete("system", "user", settings=settings)
     assert again.get("_cached") is True

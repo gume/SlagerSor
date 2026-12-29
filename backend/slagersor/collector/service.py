@@ -168,11 +168,19 @@ def upsert_evidence(
         )
         session.add(evidence)
     # Only year-kind rows take part in the status rules; identification
-    # candidates (Discogs/YouTube/LLM) stay informational.
+    # candidates (Discogs/YouTube/LLM) stay informational. Identification
+    # rows still keep any year/score they carry so the reviewer can see it.
     if kind == "year":
         evidence.proposed_year = proposed_year
         evidence.proposed_date = proposed_date
         evidence.match_score = match_score
+    else:
+        if proposed_year is not None:
+            evidence.proposed_year = proposed_year
+        if proposed_date is not None:
+            evidence.proposed_date = proposed_date
+        if match_score is not None:
+            evidence.match_score = match_score
     evidence.kind = kind
     evidence.status = status
     evidence.source_url = source_url

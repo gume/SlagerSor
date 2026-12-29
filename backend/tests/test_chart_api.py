@@ -327,6 +327,9 @@ def test_songs_api_filters_and_reports_chart_placements(client, monkeypatch):
     plain = client.get("/api/songs", params={"q": "Mack"}).json()["items"][0]
     assert plain["chart_best_rank"] == 2
     assert plain["chart_count"] == 1
+    assert plain["charts"][0]["year"] == 1959
+    assert plain["charts"][0]["rank"] == 2
+    assert "duration_order" in plain["charts"][0]
 
     # Top-5 without a source includes all ranked year-end entries, not the
     # duration-ordered German list (rank is NULL there).

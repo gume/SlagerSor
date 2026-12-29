@@ -73,6 +73,13 @@ def test_year_falls_back_to_discogs_when_the_llm_gives_none(db_env, tmp_path, mo
         result = identify.identify(session, song)
         assert result["year"]["source"] == "Discogs"
         assert song.year == 1974 and song.year_locked is True
+        from slagersor.models import YearEvidence
+
+        rows = session.query(YearEvidence).filter_by(song_id=song_id).all()
+        discogs_row = next(row for row in rows if row.source == "discogs")
+        assert discogs_row.proposed_year == 1974
+        second_row = next(row for row in rows if row.source.startswith("second:"))
+        assert second_row.proposed_year == 1974
 
 
 def test_year_falls_back_to_llm_knowledge(db_env, tmp_path, monkeypatch):

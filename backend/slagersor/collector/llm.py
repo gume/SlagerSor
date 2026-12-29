@@ -76,9 +76,11 @@ def _cache_path(settings: Settings, key: str) -> Any:
 
 
 def _request_payload(system: str, user: str, *, model: str) -> dict[str, Any]:
+    # Deliberately no ``temperature``: some reasoning models (e.g. Gemini via
+    # an OpenAI-compatible proxy) reject it with HTTP 400 ("temperature is
+    # controlled by reasoning_effort"). The default works for every model.
     return {
         "model": model,
-        "temperature": 0,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
