@@ -10,6 +10,7 @@ step ever sets the gameplay year.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
@@ -22,6 +23,8 @@ from .service import upsert_evidence
 EVIDENCE_SOURCE_DISCOGS = "discogs"
 EVIDENCE_SOURCE_YOUTUBE = "youtube"
 EVIDENCE_SOURCE_LLM = "llm"
+
+logger = logging.getLogger(__name__)
 
 
 def _now_iso() -> str:
@@ -75,12 +78,22 @@ def identify(
         "clip": None,
         "warnings": [],
     }
+    logger.info(
+        "Identify start song=%s title=%r artist=%r use_llm=%s",
+        song.id,
+        song.title,
+        song.artist,
+        use_llm,
+    )
     if discogs.has_token(settings):
         try:
             found = discogs.find(song.title, song.artist, settings=settings)
         except Exception as exc:  # noqa: BLE001 - optional helper
             found = None
             result["warnings"].append(f"Discogs error: {exc}")
+            logger.warning(
+                "Discogs lookup failed song=%s: %s", song.id, exc, exc_info=True
+            )
         if found is not None:
             url = f"https://www.discogs.com/release/{found.release_id}" if found.release_id else None
             result["discogs"] = {
@@ -136,6 +149,9 @@ def identify(
         chosen, candidates = None, []
         result["youtube"] = {"chosen": None, "candidates": []}
         result["warnings"].append(f"YouTube search failed: {exc}")
+        logger.warning(
+            "YouTube search failed song=%s: %s", song.id, exc, exc_info=True
+        )
     # LLM review of the candidates.
     if use_llm and candidates and llm.is_configured(settings):
         try:
@@ -184,6 +200,7 @@ def identify(
         except llm.LLMError as exc:
             result["warnings"].append(f"LLM check failed: {exc}")
             result["llm"] = {"error": str(exc)}
+            logger.error("LLM identification failed song=%s: %s", song.id, exc)
     elif use_llm and not llm.is_configured(settings):
         result["warnings"].append("LLM key not configured (SLAGERSOR_LLM_API_KEY)")
     # YouTube identification evidence (one row per song, refreshed).

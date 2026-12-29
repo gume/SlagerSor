@@ -1584,7 +1584,11 @@ a {
   display: grid;
   gap: 8px;
   max-width: min(380px, calc(100vw - 28px));
-  pointer-events: none;
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  pointer-events: auto;
 }
 
 .toast {
@@ -1607,6 +1611,47 @@ a {
 .toast.ok {
   background: var(--ok);
   color: #fff;
+}
+
+.clip-status {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 9rem;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.clip-status:empty {
+  display: none;
+}
+
+.clip-status.error {
+  color: var(--danger);
+  background: var(--danger-soft);
+  font-weight: 600;
+}
+
+.clip-status.ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+  font-weight: 600;
+}
+
+.chart-year-box {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.chart-year-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 0;
 }
 
 @keyframes toast-in {

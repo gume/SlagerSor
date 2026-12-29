@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from logging.config import fileConfig
 
 from alembic import context
@@ -11,7 +12,10 @@ import slagersor.models  # noqa: F401 - register models with metadata
 
 config = context.config
 
-if config.config_file_name is not None:
+# In the web app/CLI the root logger already has the persistent SlágerSor
+# handlers attached. Running alembic.ini's fileConfig would replace them and
+# disable existing loggers, silencing uvicorn access/startup logs afterwards.
+if config.config_file_name is not None and not logging.getLogger().handlers:
     fileConfig(config.config_file_name)
 
 settings = get_settings()

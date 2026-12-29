@@ -187,6 +187,15 @@ no Deezer match is found yet.
 | `uk_year_end`, `uk_top10_ranked` | `uk_top20_1960_2026.json` | 1960–2026 | Local JSON split by row `source`. Titles are cleaned (`"`, `‡`, `♦`, `(#N)`, medley slashes); known album-chart blocks (1970/1971/2016 `uk_year_end`) are skipped and reported; malformed rows are dropped and reported. |
 | `hungarian_song_list` | `hungarian.txt` (`year;artist;title`) | 1960–2026 | Local TXT; no ranks. Duplicate lines merge; conflicting years for the same normalized artist+title are kept as separate chart entries and listed in the report. |
 
+**Using chart years for undated songs:** a song with no year but existing
+`chart_entries` can take its chart year from the edit modal in one click
+(`POST /api/songs/{id}/chart-year`). It is stored as a locked manual decision with the
+chart source/placement in the evidence table and audit log; if several chart years
+exist the modal offers one button per year. When a Discogs token is configured the
+modal can cross-check the chart year with a Discogs release as a second source: an
+agreeing release marks the song `corroborated`, a differing release year is recorded
+as identification evidence and flagged without discarding the chart information.
+
 **Coverage reporting:** `slagersor-collect charts scrape` (dry run), `charts import`,
 `lists import`, the console import cards, and `GET /api/charts` all report which years
 are present and which nominal years are missing. Scraping/importing only actually

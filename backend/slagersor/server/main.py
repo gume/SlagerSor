@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
 from pathlib import Path
@@ -27,9 +28,19 @@ from ..models import (
     SongClip,
     utcnow,
 )
-from ..collector import chart_import, charts, clips, identify as identify_mod, llm, local_lists, service
+from ..collector import (
+    chart_import,
+    chart_year,
+    charts,
+    clips,
+    identify as identify_mod,
+    llm,
+    local_lists,
+    service,
+)
 from ..collector.http import ProviderError
 from ..collector.service import Collector
+from ..logging_setup import configure_logging
 
 # Charts sorted by play duration rather than by a year-end position. Their
 # entries have no numeric rank; the list order lives in ``raw.list_position``.
@@ -37,6 +48,8 @@ DURATION_ORDER_SOURCES = (charts.DE_NUMBER_ONES_SOURCE, charts.UK_TOP10_SOURCE)
 from .jobs import _STATE_LOCK, job_manager, load_presets
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -577,6 +590,11 @@ class SecondSourceRequest(BaseModel):
     source: str = Field(min_length=1, max_length=64)
     url: str | None = Field(default=None, max_length=500)
     detail: str | None = Field(default=None, max_length=2000)
+
+
+class ChartYearRequest(BaseModel):
+    year: int | None = Field(default=None, ge=1000, le=2100)
+    crosscheck: bool = True
 
 
 class LocalImportRequest(BaseModel):
@@ -1507,6 +1525,13 @@ def create_app() -> FastAPI:
 
     @app.post("/api/songs/{song_id}/identify")
     def identify_song(song_id: int, body: IdentifyRequest) -> dict[str, Any]:
+        logger.info(
+            "Identify request song_id=%s use_llm=%s limit=%s apply_year=%s",
+            song_id,
+            body.use_llm,
+            body.limit,
+            body.apply_year,
+        )
         with session_scope() as session:
             song = _get_song_or_404(session, song_id)
             try:
@@ -1518,11 +1543,64 @@ def create_app() -> FastAPI:
                     apply_year=body.apply_year,
                 )
             except Exception as exc:  # noqa: BLE001 - optional helpers must not 500
+                logger.exception("Identify failed song_id=%s", song_id)
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             session.flush()
             # Re-fetch so the freshly stored identification/clip rows are visible.
             session.expire_all()
             result["song"] = _song_detail(session, song_id)
+            warnings = result.get("warnings") or []
+            llm_error = (result.get("llm") or {}).get("error")
+            if warnings or llm_error:
+                logger.warning(
+                    "Identify finished with issues song_id=%s llm_error=%s warnings=%s",
+                    song_id,
+                    llm_error,
+                    " | ".join(str(item) for item in warnings),
+                )
+            else:
+                logger.info(
+                    "Identify finished song_id=%s discogs=%s youtube=%s llm=%s year=%s",
+                    song_id,
+                    bool(result.get("discogs")),
+                    bool((result.get("youtube") or {}).get("chosen")),
+                    bool((result.get("llm") or {}).get("choice")),
+                    (result.get("year") or {}).get("year"),
+                )
+        return result
+
+    @app.post("/api/songs/{song_id}/chart-year")
+    def song_chart_year(song_id: int, body: ChartYearRequest) -> dict[str, Any]:
+        """Apply a year already recorded on the song's chart entries."""
+        logger.info(
+            "Chart-year request song_id=%s year=%s crosscheck=%s",
+            song_id,
+            body.year,
+            body.crosscheck,
+        )
+        with session_scope() as session:
+            song = _get_song_or_404(session, song_id)
+            try:
+                result = chart_year.apply_chart_year(
+                    session,
+                    song,
+                    year=body.year,
+                    crosscheck=body.crosscheck,
+                    actor="web",
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception:
+                logger.exception("Chart-year apply failed song_id=%s", song_id)
+                raise
+            session.expire_all()
+            result["song"] = _song_detail(session, song_id)
+        if result.get("warnings"):
+            logger.warning(
+                "Chart-year finished with warnings song_id=%s warnings=%s",
+                song_id,
+                " | ".join(str(item) for item in result["warnings"]),
+            )
         return result
 
     @app.post("/api/songs/{song_id}/second-source")
@@ -1671,6 +1749,13 @@ def run() -> None:
     from ..collector.cli import _run_migrations
 
     settings = get_settings()
+    log_path = configure_logging()
+    logger.info(
+        "Starting slagersor-web host=%s port=%s log_file=%s",
+        os.environ.get("SLAGERSOR_WEB_HOST") or getattr(settings, "web_host", "127.0.0.1"),
+        os.environ.get("SLAGERSOR_WEB_PORT") or getattr(settings, "web_port", 8765),
+        log_path,
+    )
     _run_migrations()
     with session_scope() as session:
         service.seed_genres(session)
@@ -1694,11 +1779,13 @@ def run() -> None:
         f"SlágerSor collection console: http://{host}:{port}{root_path} "
         f"(proxy headers: {'on' if proxy_headers_enabled else 'off'})"
     )
+    print(f"Application log file: {log_path}")
     uvicorn.run(
         app,
         host=host,
         port=port,
         log_level=os.environ.get("SLAGERSOR_WEB_LOG_LEVEL", "info"),
+        log_config=None,
         root_path=root_path,
         proxy_headers=proxy_headers_enabled,
         forwarded_allow_ips=forwarded_allow_ips,

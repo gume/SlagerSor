@@ -48,10 +48,23 @@ SLAGERSOR_FORWARDED_ALLOW_IPS=127.0.0.1       # the proxy's address ("*" for doc
 | `SLAGERSOR_FORWARDED_ALLOW_IPS` | `127.0.0.1` | which proxy addresses are trusted. |
 | `SLAGERSOR_ROOT_PATH` | empty | path prefix when mounted under a sub-path. |
 | `SLAGERSOR_WEB_LOG_LEVEL` | `info` | uvicorn log level. |
+| `SLAGERSOR_LOG_FILE` | `<data_dir>/logs/slagersor.log` | persistent rotating application log (identify/LLM/Discogs/YouTube errors, API jobs, warnings). |
+| `SLAGERSOR_LOG_LEVEL` | `INFO` | application log level for the persistent file. |
+| `SLAGERSOR_WEB_LOG` | `<checkout>/data/logs/web.log` | process stdout/stderr log written by `start.sh`. |
 | `SLAGERSOR_CORS_ORIGINS` | empty | comma list; normally not needed. |
 
 Interactive API docs are served at `/api/docs` (OpenAPI at `/api/openapi.json`), which
 also helps when checking a proxy setup.
+
+### Logs
+
+The web server and CLI write to one persistent, rotating log file
+(`data/logs/slagersor.log` by default, 5 MB × 5 backups). Set `SLAGERSOR_LOG_FILE` to
+move it. Identify requests, LLM parsing/provider failures, Discogs/YouTube fallbacks,
+chart-year applies and uncaught exceptions include song/request context so problems can
+be analyzed later; secrets and request bodies/tokens are never logged. `start.sh` also
+writes the raw process output to `data/logs/web.log` (override with
+`SLAGERSOR_WEB_LOG`). Both live under the git-ignored `data/` directory.
 
 ## 3. Reverse proxy examples
 

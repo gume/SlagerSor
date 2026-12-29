@@ -192,6 +192,58 @@ def test_llm_complete_uses_openai_compatible_endpoint(tmp_path, monkeypatch):
     assert len(calls) == 1
 
 
+def test_llm_complete_reads_structured_content_blocks(tmp_path, monkeypatch):
+    from slagersor.config import Settings
+
+    settings = Settings(
+        data_dir=tmp_path,
+        llm_base_url="https://llm.test/v1",
+        llm_model="reasoning-model",
+        llm_api_key="secret",
+        llm_min_interval_s=0,
+    )
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        return httpx.Response(
+            200,
+            json={
+                "model": "reasoning-model",
+                "choices": [
+                    {
+                        "message": {
+                            "content": [
+                                {"type": "thinking", "thinking": "Let me think {not json}"},
+                                {
+                                    "type": "text",
+                                    "text": (
+                                        "Here is the answer:\n"
+                                        '{"choice": "v1", "confidence": 0.8, '
+                                        '"reason": "same", "year": 1971}'
+                                    ),
+                                },
+                            ]
+                        }
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    result = llm.complete("system", "structured", settings=settings)
+    assert result["json"]["choice"] == "v1"
+    assert result["json"]["year"] == 1971
+    assert "not json" not in result["content"]
+    verdict = llm.check_identification(
+        chart={"year": 1970, "artist": "A", "title": "T"},
+        discogs=None,
+        candidates=[{"id": "v1", "title": "T"}],
+        settings=settings,
+        cache=False,
+    )
+    assert verdict.choice == "v1"
+    assert verdict.year_hint == 1971
+
+
 def test_llm_errors_are_readable(tmp_path, monkeypatch):
     from slagersor.config import Settings
 

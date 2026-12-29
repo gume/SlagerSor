@@ -42,8 +42,10 @@ Implemented in v0.1:
 - HTML collection console (`slagersor-web`, served from `backend/slagersor/web/`):
   catalog browser with filters/sort/pagination, stat cards, detail dialog with tracks,
   evidence and audit trail, Deezer preview playback, manual year lock/override, unlock,
-  metadata and genre editing, bulk actions, discovery and enrichment jobs, job progress
-  and durable discovery-run history, CSV export, EN/HU toggle and light/dark theme.
+  metadata and genre editing, one-click chart-year apply for undated songs (with
+  optional Discogs cross-check), bulk actions, discovery and enrichment jobs, job
+  progress and durable discovery-run history, CSV export, EN/HU toggle and light/dark
+  theme. Persistent rotating logs live in `data/logs/`.
 - Fixture-based test suite (no live network; 54 tests) covering matching, MusicBrainz
   release selection, HTTP retries/cache, service logic, API and background jobs.
 

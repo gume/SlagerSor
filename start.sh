@@ -6,7 +6,9 @@ cd "$(dirname "$0")"
 
 HOST="${SLAGERSOR_WEB_HOST:-127.0.0.1}"
 PORT="${SLAGERSOR_WEB_PORT:-8765}"
-LOG="${SLAGERSOR_WEB_LOG:-/tmp/slagersor-web.log}"
+LOG="${SLAGERSOR_WEB_LOG:-$PWD/data/logs/web.log}"
+APP_LOG="${SLAGERSOR_LOG_FILE:-$PWD/data/logs/slagersor.log}"
+mkdir -p "$(dirname "$LOG")" "$(dirname "$APP_LOG")"
 
 if [[ ! -x .venv/bin/python ]]; then
   echo "Creating the virtualenv…"
@@ -58,7 +60,9 @@ if port_busy; then
   fi
 fi
 
-echo "Starting slagersor-web on http://${HOST}:${PORT} (log: ${LOG})"
+echo "Starting slagersor-web on http://${HOST}:${PORT}"
+echo "Process output: ${LOG}"
+echo "Application log: ${APP_LOG}"
 if [[ -t 1 ]]; then
   exec .venv/bin/slagersor-web "$@"
 fi

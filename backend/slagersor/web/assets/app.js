@@ -197,6 +197,13 @@
       identifyResult: 'Discogs: {discogs} · YouTube: {video} · LLM: {llm}',
       identifyYearApplied: 'Identified year applied: {year} (locked, source stored as evidence)',
       identifyNone: 'No candidates',
+      chartYearUse: 'Use chart year {year}',
+      chartYearHint:
+        'No year is set yet. This song already has chart entries — apply a chart year in one click, optionally cross-checking it with Discogs.',
+      chartYearCrosscheck: 'Cross-check with Discogs',
+      chartYearRunning: 'Applying chart year {year}…',
+      chartYearSaved: 'Chart year {year} applied and locked',
+      chartYearFailed: 'Could not apply chart year: {error}',
       openDiscogs: 'Discogs release ↗',
       openVideo: 'YouTube candidate ↗',
       llmConfidence: 'confidence {value}',
@@ -569,6 +576,13 @@
       identifyResult: 'Discogs: {discogs} · YouTube: {video} · LLM: {llm}',
       identifyYearApplied: 'Azonosított év beállítva: {year} (zárolva, a forrás bizonyítékként eltárolva)',
       identifyNone: 'Nincs jelölt',
+      chartYearUse: 'Slágerlista éve: {year}',
+      chartYearHint:
+        'Még nincs beállított év. A dalhoz tartoznak slágerlista-bejegyzések – egy kattintással alkalmazhatod a slágerlista évét, opcionálisan Discogs-egyeztetéssel.',
+      chartYearCrosscheck: 'Discogs egyeztetés',
+      chartYearRunning: '{year} slágerlista év alkalmazása…',
+      chartYearSaved: '{year} slágerlista év beállítva és zárolva',
+      chartYearFailed: 'Nem sikerült a slágerlista évét alkalmazni: {error}',
       openDiscogs: 'Discogs kiadás ↗',
       openVideo: 'YouTube jelölt ↗',
       llmConfidence: 'megbízhatóság {value}',
@@ -822,6 +836,7 @@
     editingId: null,
     detail: null,
     modalOpen: false,
+    modalStatus: null,
     lastFocused: null,
     playerSong: null,
     audio: null,
@@ -857,6 +872,22 @@
           return '&#39;';
       }
     });
+  }
+
+  function shortMessage(value, max = 320) {
+    const text = String(value ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text.length <= max) return text;
+    return `${text.slice(0, max - 1)}…`;
+  }
+
+  function setModalStatus(text, level = '') {
+    state.modalStatus = text ? { text: String(text), level } : null;
+    const status = $('#clip-status');
+    if (!status) return;
+    status.textContent = text || '';
+    status.className = `hint clip-status${level ? ` ${level}` : ''}`;
   }
 
   function clampInt(value, min, max, fallback) {
@@ -1147,9 +1178,9 @@
     const el = document.createElement('div');
     el.className = `toast ${type}`;
     el.setAttribute('role', type === 'error' ? 'alert' : 'status');
-    el.textContent = message;
+    el.textContent = shortMessage(message, 600);
     box.appendChild(el);
-    while (box.children.length > 4) box.removeChild(box.firstElementChild);
+    while (box.children.length > 3) box.removeChild(box.firstElementChild);
     window.setTimeout(() => el.remove(), type === 'error' ? 6500 : 4200);
   }
 
@@ -2708,6 +2739,7 @@
     state.editingId = songId;
     state.detail = null;
     state.modalOpen = true;
+    state.modalStatus = null;
     const modal = $('#modal');
     modal.hidden = false;
     document.body.style.overflow = 'hidden';
@@ -2735,6 +2767,7 @@
     state.modalOpen = false;
     state.editingId = null;
     state.detail = null;
+    state.modalStatus = null;
     const modal = $('#modal');
     modal.hidden = true;
     document.body.style.overflow = '';
@@ -2856,6 +2889,35 @@
           .join('')
       : `<p class="hint">${esc(t('chartsEmpty'))}</p>`;
 
+    const chartYears = [
+      ...new Set(
+        (d.charts || [])
+          .map((chart) => Number(chart.chart_year))
+          .filter((year) => Number.isFinite(year) && year > 0)
+      ),
+    ].sort((a, b) => a - b);
+    const showChartYear = chartYears.length > 0 && (!d.year || !d.year_locked);
+    const chartYearBox = showChartYear
+      ? `<div class="chart-year-box" id="chart-year-box">
+          <p class="hint">${esc(t('chartYearHint'))}</p>
+          <div class="modal-actions chart-year-actions">
+            ${chartYears
+              .map(
+                (year) =>
+                  `<button type="button" class="btn primary chart-year-btn" data-chart-year="${year}">${esc(
+                    t('chartYearUse', { year })
+                  )}</button>`
+              )
+              .join('')}
+            <label class="check">
+              <input type="checkbox" id="chart-year-crosscheck" checked>
+              <span>${esc(t('chartYearCrosscheck'))}</span>
+            </label>
+          </div>
+        </div>`
+      : '';
+
+    const modalStatus = state.modalStatus || { text: '', level: '' };
     const evidenceHtml = (d.evidence || []).length
       ? d.evidence
           .map((ev) => {
@@ -2995,6 +3057,7 @@
           d.year_locked ? `<span class="badge primary">🔒 ${esc(t('lockedBadge'))}</span>` : ''
         }</h3>
         <p class="hint">${esc(t('overrideHint'))}</p>
+        ${chartYearBox}
         <div class="modal-grid">
           <label class="field">
             <span>${esc(t('yearLabel'))}</span>
@@ -3085,7 +3148,9 @@
               }</p>`
             : ''
         }
-        <div id="clip-status" class="hint"></div>
+        <div id="clip-status" class="hint clip-status${modalStatus.level ? ` ${esc(modalStatus.level)}` : ''}">${esc(
+          modalStatus.text || ''
+        )}</div>
         <div id="clip-candidates" class="clip-candidates"></div>
         ${
           d.clip && d.clip.status === 'candidate'
@@ -3162,21 +3227,22 @@
   async function buildClip(videoUrl) {
     const d = state.detail;
     if (!d) return;
-    const status = $('#clip-status');
     const buttons = $$('#clip-section .btn');
     buttons.forEach((button) => {
       button.disabled = true;
     });
-    if (status) status.textContent = t('clipRunning');
+    setModalStatus(t('clipRunning'));
     try {
       await postJson(`/api/songs/${d.id}/clip`, videoUrl ? { video_url: videoUrl } : {});
       toast(t('clipDownloaded'), 'ok');
       state.detail = await api(`/api/songs/${d.id}`);
       if (state.modalOpen) renderModal();
+      setModalStatus(t('clipDownloaded'), 'ok');
       await loadSongs();
     } catch (err) {
-      toast(t('clipFailed', { error: err.message }), 'error');
-      if (status) status.textContent = t('clipFailed', { error: err.message });
+      const message = t('clipFailed', { error: err.message });
+      toast(message, 'error');
+      setModalStatus(message, 'error');
       buttons.forEach((button) => {
         button.disabled = false;
       });
@@ -3277,6 +3343,42 @@
       });
     }
 
+    $$('.chart-year-btn').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const d = state.detail;
+        if (!d) return;
+        const year = Number(button.dataset.chartYear);
+        const crosscheck = $('#chart-year-crosscheck')?.checked ?? true;
+        $$('.chart-year-btn').forEach((item) => {
+          item.disabled = true;
+        });
+        setModalStatus(t('chartYearRunning', { year }));
+        try {
+          const result = await postJson(`/api/songs/${d.id}/chart-year`, {
+            year,
+            crosscheck,
+          });
+          state.detail = result.song || (await api(`/api/songs/${d.id}`));
+          if (state.modalOpen) renderModal();
+          const warnings = (result.warnings || []).filter(Boolean);
+          const applied = result.applied !== false && result.year;
+          const message = applied
+            ? t('chartYearSaved', { year: result.year.year })
+            : warnings[0] || t('chartYearFailed', { error: 'not applied' });
+          setModalStatus([message, ...warnings].join('\n'), warnings.length ? 'error' : 'ok');
+          toast(warnings.length ? warnings[0] : message, warnings.length ? 'error' : 'ok');
+          await refreshAll();
+        } catch (err) {
+          const message = t('chartYearFailed', { error: err.message });
+          setModalStatus(message, 'error');
+          toast(message, 'error');
+          $$('.chart-year-btn').forEach((item) => {
+            item.disabled = false;
+          });
+        }
+      });
+    });
+
     const unlockBtn = $('#unlock-btn');
     if (unlockBtn) {
       unlockBtn.addEventListener('click', async () => {
@@ -3300,9 +3402,8 @@
         const d = state.detail;
         if (!d) return;
         const box = $('#clip-candidates');
-        const status = $('#clip-status');
         clipSearchBtn.disabled = true;
-        if (status) status.textContent = '…';
+        setModalStatus('…');
         try {
           const tools = await api('/api/clips/tools');
           const missing = Object.entries(tools)
@@ -3310,7 +3411,7 @@
             .map(([name]) => name);
           if (missing.length) throw new Error(t('clipToolsMissing', { tools: missing.join(', ') }));
           const result = await postJson(`/api/songs/${d.id}/clip/search`, {});
-          if (status) status.textContent = result.chosen ? result.chosen.title : '';
+          setModalStatus(result.chosen ? result.chosen.title : '', 'ok');
           if (box) {
             box.innerHTML = `<p class="hint">${esc(t('clipCandidates'))}</p>` + (result.candidates || [])
               .map(
@@ -3323,7 +3424,7 @@
               .join('');
           }
         } catch (err) {
-          if (status) status.textContent = t('clipFailed', { error: err.message });
+          setModalStatus(t('clipFailed', { error: err.message }), 'error');
         } finally {
           clipSearchBtn.disabled = false;
         }
@@ -3358,34 +3459,40 @@
       identifyBtn.addEventListener('click', async () => {
         const d = state.detail;
         if (!d) return;
-        const status = $('#clip-status');
         identifyBtn.disabled = true;
-        if (status) status.textContent = t('identifyRunning');
+        setModalStatus(t('identifyRunning'));
         try {
           const result = await postJson(`/api/songs/${d.id}/identify`, { use_llm: true });
-          state.detail = await api(`/api/songs/${d.id}`);
+          state.detail = result.song || (await api(`/api/songs/${d.id}`));
           if (state.modalOpen) renderModal();
           const foundYear = result.year && result.year.year;
-          if (status) {
-            status.textContent = foundYear
-              ? t('identifyYearApplied', { year: foundYear })
-              : t('identifyDone');
-          }
           const info = result.llm || {};
-          toast(
-            t('identifyResult', {
-              discogs: (result.discogs && result.discogs.release_id) || '—',
-              video: (result.youtube && result.youtube.chosen && result.youtube.chosen.video_id) || '—',
-              llm: info.choice ? `${info.choice} (${info.confidence ?? '?'})` : '—',
-            }),
-            'ok'
-          );
-          for (const warning of result.warnings || []) toast(warning, 'error');
+          const summary = t('identifyResult', {
+            discogs: (result.discogs && result.discogs.release_id) || '—',
+            video: (result.youtube && result.youtube.chosen && result.youtube.chosen.video_id) || '—',
+            llm: info.choice ? `${info.choice} (${info.confidence ?? '?'})` : '—',
+          });
+          const warnings = (result.warnings || []).map(String).filter(Boolean);
+          if (info.error && !warnings.some((item) => item.includes(info.error))) {
+            warnings.push(`LLM: ${info.error}`);
+          }
+          const lines = [
+            foundYear ? t('identifyYearApplied', { year: foundYear }) : t('identifyDone'),
+            summary,
+            ...warnings,
+          ];
+          const failed =
+            Boolean(info.error) ||
+            warnings.some((item) => /error|fail|not configured/i.test(item));
+          setModalStatus(lines.join('\n'), failed ? 'error' : 'ok');
+          toast(failed ? warnings[0] || info.error : summary, failed ? 'error' : 'ok');
           await loadSongs();
         } catch (err) {
-          toast(t('identifyFailed', { error: err.message }), 'error');
-          if (status) status.textContent = t('identifyFailed', { error: err.message });
-          identifyBtn.disabled = false;
+          const message = t('identifyFailed', { error: err.message });
+          setModalStatus(message, 'error');
+          toast(message, 'error');
+          const current = $('#identify-btn');
+          if (current) current.disabled = false;
         }
       });
     }

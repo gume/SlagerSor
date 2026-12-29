@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -27,6 +28,8 @@ from typing import Any
 import httpx
 
 from ..config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "llm-check-v2"
 
@@ -75,6 +78,31 @@ def _cache_path(settings: Settings, key: str) -> Any:
     return folder / f"{key}.json"
 
 
+def _content_text(value: Any) -> str:
+    """Extract the visible answer text from an OpenAI-compatible message.
+
+    Some reasoning models (Mistral/Gemini proxies) return ``content`` as a list
+    of blocks such as ``[{"type": "thinking", ...}, {"type": "text", "text":
+    "{...}"}]`` instead of a plain string. Thinking blocks must be ignored so
+    the final JSON answer is parsed reliably.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "\n".join(filter(None, (_content_text(item) for item in value)))
+    if isinstance(value, dict):
+        block_type = str(value.get("type") or "").lower()
+        if block_type in {"thinking", "reasoning", "redacted_thinking"}:
+            return ""
+        for key in ("text", "content", "value", "output_text"):
+            if key in value:
+                return _content_text(value.get(key))
+        return ""
+    return str(value)
+
+
 def _request_payload(system: str, user: str, *, model: str) -> dict[str, Any]:
     # Deliberately no ``temperature``: some reasoning models (e.g. Gemini via
     # an OpenAI-compatible proxy) reject it with HTTP 400 ("temperature is
@@ -110,6 +138,7 @@ def complete(
     path = _cache_path(current, digest)
     if cache and path.exists():
         try:
+            logger.info("LLM cache hit model=%s", current.llm_model)
             return {**json.loads(path.read_text(encoding="utf-8")), "_cached": True}
         except (OSError, ValueError):
             pass
@@ -127,12 +156,33 @@ def complete(
             last_error = f"network error: {exc}"
         else:
             if response.status_code == 200:
-                data = response.json()
+                try:
+                    data = response.json()
+                except ValueError as exc:
+                    raise LLMError(
+                        f"LLM returned invalid JSON HTTP body: {response.text[:200]}"
+                    ) from exc
                 message = (data.get("choices") or [{}])[0].get("message") or {}
-                content = message.get("content") or ""
+                content = _content_text(
+                    message.get("content")
+                    if message.get("content") is not None
+                    else message.get("text")
+                )
+                if not content.strip():
+                    content = _content_text(message.get("reasoning_content"))
                 parsed = _extract_json(content)
                 if parsed is None:
+                    logger.warning(
+                        "LLM non-JSON answer model=%s content=%r",
+                        data.get("model") or current.llm_model,
+                        content[:500],
+                    )
                     raise LLMError(f"LLM returned non-JSON content: {content[:200]}")
+                logger.info(
+                    "LLM response ok model=%s chars=%d",
+                    data.get("model") or current.llm_model,
+                    len(content),
+                )
                 result = {
                     "content": content,
                     "json": parsed,
@@ -148,6 +198,12 @@ def complete(
                 return result
             body = response.text[:200]
             last_error = f"HTTP {response.status_code}: {body}"
+            logger.warning(
+                "LLM request failed model=%s status=%s body=%s",
+                current.llm_model,
+                response.status_code,
+                body,
+            )
             if response.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
                 time.sleep(min(20.0, 2.0 * (2**attempt)))
                 continue
@@ -157,25 +213,44 @@ def complete(
                     "Try SLAGERSOR_LLM_MODEL=gemini-flash-latest (or another current model)."
                 )
             break
+    if last_error and last_error.startswith("HTTP"):
+        logger.error("LLM request ultimately failed model=%s error=%s", current.llm_model, last_error)
     raise LLMError(last_error or "LLM request failed")
 
 
 _JSON_BLOCK = re.compile(r"\{.*\}", re.S)
 
 
-def _extract_json(content: str) -> dict[str, Any] | None:
-    text = str(content or "").strip()
+def _extract_json(content: Any) -> dict[str, Any] | None:
+    text = _content_text(content).strip()
+    if not text:
+        return None
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
-    match = _JSON_BLOCK.search(text)
-    if not match:
-        return None
+    # First try the whole answer (the common case after stripping fences).
     try:
-        value = json.loads(match.group(0))
+        value = json.loads(text)
+        if isinstance(value, dict):
+            return value
     except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
+        pass
+    # Otherwise scan for embedded JSON objects. Prefer one that looks like an
+    # answer (some models put explanatory prose before/after the JSON).
+    decoder = json.JSONDecoder()
+    fallback: dict[str, Any] | None = None
+    for match in re.finditer(r"\{", text):
+        try:
+            value, _end = decoder.raw_decode(text, match.start())
+        except ValueError:
+            continue
+        if not isinstance(value, dict):
+            continue
+        if fallback is None:
+            fallback = value
+        if {"choice", "confidence", "year", "year_hint", "reason", "date"} & set(value):
+            return value
+    return fallback
 
 
 SYSTEM_PROMPT = (

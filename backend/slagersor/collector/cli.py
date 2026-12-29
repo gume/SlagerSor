@@ -89,6 +89,9 @@ def main_callback(
     ),
 ) -> None:
     """SlágerSor catalog collector CLI."""
+    from ..logging_setup import configure_logging
+
+    configure_logging()
     ctx.ensure_object(dict)
     ctx.obj["database"] = database
     if database:

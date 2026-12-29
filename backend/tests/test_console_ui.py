@@ -40,4 +40,19 @@ def test_console_playback_and_editor_controls_are_wired(client):
     assert "const compact = (song.charts || []).map" in js
     assert "chart_placements" in js
 
+    # Missing-year songs can apply an existing chart year in one click, with an
+    # optional Discogs cross-check; the status survives a modal re-render and
+    # long errors are readable/scrollable instead of off-screen.
+    assert "chart-year-btn" in js
+    assert "data-chart-year" in js
+    assert "chart-year-crosscheck" in js
+    assert "/chart-year" in js
+    assert "setModalStatus" in js
+    assert "state.modalStatus" in js
+    assert "shortMessage" in js
+    css = client.get("/assets/styles.css").text
+    assert ".clip-status" in css
+    assert "max-height" in css and "overflow-y: auto" in css
+    assert "chartYearUse" in js
+
     assert "v=console-fixes" in html
