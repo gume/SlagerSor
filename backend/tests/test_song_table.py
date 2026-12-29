@@ -129,3 +129,56 @@ def test_import_reports_unknown_and_invalid_rows(client):
     ).json()
     assert [item["title"] for item in report["not_found"]] == ["Nowhere"]
     assert report["invalid"] and "year" in report["invalid"][0]["error"].lower()
+
+
+def test_import_writes_corrected_title_and_artist(client):
+    _seed_catalog()
+    exported = client.get("/api/songs/table/export?format=csv").text
+    rows = _rows(exported.lstrip("\ufeff"))
+    # A wrong spelling is fixed in the review file.
+    assert rows[0]["title"] == "Mack the Knife"
+    rows[0]["title"] = "Mack the Knife (Edit; 2006 Remaster)"
+    rows[0]["artist"] = "Bobby Darin & Orchestra"
+    rows[0]["year_date"] = "1959-01"
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=list(rows[0]))
+    writer.writeheader()
+    writer.writerows(rows)
+    report = client.post(
+        "/api/songs/table/import", json={"content": buffer.getvalue(), "format": "csv"}
+    ).json()
+    assert report["updated"] == 1, report
+    assert {"title", "artist"} <= set(report["changes"][0]["fields"])
+    song_id = rows[0]["id"]
+    detail = client.get(f"/api/songs/{song_id}").json()
+    assert detail["title"] == "Mack the Knife (Edit; 2006 Remaster)"
+    assert detail["artist"] == "Bobby Darin & Orchestra"
+
+    # An untouched export no longer reports the same row as changed.
+    again = client.post(
+        "/api/songs/table/import",
+        json={"content": client.get("/api/songs/table/export?format=csv").text, "format": "csv"},
+    ).json()
+    assert again["updated"] == 0, again
+
+
+def test_import_keeps_artist_and_title_when_unchanged(client):
+    _seed_catalog()
+    exported = client.get("/api/songs/table/export?format=json").json()
+    for song in exported["songs"]:
+        if song["title"] == "Africa":
+            song["year"] = 1981
+    report = client.post(
+        "/api/songs/table/import", json={"content": json.dumps(exported), "format": "json"}
+    ).json()
+    assert report["updated"] == 1, report
+    africa = next(song for song in exported["songs"] if song["title"] == "Africa")
+    detail = client.get(f"/api/songs/{africa['id']}").json()
+    assert detail["title"] == "Africa"
+    assert detail["artist"] == "Toto"
+    # A row without an id and with its ORIGINAL title still matches.
+    africa["id"] = ""
+    again = client.post(
+        "/api/songs/table/import", json={"content": json.dumps(exported), "format": "json"}
+    ).json()
+    assert again["unchanged"] == 2 and again["not_found"] == [], again

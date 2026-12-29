@@ -1777,10 +1777,16 @@
     ];
     if (report.dry_run) rows.push(t('tableImportDryResult'));
     (report.changes || []).slice(0, 15).forEach((change) => {
+      const renamed =
+        change.fields.includes('title') || change.fields.includes('artist')
+          ? ` (${change.old_artist ?? ''} — ${change.old_title ?? ''} → ${change.artist} — ${change.title})`
+          : '';
       rows.push(
         `✔ #${change.id} ${change.artist} — ${change.title}: ${change.fields.join(', ')}${
-          change.fields.includes('year') ? ` (${change.year ?? '–'} → ${change.new_year ?? '–'})` : ''
-        }`
+          change.fields.includes('year')
+            ? ` (${change.year ?? '–'} → ${change.new_year ?? '–'})`
+            : ''
+        }${renamed}`
       );
     });
     (report.not_found || []).slice(0, 10).forEach((item) => {

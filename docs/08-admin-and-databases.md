@@ -65,8 +65,9 @@ The Databases panel has a **Song table (batch review)** section:
 - Edit the file anywhere, then `POST /api/songs/table/import {content, format,
   dry_run}` (or the "Import edited CSV/JSON…" button). Rows are matched by `id`
   first, then by normalized artist+title; unknown songs are reported, never
-  created. Empty cells mean "no change"; `genres` accept `;` or `,`; the `note`
-  column documents the review in the audit/evidence.
+  created. Empty cells mean "no change"; **changed `artist`/`title` cells are
+  written back** (a row found by id may be renamed in the file); `genres` accept
+  `;` or `,`; the `note` column documents the review in the audit/evidence.
 - A changed `year`, `year_date` or `year_status` is stored as a **locked manual
   decision** (with the note as the citing evidence), so a later automatic
   verification does not undo the reviewed value. "Only check" (dry run) shows

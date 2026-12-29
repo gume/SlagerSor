@@ -263,6 +263,14 @@ def import_songs(
                 )
                 continue
             payload: dict[str, Any] = {}
+            # The review's purpose: the corrected artist/title are written back
+            # too (a row found by id may have been renamed in the file).
+            has_title = "title" in row and row.get("title") is not None
+            has_artist = "artist" in row and row.get("artist") is not None
+            if has_title and title and title != song.title:
+                payload["title"] = title
+            if has_artist and artist and artist != song.artist:
+                payload["artist"] = artist
             year = _year_value(row.get("year"))
             date = _date_value(row.get("year_date"))
             status = _text(row.get("year_status"))
@@ -316,9 +324,23 @@ def import_songs(
                 payload["note"] = "Changed by a batch import"
             before = {
                 key: getattr(song, key)
-                for key in ("year", "year_date", "year_status", "year_locked", "scope", "active")
+                for key in (
+                    "title",
+                    "artist",
+                    "year",
+                    "year_date",
+                    "year_status",
+                    "year_locked",
+                    "scope",
+                    "active",
+                )
             }
             service.update_song(session, song.id, payload, actor=actor, note=payload["note"])
+            if "title" in payload or "artist" in payload:
+                # The same file may contain the old and the new spelling.
+                new_key = global_store.song_key(song.title, song.artist)
+                if new_key and new_key != "|":
+                    by_key[new_key] = song
             report["updated"] += 1
             report["changes"].append(
                 {
@@ -328,6 +350,8 @@ def import_songs(
                     "fields": sorted(key for key in payload if key != "note"),
                     "year": before["year"],
                     "new_year": song.year,
+                    "old_title": before["title"],
+                    "old_artist": before["artist"],
                 }
             )
         except ValueError as exc:
