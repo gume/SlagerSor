@@ -127,9 +127,17 @@ and scan/repair endpoints:
 | Discogs | `discogs_release_id` or a Discogs identification row | release lookup (needs `DISCOGS_PAT`) |
 
 - `GET /api/links/{provider}?database=…` — totals, missing rows, songs with only a
-  local clip, songs without a year.
+  local clip, songs without a year. It only reads the catalog (a few ms); the
+  console shows the fresh counts in a toast. For Deezer it also says how many
+  missing songs were already searched without a hit (`already_checked`) and how
+  many can still be retried.
 - `POST /api/links/{provider}/repair` — with `limit` runs synchronously; without it
-  queues the `source_check` background job (workers only write the selected database).
+  queues the `source_check` background job (it appears under Background jobs with
+  its progress; workers only write the selected database). "Repair now" reports
+  how many songs were tried; when nothing is left to retry it says so.
+- The song dialog's Deezer section offers **Search Deezer** for songs without a
+  track: "identify first" (Discogs/LLM spelling, then the fallback Deezer searches)
+  or "Deezer only"; the job runs for that one song and the dialog awaits it.
 - Searches use ordered fallback spellings: full credit → cleaned credit → punctuation
   removed (`,` `.` `:` `;` …) → fully normalised → accents folded → loose
   title+artist → title first → title only, then Discogs-suggested spellings when a

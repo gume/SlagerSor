@@ -272,6 +272,13 @@
       linkRepairQueued: '{provider}: full repair queued',
       linkRepairDone: '{provider}: {linked} linked, {failed} still missing',
       linkRepairFailed: '{provider} repair failed: {error}',
+      linkScanRunning: 'Re-scanning {provider} links…',
+      linkScanDone: '{provider}: {missing} missing ({already} already tried, {clipOnly} with only a local clip)',
+      linkRepairQueuedNamed: '{provider}: full repair queued ({job}) — follow it under Background jobs',
+      linkRepairDoneDetailed: '{provider}: {linked} linked, {failed} still missing ({attempted} tried)',
+      linkNothingToRepair: 'Nothing to retry: every song already has a {provider} link.',
+      linkRetryable: '{n} song(s) can still be retried (not searched yet)',
+      linkAllTried: 'Every missing song was already searched ({n}); use the song dialog to retry one',
       linkSample: 'Missing (first {n}): {list}',
       jobSourceCheck: 'Missing-link repair',
       thLinks: 'Links',
@@ -346,6 +353,12 @@
       clipsSummary: '{total} stored clip videos · {withFile} have the audio file · {missing} missing',
       clipsToolsMissing: 'Missing tools: {tools} (install ffmpeg/yt-dlp on the server)',
       clipsRedownloadQueued: 'Clip re-download queued ({job})',
+      deezerSearchBtn: 'Search Deezer (identify first)',
+      deezerSearchFullBtn: 'Search Deezer only',
+      deezerSearchRunning: 'Searching Deezer for this song…',
+      deezerSearchFound: '{title}: linked to Deezer track {deezer} ({match})',
+      deezerSearchNone: 'No playable Deezer track found for this song. {error}',
+      deezerSearchFailed: 'Deezer search failed: {error}',
       clipLegal:
         'YouTube downloads are copyrighted audio; use only for private testing until the legal side is reviewed.',
 
@@ -798,6 +811,13 @@
       linkRepairQueued: '{provider}: teljes javítás sorba állítva',
       linkRepairDone: '{provider}: {linked} kapcsolva, {failed} még hiányzik',
       linkRepairFailed: '{provider} javítás sikertelen: {error}',
+      linkScanRunning: '{provider}-linkek újraellenőrzése…',
+      linkScanDone: '{provider}: {missing} hiányzik ({already} már próbálva, {clipOnly} csak helyi klippel)',
+      linkRepairQueuedNamed: '{provider}: teljes javítás sorba állítva ({job}) — a Háttérfeladatoknál követhető',
+      linkRepairDoneDetailed: '{provider}: {linked} kapcsolva, {failed} még hiányzik ({attempted} próbálkozás)',
+      linkNothingToRepair: 'Nincs mit újrapróbálni: minden dalhoz tartozik {provider}-link.',
+      linkRetryable: '{n} dal újrapróbálható (még nem kerestük)',
+      linkAllTried: 'Minden hiányzó dalt már átkerestünk ({n}); a dal párbeszédablakában próbálható újra',
       linkSample: 'Hiányzó (első {n}): {list}',
       jobSourceCheck: 'Hiányzó linkek javítása',
       thLinks: 'Linkek',
@@ -872,6 +892,12 @@
       clipsSummary: '{total} klippérosított videó · {withFile} rendelkezik hangfájllal · {missing} hiányzik',
       clipsToolsMissing: 'Hiányzó eszközök: {tools} (ffmpeg/yt-dlp telepítése a szerverre)',
       clipsRedownloadQueued: 'A klipek újraletöltése sorba állítva ({job})',
+      deezerSearchBtn: 'Keresés a Deezeren (előbb azonosítás)',
+      deezerSearchFullBtn: 'Csak Deezer-keresés',
+      deezerSearchRunning: 'Deezer-keresés ehhez a dalhoz…',
+      deezerSearchFound: '{title}: Deezer-dal kapcsolva: {deezer} ({match})',
+      deezerSearchNone: 'Nincs lejátszható Deezer-dal ehhez. {error}',
+      deezerSearchFailed: 'A Deezer-keresés sikertelen: {error}',
       clipLegal:
         'A YouTube-letöltés szerzői joggal védett hang; amíg a jogi rész nincs átnézve, csak privát tesztelésre használd.',
 
@@ -1889,6 +1915,15 @@
       })
     );
     if (!report.configured) rows.push(`⚠ ${t('linkNotConfigured')}`);
+    if (provider === 'deezer' && report.missing) {
+      // The repair skips songs already searched without a Deezer hit.
+      const retryable = Math.max(0, (report.missing || 0) - (report.already_checked || 0));
+      rows.push(
+        retryable
+          ? t('linkRetryable', { n: retryable })
+          : t('linkAllTried', { n: report.already_checked || 0 })
+      );
+    }
     const sample = (report.missing_rows || []).slice(0, 8);
     if (sample.length) {
       rows.push(
@@ -1916,16 +1951,32 @@
     const onlyMissingYear = Boolean($(`#links-missing-year-${provider}`)?.checked);
     const names = { deezer: 'Deezer', musicbrainz: 'MusicBrainz', discogs: 'Discogs' };
     if (action === 'rescan') {
+      // Re-scans the whole catalog: say so, then report the fresh counts.
+      toast(t('linkScanRunning', { provider: names[provider] }), 'ok');
       await loadLinkChecks();
+      const report = state.linkChecks[provider];
+      if (report) {
+        toast(
+          t('linkScanDone', {
+            provider: names[provider],
+            missing: report.missing || 0,
+            already: report.already_checked || 0,
+            clipOnly: report.clip_only || 0,
+          }),
+          'ok'
+        );
+        renderLinkSection(provider);
+      }
       return;
     }
     if (action === 'repair-all') {
+      // A full run is a background job: it shows up in the job list here.
       const job = await enqueue(() =>
         postJson(`/api/links/${provider}/repair`, { only_missing_year: onlyMissingYear })
       );
       if (job) {
-        toast(t('linkRepairQueued', { provider: names[provider] }), 'ok');
-        safeScrollTo('#job-panel');
+        toast(t('linkRepairQueuedNamed', { provider: names[provider], job: job.id }), 'ok');
+        safeScrollTo('#jobs-list');
       }
       return;
     }
@@ -1935,14 +1986,31 @@
         limit,
         only_missing_year: onlyMissingYear,
       });
-      toast(
-        t('linkRepairDone', {
-          provider: names[provider],
-          linked: (result.linked || []).length,
-          failed: (result.failed || []).length,
-        }),
-        'ok'
-      );
+      const linked = (result.linked || []).length;
+      const failed = (result.failed || []).length;
+      if (!result.attempted) {
+        toast(
+          result.configured === false
+            ? t('linkRepairNotConfigured', { provider: names[provider] })
+            : t('linkNothingToRepair', { provider: names[provider] }),
+          'error'
+        );
+      } else {
+        toast(
+          t('linkRepairDoneDetailed', {
+            provider: names[provider],
+            linked,
+            failed,
+            attempted: result.attempted,
+          }),
+          linked ? 'ok' : 'error'
+        );
+      }
+      if (failed) {
+        (result.failed || []).slice(0, 3).forEach((item) => {
+          toast(`${item.title}: ${item.warning || t('linkRepairNoMatch')}`, 'error');
+        });
+      }
     } catch (err) {
       toast(t('linkRepairFailed', { provider: names[provider], error: err.message }), 'error');
     }
@@ -3433,7 +3501,18 @@
               ? `<a class="btn sm" href="${esc(d.deezer_url)}" target="_blank" rel="noopener">${esc(t('deezerLink'))}</a>`
               : ''
           }
+          ${
+            !hasDeezer
+              ? `<button type="button" class="btn sm primary" id="deezer-search-btn">⌕ ${esc(
+                  t('deezerSearchBtn')
+                )}</button>
+                 <button type="button" class="btn sm" id="deezer-search-deezer-btn">⌕ ${esc(
+                   t('deezerSearchFullBtn')
+                 )}</button>`
+              : ''
+          }
         </div>
+        <div id="deezer-search-result" class="chart-summary"></div>
         <div class="tracks-list">${tracksHtml}</div>
       </section>
 
@@ -3982,6 +4061,53 @@
           toast(err.message, 'error');
         }
       });
+    }
+
+    const runDeezerSearch = async (button, identify) => {
+      button.disabled = true;
+      setModalStatus(t('deezerSearchRunning'));
+      const box = $('#deezer-search-result');
+      if (box) box.innerHTML = `<p class="hint">${esc(t('deezerSearchRunning'))}</p>`;
+      try {
+        const job = await postJson('/api/links/deezer/repair', {
+          song_ids: [detail.id],
+          identify,
+        });
+        const finished = await waitJob(job.id, (current) => {
+          if (box) {
+            box.innerHTML = `<p class="hint">${esc(
+              `${t('deezerSearchRunning')} ${current.message || ''}`.trim()
+            )}</p>`;
+          }
+        });
+        const result = finished.result || {};
+        const linked = (result.linked || []).find((item) => item.id === detail.id);
+        const failed = (result.failed || []).find((item) => item.id === detail.id);
+        const message = linked
+          ? t('deezerSearchFound', {
+              title: detail.title,
+              deezer: linked.deezer_id || '—',
+              match: linked.match || linked.method || '',
+            })
+          : t('deezerSearchNone', { error: (failed && failed.warning) || '' });
+        if (box) box.innerHTML = `<div class="chart-summary-row lead">${esc(message)}</div>`;
+        toast(message, linked ? 'ok' : 'error');
+        setModalStatus('');
+        await closeAndReload();
+      } catch (err) {
+        setModalStatus(t('deezerSearchFailed', { error: err.message }), 'error');
+        button.disabled = false;
+      }
+    };
+    const deezerSearchBtn = $('#deezer-search-btn');
+    if (deezerSearchBtn) {
+      deezerSearchBtn.addEventListener('click', () => runDeezerSearch(deezerSearchBtn, true));
+    }
+    const deezerSearchFullBtn = $('#deezer-search-deezer-btn');
+    if (deezerSearchFullBtn) {
+      deezerSearchFullBtn.addEventListener('click', () =>
+        runDeezerSearch(deezerSearchFullBtn, false)
+      );
     }
 
     $('#clip-redownload-btn')?.addEventListener('click', async () => {
