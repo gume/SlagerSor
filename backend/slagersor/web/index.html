@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#2b1b4a">
   <title>SlágerSor – Collection Console</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-12">
+  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-13">
 </head>
 <body>
   <a class="skip-link" href="#catalog">Skip to catalog</a>
@@ -130,6 +130,13 @@
           <button type="button" class="btn primary" id="global-check-btn" data-i18n="globalCheckBtn">Check selected database</button>
         </div>
         <div id="global-summary" class="chart-summary"></div>
+        <h3 class="eyebrow" data-i18n="clipsTitle">Audio clips</h3>
+        <p class="hint small" data-i18n="clipsHint">Clips are stored as data/clips/&lt;song id&gt;.m4a (the id, not a position: renaming a database keeps them). The chosen YouTube video and its 30 s offset are stored in the database; a missing file can be downloaded again from them.</p>
+        <div id="clips-summary" class="chart-summary"></div>
+        <div class="btn-row">
+          <button type="button" class="btn" id="clips-scan-btn" data-i18n="clipsScan">Check clips</button>
+          <button type="button" class="btn primary" id="clips-redownload-btn" data-i18n="clipsRedownload">Re-download missing clips</button>
+        </div>
         </section>
       </div>
 
@@ -451,7 +458,7 @@
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/assets/fetch-helpers.js?v=console-admin-12" defer></script>
-  <script src="/assets/app.js?v=console-admin-12" defer></script>
+  <script src="/assets/fetch-helpers.js?v=console-admin-13" defer></script>
+  <script src="/assets/app.js?v=console-admin-13" defer></script>
 </body>
 </html>

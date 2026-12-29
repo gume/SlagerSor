@@ -6,7 +6,13 @@ collection console offers a *manual* "download preview clip" button that
 1. finds a matching YouTube video (title/artist search via ``yt-dlp``),
 2. downloads the audio with ``yt-dlp`` (system binary or the bundled module),
 3. cuts a ~30 s excerpt with ffmpeg, and
-4. stores it under ``data/clips/<database>/<song_id>.<ext>``.
+4. stores it under ``data/clips/<song_id>.<ext>``.
+
+The file is named by the **song id** only: ids are what the database rows (and
+the global song database) refer to, so renaming or moving a catalog never
+detaches its clips. The chosen video id, its offset and length are stored on the
+song's clip row, which is also what a "re-download missing clips" run uses
+(``download_known_video``).
 
 The excerpt starts at a vocal-friendly, text-dense spot. Without an offline
 speech model the analysis is acoustic (RMS in a 300-3000 Hz band, level
@@ -278,12 +284,13 @@ def pick_video(
     ]
 
 
-def download_audio(video: YouTubeCandidate, directory: Path) -> Path:
+def download_audio(video: YouTubeCandidate, directory: Path, *, full_file: bool = False) -> Path:
     """Download the best audio stream of a video into ``directory``.
 
     A failed first attempt (expired signature / "page needs to be reloaded") is
     retried once after a short pause, which is often enough after the player
-    cache refreshes.
+    cache refreshes. ``full_file`` keeps the complete audio (needed when a fixed
+    offset was recorded and the excerpt must be cut again).
     """
     directory.mkdir(parents=True, exist_ok=True)
     template = str(directory / "%(id)s.%(ext)s")
@@ -292,7 +299,7 @@ def download_audio(video: YouTubeCandidate, directory: Path) -> Path:
         "--no-playlist",
         "--no-progress",
         "-f",
-        "bestaudio[ext=m4a]/bestaudio/best",
+        "bestaudio/best" if full_file else "bestaudio[ext=m4a]/bestaudio/best",
         "-o",
         template,
         f"https://www.youtube.com/watch?v={video.video_id}",
@@ -464,18 +471,40 @@ def cut_clip(
         raise ClipError(f"ffmpeg could not cut the clip: {(result.stderr or '').strip()[:200]}")
 
 
-def clip_path(song_id: int, *, database: str, settings: Settings | None = None) -> Path:
+def clip_path(song_id: int, *, database: str | None = None, settings: Settings | None = None) -> Path:
+    """File of a song's clip: ``data/clips/<song_id>.m4a``.
+
+    Named by the song id (a database row id, never a position): renaming the
+    catalog does not detach the file. ``database`` is accepted for older callers
+    and ignored.
+    """
     current = settings or get_settings()
-
-    def safe(value: str) -> str:
-        return re.sub(r"[^A-Za-z0-9_.-]+", "_", value or "default") or "default"
-
-    return Path(current.data_dir) / "clips" / safe(database) / f"{int(song_id)}.m4a"
+    return Path(current.data_dir) / "clips" / f"{int(song_id)}.m4a"
 
 
-def existing_clip(song_id: int, *, database: str, settings: Settings | None = None) -> Path | None:
-    path = clip_path(song_id, database=database, settings=settings)
-    return path if path.exists() and path.stat().st_size > 1024 else None
+def legacy_clip_paths(song_id: int, settings: Settings | None = None) -> list[Path]:
+    """Clips stored by older versions under ``clips/<database>/<song_id>.m4a``."""
+    current = settings or get_settings()
+    root = Path(current.data_dir) / "clips"
+    if not root.is_dir():
+        return []
+    return sorted(
+        path
+        for directory in root.iterdir()
+        if directory.is_dir()
+        for path in [directory / f"{int(song_id)}.m4a"]
+        if path.exists()
+    )
+
+
+def existing_clip(song_id: int, *, database: str | None = None, settings: Settings | None = None) -> Path | None:
+    path = clip_path(song_id, settings=settings)
+    if path.exists() and path.stat().st_size > 1024:
+        return path
+    for legacy in legacy_clip_paths(song_id, settings):
+        if legacy.stat().st_size > 1024:
+            return legacy
+    return None
 
 
 def build_clip(
@@ -520,9 +549,14 @@ def build_clip(
             start, score = best_start(audio, duration=duration, instrumental=instrumental)
         else:
             start, score = max(0.0, min(float(start_s), max(0.0, duration - CLIP_LENGTH_S))), {}
-        target = clip_path(song_id, database=database, settings=settings)
+        target = clip_path(song_id, settings=settings)
         note(f"Cutting {CLIP_LENGTH_S:.0f}s from {int(start // 60)}:{int(start % 60):02d}…")
         cut_clip(audio, target, start_s=start)
+    # Older versions stored the clip under clips/<database>/: drop that copy
+    # now that the id-based file exists, so the same song has one clip.
+    for legacy in legacy_clip_paths(song_id, settings):
+        if legacy.resolve() != target.resolve():
+            legacy.unlink(missing_ok=True)
     return ClipResult(
         song_id=song_id,
         video=video,
@@ -541,3 +575,66 @@ def extract_video_id(url: str) -> str | None:
     if match:
         return match.group(1)
     return None
+
+
+def random_start(duration: float, *, length_s: float = CLIP_LENGTH_S) -> float:
+    """A random offset that leaves the whole excerpt inside the video."""
+    import random
+
+    latest = max(0.0, float(duration) - float(length_s))
+    if latest <= 0:
+        return 0.0
+    return round(random.uniform(0.0, latest), 3)
+
+
+def length_fits_offset(duration: float | None, start_s: float | None) -> bool:
+    """Whether a recorded offset leaves room for the whole excerpt."""
+    if duration is None or start_s is None:
+        return False
+    return float(start_s) >= 0 and float(start_s) + CLIP_LENGTH_S <= float(duration) + 0.5
+
+
+def download_known_video(
+    song_id: int,
+    video_id: str,
+    *,
+    start_s: float,
+    length_s: float = CLIP_LENGTH_S,
+    video_title: str | None = None,
+    progress: ProgressFn | None = None,
+    settings: Settings | None = None,
+) -> ClipResult:
+    """Re-cut a clip from a video id and offset already stored in the database.
+
+    No YouTube search: the video was chosen earlier, so only its audio is
+    fetched again and the same excerpt is cut. The file is written to
+    ``data/clips/<song_id>.m4a``.
+    """
+    missing = [name for name, ok in tools_available().items() if not ok and name != "yt_dlp"]
+    if missing:
+        raise ClipError(f"Missing tools: {', '.join(missing)} (install ffmpeg/ffprobe)")
+    _yt_dlp()
+    if progress is not None:
+        progress(f"Downloading audio of video {video_id}…")
+    video = YouTubeCandidate(
+        video_id=video_id,
+        title=video_title or video_id,
+        url=f"https://www.youtube.com/watch?v={video_id}",
+    )
+    with tempfile.TemporaryDirectory(prefix="slagersor-clip-") as tmp:
+        audio = download_audio(video, Path(tmp), full_file=True)
+        duration = _ffprobe_duration(audio)
+        start = max(0.0, float(start_s or 0.0))
+        if duration is not None:
+            start = min(start, max(0.0, duration - float(length_s)))
+        target = clip_path(song_id, settings=settings)
+        if progress is not None:
+            progress(f"Cutting {float(length_s):.0f}s from {int(start // 60)}:{int(start % 60):02d}…")
+        cut_clip(audio, target, start_s=start, length_s=float(length_s))
+    return ClipResult(
+        song_id=song_id,
+        video=video,
+        start_s=start,
+        length_s=float(length_s),
+        path=str(target),
+    )

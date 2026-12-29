@@ -4,13 +4,14 @@ import base64
 import binascii
 import json
 import logging
+import tempfile
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
@@ -639,6 +640,12 @@ class ChartMetaRequest(BaseModel):
     chart_date: str | None = Field(default=None, max_length=32)
     rank_type: Literal["ranked", "duration_order", "unranked"] | None = None
     notes: str | None = Field(default=None, max_length=4000)
+
+
+class ClipRedownloadRequest(BaseModel):
+    database: str | None = None
+    song_ids: list[int] | None = None
+    only_missing_clips: bool = True
 
 
 class SourceLinkRequest(BaseModel):
@@ -1841,6 +1848,73 @@ def create_app() -> FastAPI:
         song = _get_song_or_404(session, song_id)
         return song, databases.databases_payload()["active"]["name"]
 
+    @app.get("/api/clips/redownload/scan")
+    def clip_redownload_scan() -> dict[str, Any]:
+        """Songs whose clip video/offset is stored but whose audio file is gone."""
+        from ..collector import clips
+
+        with session_scope() as session:
+            songs = list(
+                session.scalars(
+                    select(Song)
+                    .join(SongClip, SongClip.song_id == Song.id)
+                    .where(SongClip.provider == "youtube", SongClip.video_id.is_not(None))
+                    .order_by(Song.id)
+                ).all()
+            )
+            rows = []
+            for song in songs:
+                clip = next(
+                    (item for item in song.clips if item.provider == "youtube" and item.video_id),
+                    None,
+                )
+                if clip is None:
+                    continue
+                has_file = bool(clip.path and Path(str(clip.path)).exists()) or (
+                    clips.existing_clip(song.id) is not None
+                )
+                rows.append(
+                    {
+                        "song_id": song.id,
+                        "title": song.title,
+                        "artist": song.artist,
+                        "video_id": clip.video_id,
+                        "start_s": clip.start_s,
+                        "status": clip.status,
+                        "has_file": has_file,
+                    }
+                )
+        missing = [row for row in rows if not row["has_file"]]
+        return {
+            "database": databases.active_database_name(),
+            "total": len(rows),
+            "with_file": len(rows) - len(missing),
+            "missing": len(missing),
+            "missing_rows": missing[:200],
+            "tools": clips.tools_available(),
+        }
+
+    @app.post("/api/clips/redownload")
+    def clip_redownload(body: ClipRedownloadRequest) -> dict[str, Any]:
+        if body.database and body.database != databases.active_database_name():
+            raise HTTPException(
+                status_code=409,
+                detail=f"Selected database is {databases.active_database_name()}; select {body.database} first.",
+            )
+        return job_manager.enqueue(
+            "clip_redownload",
+            {
+                "database": databases.active_database_name(),
+                "song_ids": body.song_ids or [],
+                "only_missing_clips": body.only_missing_clips,
+            },
+        )
+
+    def _clip_public_for_song(song_id: int) -> dict[str, Any] | None:
+        with session_scope() as session:
+            song = session.get(Song, song_id)
+            return _clip_public(song) if song is not None else None
+
     @app.get("/api/clips/tools")
     def clip_tools() -> dict[str, Any]:
         return clips.tools_available()
@@ -1886,10 +1960,27 @@ def create_app() -> FastAPI:
             saved = identify_mod.song_clip_query(session, song_id)
             stored_video = saved.video_id if saved is not None else None
             stored_title = saved.video_title if saved is not None else None
+        video_url = body.video_url or (
+            f"https://www.youtube.com/watch?v={stored_video}" if stored_video else None
+        )
         try:
-            video_url = body.video_url or (
-                f"https://www.youtube.com/watch?v={stored_video}" if stored_video else None
-            )
+            # No explicit or identified offset: pick a random 30 s part that
+            # fits inside the video (later checks can verify it).
+            start_s = body.start_s
+            if start_s is None and video_url:
+                video = clips.YouTubeCandidate(
+                    video_id=clips.extract_video_id(video_url) or video_url,
+                    title=video_url,
+                    url=video_url,
+                )
+                with tempfile.TemporaryDirectory(prefix="slagersor-clip-") as tmp:
+                    try:
+                        audio = clips.download_audio(video, Path(tmp), full_file=True)
+                        duration = clips._ffprobe_duration(audio)
+                    except clips.ClipError:
+                        duration = None
+                if duration:
+                    start_s = clips.random_start(duration)
             result = clips.build_clip(
                 song_id,
                 title,
@@ -1897,7 +1988,7 @@ def create_app() -> FastAPI:
                 database=database,
                 instrumental=bool(instrumental),
                 video_url=video_url,
-                start_s=body.start_s,
+                start_s=start_s,
             )
         except clips.ClipError as exc:
             with session_scope() as session:
@@ -1910,7 +2001,12 @@ def create_app() -> FastAPI:
                     clip.status = "error"
                     clip.error = str(exc)
                     clip.finished_at = utcnow()
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            # The video id and offset are kept: the clip can be re-downloaded
+            # later (even after a rename) without another YouTube search.
+            return JSONResponse(
+                status_code=502,
+                content={"detail": str(exc), "clip": _clip_public_for_song(song_id)},
+            )
         with session_scope() as session:
             clip = session.scalar(
                 select(SongClip).where(

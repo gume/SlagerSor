@@ -138,6 +138,24 @@ and scan/repair endpoints:
 - Songs already searched without a Deezer hit in a given database are skipped on later
   runs (`already_checked`), so repeated repairs do not hammer the API.
 
+## 4.0 Audio clips: id-based files and re-download
+
+- Clip files live under `data/clips/<song id>.m4a`. The id is the **song row id**
+  (a database identity, not a position), so renaming or moving a catalog keeps the
+  files; older `data/clips/<database>/<song id>.m4a` copies are still read and are
+  removed once the id-based file exists.
+- The clip row (`song_clips`) stores what was chosen and how it was cut:
+  `video_id` (YouTube), `video_title`, `start_s` (offset), `length_s` (default 30 s)
+  and the resulting `path`. When the year identification finds no start time, a
+  **random offset that keeps the full 30 s inside the video** is used (later steps
+  can check the excerpt for voice/chorus).
+- **Re-download missing clips** (Global song database card, or
+  `POST /api/clips/redownload {only_missing_clips}`): a `clip_redownload` job picks
+  every clip row with a stored video id, downloads that video again (no YouTube
+  search) and cuts the stored offset. `GET /api/clips/redownload/scan` lists the
+  songs whose file is missing. A failed clip keeps its video id/offset, so the song
+  dialog offers "Re-download this clip".
+
 ## 4.2 Background jobs: status, priority, pause, parallelism
 
 - **Status:** every job shows its phase (`done/total`), the last step message and

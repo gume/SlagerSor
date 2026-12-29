@@ -333,6 +333,19 @@
       clipAudition: 'Play clip',
       clipDelete: 'Delete clip',
       clipCandidates: 'Candidates (by score)',
+      clipStoredVideo: 'Stored video:',
+      clipStoredOffset: 'offset {value}s · {length}s',
+      clipRedownloadBtn: 'Re-download this clip',
+      clipRedownloadQueued: 'Clip re-download queued ({job})',
+      clipRedownloadFailed: 'Clip re-download failed: {error}',
+      clipsTitle: 'Audio clips',
+      clipsHint:
+        'Clips are stored as data/clips/<song id>.m4a (the id, not a position: renaming a database keeps them). The chosen YouTube video and its 30 s offset are stored in the database; a missing file can be downloaded again from them.',
+      clipsScan: 'Check clips',
+      clipsRedownload: 'Re-download missing clips',
+      clipsSummary: '{total} stored clip videos · {withFile} have the audio file · {missing} missing',
+      clipsToolsMissing: 'Missing tools: {tools} (install ffmpeg/yt-dlp on the server)',
+      clipsRedownloadQueued: 'Clip re-download queued ({job})',
       clipLegal:
         'YouTube downloads are copyrighted audio; use only for private testing until the legal side is reviewed.',
 
@@ -846,6 +859,19 @@
       clipAudition: 'Klip lejátszása',
       clipDelete: 'Klip törlése',
       clipCandidates: 'Jelöltek (pontszám szerint)',
+      clipStoredVideo: 'Tárolt videó:',
+      clipStoredOffset: 'kezdés {value} mp · {length} mp',
+      clipRedownloadBtn: 'A klip újraletöltése',
+      clipRedownloadQueued: 'A klip újraletöltése sorba állítva ({job})',
+      clipRedownloadFailed: 'A klip újraletöltése sikertelen: {error}',
+      clipsTitle: 'Hangklipes',
+      clipsHint:
+        'A klipek data/clips/<dal id>.m4a néven tárolódnak (az id, nem sorszám: adatbázis-átnevezéskor is megmaradnak). A kiválasztott YouTube-videó és a 30 mp-es kezdés az adatbázisban van; a hiányzó fájl ezekből újraletölthető.',
+      clipsScan: 'Klipek ellenőrzése',
+      clipsRedownload: 'Hiányzó klipek újraletöltése',
+      clipsSummary: '{total} klippérosított videó · {withFile} rendelkezik hangfájllal · {missing} hiányzik',
+      clipsToolsMissing: 'Hiányzó eszközök: {tools} (ffmpeg/yt-dlp telepítése a szerverre)',
+      clipsRedownloadQueued: 'A klipek újraletöltése sorba állítva ({job})',
       clipLegal:
         'A YouTube-letöltés szerzői joggal védett hang; amíg a jogi rész nincs átnézve, csak privát tesztelésre használd.',
 
@@ -1998,6 +2024,53 @@
       .join('');
   }
 
+  async function loadClipsSummary() {
+    const box = $('#clips-summary');
+    if (!box) return;
+    try {
+      const report = await api('/api/clips/redownload/scan');
+      const tools = report.tools || {};
+      const rows = [
+        t('clipsSummary', {
+          total: report.total || 0,
+          withFile: report.with_file || 0,
+          missing: report.missing || 0,
+        }),
+      ];
+      if (!tools.ffmpeg || !tools.yt_dlp) {
+        rows.push(
+          t('clipsToolsMissing', {
+            tools: Object.keys(tools)
+              .filter((name) => !tools[name])
+              .join(', '),
+          })
+        );
+      }
+      (report.missing_rows || []).slice(0, 8).forEach((item) => {
+        rows.push(`♪ #${item.song_id} ${item.artist} — ${item.title} · youtube:${item.video_id}`);
+      });
+      box.innerHTML = rows
+        .map((row, index) =>
+          index === 0
+            ? `<div class="chart-summary-row lead">${esc(row)}</div>`
+            : `<div class="chart-summary-row">${esc(row)}</div>`
+        )
+        .join('');
+    } catch (err) {
+      box.innerHTML = `<p class="hint">${esc(t('errorGeneric', { error: err.message }))}</p>`;
+    }
+  }
+
+  async function queueClipRedownload() {
+    try {
+      const job = await postJson('/api/clips/redownload', { only_missing_clips: true });
+      toast(t('clipsRedownloadQueued', { job: job.id }), 'ok');
+      safeScrollTo('#jobs-list');
+    } catch (err) {
+      toast(t('clipRedownloadFailed', { error: err.message }), 'error');
+    }
+  }
+
   async function syncGlobal() {
     const job = await enqueue(() =>
       postJson('/api/global/sync', { database: state.databases?.active?.name || null })
@@ -2449,6 +2522,7 @@
       loadSongs(),
       loadGlobal(),
       loadLinkChecks(),
+      loadClipsSummary(),
     ]);
   }
 
@@ -3365,6 +3439,31 @@
         <h3>${esc(t('clipSection'))} ${d.clip ? `<span class="badge ${d.clip.status === 'ready' ? 'ok' : d.clip.status === 'error' ? 'danger' : 'info'}">${esc(d.clip.status)}</span>` : ''}</h3>
         <p class="hint">${esc(t('clipHint'))}</p>
         ${
+          d.clip && d.clip.video_id
+            ? `<div class="identity-row"><span class="hint">${esc(t('clipStoredVideo'))}</span>
+                <a class="mono" href="https://www.youtube.com/watch?v=${esc(d.clip.video_id)}" target="_blank" rel="noopener">youtube:${esc(
+                  d.clip.video_id
+                )}</a>
+                ${
+                  d.clip.start_s !== null && d.clip.start_s !== undefined
+                    ? `<span class="hint">${esc(
+                        t('clipStoredOffset', {
+                          value: Math.round(d.clip.start_s),
+                          length: Math.round(d.clip.length_s || 30),
+                        })
+                      )}</span>`
+                    : ''
+                }
+                ${
+                  d.clip.status === 'error'
+                    ? `<button type="button" class="btn sm" id="clip-redownload-btn">${esc(
+                        t('clipRedownloadBtn')
+                      )}</button>`
+                    : ''
+                }</div>`
+            : ''
+        }
+        ${
           d.clip && d.clip.discogs_url
             ? `<p class="hint"><a href="${esc(d.clip.discogs_url)}" target="_blank" rel="noopener">${esc(
                 t('openDiscogs')
@@ -3879,6 +3978,21 @@
       });
     }
 
+    $('#clip-redownload-btn')?.addEventListener('click', async () => {
+      const d = state.detail;
+      if (!d) return;
+      try {
+        const job = await postJson('/api/clips/redownload', {
+          song_ids: [d.id],
+          only_missing_clips: true,
+        });
+        toast(t('clipRedownloadQueued', { job: job.id }), 'ok');
+        safeScrollTo('#jobs-list');
+      } catch (err) {
+        toast(t('clipRedownloadFailed', { error: err.message }), 'error');
+      }
+    });
+
     $('#evidence-table')?.addEventListener('click', async (event) => {
       const button = event.target.closest('[data-evidence-id]');
       if (!button) return;
@@ -4064,6 +4178,8 @@
       await Promise.allSettled([refreshAll(), loadJobs(), loadDatabases()]);
     });
     $('#global-sync-btn').addEventListener('click', syncGlobal);
+    $('#clips-scan-btn').addEventListener('click', loadClipsSummary);
+    $('#clips-redownload-btn').addEventListener('click', queueClipRedownload);
     $('#global-check-btn').addEventListener('click', checkGlobal);
 
     // Database management

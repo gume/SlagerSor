@@ -94,7 +94,7 @@ def test_clip_build_uses_identified_video(client, db_env, tmp_path, monkeypatch)
 
     def fake_build(song_id_value, title, artist, *, database, video_url=None, **kwargs):
         built.append(video_url)
-        clip = clips.clip_path(song_id_value, database=database)
+        clip = clips.clip_path(song_id_value)
         clip.parent.mkdir(parents=True, exist_ok=True)
         clip.write_bytes(b"\x00" * 2048)
         return clips.ClipResult(

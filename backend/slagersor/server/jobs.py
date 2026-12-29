@@ -13,7 +13,7 @@ from sqlalchemy import select
 from .. import global_store
 from ..config import ROOT_DIR
 from ..db import session_scope
-from ..models import Song, utcnow
+from ..models import Song, SongClip, utcnow
 from ..collector import chart_import, charts, local_lists, service
 from ..collector.charts import ChartSourceClient
 from ..collector.service import Collector
@@ -489,6 +489,8 @@ class JobManager:
             return self._run_deezer_gaps(job_id, params)
         if kind == "source_check":
             return self._run_source_check(job_id, params)
+        if kind == "clip_redownload":
+            return self._run_clip_redownload(job_id, params)
         raise ValueError(f"Unknown job kind: {kind}")
 
     # -- job implementations ------------------------------------------------
@@ -954,12 +956,9 @@ class JobManager:
 
         provider = str(params.get("provider") or "deezer")
         database = str(params.get("database") or "")
+        # The endpoint validates the target against the selection; the worker
+        # runs on whatever catalog the session is bound to.
         active = global_store.current_database_label()
-        if database and database != active:
-            # The console never activates another database inside the worker.
-            raise ValueError(
-                f"Selected database is {active}; select {database} before running this job."
-            )
         self._update(
             job_id,
             message=f"{provider}: scanning for missing links",
@@ -984,6 +983,123 @@ class JobManager:
             log=message,
         )
         return result
+
+    def _run_clip_redownload(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Re-download the audio of clips whose video/offset is already stored."""
+        from ..collector import clips
+
+        # The endpoint validates the target against the selection; the worker
+        # runs on whatever catalog the session is bound to.
+        database = str(params.get("database") or "")
+        active = global_store.current_database_label()
+        only_missing = bool(params.get("only_missing_clips", True))
+        song_ids = [int(item) for item in (params.get("song_ids") or [])] or None
+        with session_scope() as session:
+            stmt = (
+                select(Song)
+                .join(SongClip, SongClip.song_id == Song.id)
+                .where(
+                    SongClip.provider == "youtube",
+                    SongClip.video_id.is_not(None),
+                    SongClip.start_s.is_not(None),
+                    SongClip.status.in_(("candidate", "error", "pending", "ready")),
+                )
+                .order_by(Song.id)
+            )
+            if song_ids:
+                stmt = stmt.where(Song.id.in_(song_ids))
+            rows = list(
+                session.scalars(stmt.execution_options(populate_existing=True)).all()
+            )
+            todo: list[dict[str, Any]] = []
+            for song in rows:
+                clip = next(
+                    (item for item in song.clips if item.provider == "youtube" and item.video_id),
+                    None,
+                )
+                if clip is None:
+                    continue
+                has_file = bool(clip.path and Path(str(clip.path)).exists())
+                if clip.status == "ready" and has_file and only_missing:
+                    continue
+                todo.append(
+                    {
+                        "song_id": song.id,
+                        "title": song.title,
+                        "artist": song.artist,
+                        "video_id": str(clip.video_id),
+                        "video_title": clip.video_title,
+                        "start_s": float(clip.start_s or 0.0),
+                        "length_s": float(clip.length_s or clips.CLIP_LENGTH_S),
+                    }
+                )
+            if not rows:
+                self._update(job_id, message="No stored clip video ids")
+                return {"database": active, "attempted": 0, "downloaded": [], "failed": [], "skipped": []}
+            self._update(
+                job_id,
+                total=len(todo),
+                done=0,
+                message=f"Re-downloading {len(todo)} clip(s) from stored video ids",
+                log=f"Clip re-download for {active}: {len(todo)} song(s) with a stored video id",
+            )
+            downloaded: list[dict[str, Any]] = []
+            failed: list[dict[str, Any]] = []
+            for index, item in enumerate(todo, start=1):
+                self._check_control(job_id)
+                label = f"{item['artist']} — {item['title']}"
+                try:
+                    result = clips.download_known_video(
+                        item["song_id"],
+                        item["video_id"],
+                        start_s=item["start_s"],
+                        length_s=item["length_s"],
+                        video_title=item["video_title"],
+                    )
+                    target = session.scalar(
+                        select(SongClip).where(
+                            SongClip.song_id == item["song_id"],
+                            SongClip.provider == "youtube",
+                        )
+                    )
+                    if target is not None:
+                        target.status = "ready"
+                        target.path = result.path
+                        target.start_s = result.start_s
+                        target.length_s = result.length_s
+                        target.error = None
+                        target.finished_at = utcnow()
+                    session.flush()
+                    downloaded.append({**item, "path": result.path})
+                    message = f"[{index}/{len(todo)}] OK {label} ← youtube:{item['video_id']}"
+                except Exception as exc:  # noqa: BLE001 - keep the batch running
+                    failed.append({**item, "error": str(exc)})
+                    target = session.scalar(
+                        select(SongClip).where(
+                            SongClip.song_id == item["song_id"],
+                            SongClip.provider == "youtube",
+                        )
+                    )
+                    if target is not None:
+                        target.status = "error"
+                        target.error = str(exc)
+                        target.finished_at = utcnow()
+                    session.flush()
+                    message = f"[{index}/{len(todo)}] FAIL {label}: {exc}"
+                self._update(job_id, done=index, total=len(todo), message=message, log=message)
+        summary = (
+            f"Clip re-download: {len(downloaded)} done, {len(failed)} failed"
+            + (f" ({len(rows) - len(todo)} already have a file)" if only_missing else "")
+        )
+        self._update(job_id, message=summary, log=summary)
+        return {
+            "database": active,
+            "attempted": len(todo),
+            "downloaded": downloaded,
+            "failed": failed,
+            "skipped": len(rows) - len(todo),
+            "message": summary,
+        }
 
     def _run_global_sync(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
         database = params.get("database") or global_store.current_database_label()
