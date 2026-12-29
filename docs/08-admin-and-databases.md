@@ -9,6 +9,9 @@ catalog databases: scraping, conversion and bulk import of charts happen outside
 - **Discovery:** every `*.db` file in `data/databases/` (and in the configured data
   directory) is listed automatically; no registration step. The selected database is
   remembered in `data/active_database.json`.
+- **List:** the Databases panel lists every database with its path and
+  Select / Rename / Export buttons (the top-bar picker was removed: the list *is* the
+  chooser).
 - **New database:** `POST /api/databases` creates `data/databases/<name>.db`, runs the
   migrations, seeds genres, optionally stores the chart metadata and selects it.
   "Collect from Deezer" and presets then import into that selected database;
@@ -20,7 +23,7 @@ catalog databases: scraping, conversion and bulk import of charts happen outside
   validates it (header, integrity check, required tables), migrates it and stores it
   under the requested name (optionally overwriting).
 - **Format spec:** `GET /api/database-spec` returns the machine-readable description
-  rendered under the "Database chart" card.
+  (documentation; not rendered on the admin page).
 
 ## 2. One chart per database
 
@@ -37,9 +40,11 @@ Each database names at most one chart in the `database_meta` table (id = 1):
 
 Chart *entries* keep their own `chart_year`, `chart_date` (new column) and `rank`.
 They are independent of `songs.year` (the song's appearance year): a song can appear
-in several chart years and at several ranks. The admin page edits the metadata
-(`PUT /api/databases/chart`), shows the present chart years and entry count, and no
-longer has chart-name filters: the database *is* the chart.
+in several chart years and at several ranks.
+
+The metadata is managed by the external chart tooling / `PUT /api/databases/chart`
+(and shown in the database list); the admin page itself only *uses* it — it no longer
+has a chart editor, and no chart-name filter: the database *is* the chart.
 
 Catalog chart filters: `chart_year=1975` and `chart_top=3|5|10|20|50` (rank ≤ N; an
 absent/empty value means all ranks). `chart_source`/`chart_category` and
@@ -47,6 +52,10 @@ absent/empty value means all ranks). `chart_source`/`chart_category` and
 
 The game setup labels each database with its chart (`overview.chart`) and pre-selects
 that chart's source when the database is enabled.
+
+The full machine-readable format specification stays in
+[`GET /api/database-spec`](../backend/slagersor/database_spec.py); it is documentation,
+not an admin page section.
 
 ## 3. Global song database
 

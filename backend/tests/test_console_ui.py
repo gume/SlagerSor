@@ -55,4 +55,4 @@ def test_console_playback_and_editor_controls_are_wired(client):
     assert "max-height" in css and "overflow-y: auto" in css
     assert "chartYearUse" in js
 
-    assert "v=console-admin-3" in html
+    assert "v=console-admin-4" in html

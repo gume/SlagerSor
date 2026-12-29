@@ -2023,3 +2023,23 @@ a {
 .songs-table td[data-col="links"] {
   white-space: nowrap;
 }
+
+/* Databases panel layout after removing the top picker + chart card */
+.db-manage-list {
+  max-height: none;
+}
+
+.db-list-manage {
+  margin-top: 6px;
+}
+
+.db-list-manage .db-manage-list {
+  max-height: 320px;
+}
+
+.db-manage-path {
+  flex-basis: 100%;
+  font-size: 0.7rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

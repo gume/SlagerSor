@@ -351,6 +351,20 @@ def test_database_chart_metadata_and_entry_dates(client, db_env):
     assert "year_end_hot_100" in meta["source_labels"]
 
 
+def test_verify_scope_filters(client, db_env):
+    _seed(
+        [
+            {"title": "Open One", "artist": "Band A", "year": 1975, "year_status": "unverified"},
+            {"title": "Verified One", "artist": "Band B", "year": 1978},
+        ]
+    )
+    open_only = client.post("/api/verify", json={"statuses": ["unverified", "disputed"]}).json()
+    assert open_only["checked"] == 1
+    assert client.post("/api/verify", json={"locked_only": True}).json()["checked"] == 0
+    everything = client.post("/api/verify", json={}).json()
+    assert everything["checked"] == 2
+
+
 # ---------------------------------------------------------------------------
 # Preview filters and the global song database
 

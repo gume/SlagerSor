@@ -199,9 +199,12 @@ def test_console_controls_are_wired(client):
         'id="db-import-file"',
         'id="db-export-btn"',
         # One chart per database + the format specification.
+        'id="verify-scope"',
+        'id="verify-result"',
+        'id="db-select"',
         'id="chart-meta-form"',
-        'id="db-spec"',
-        'data-i18n="specTitle"',
+        'id="runs-list"',
+        'data-i18n="verifyScopeAll"',
         # Catalog filters: preview by source, links, chart year + top list.
         'id="f-preview"',
         'id="f-link"',
@@ -223,6 +226,11 @@ def test_console_controls_are_wired(client):
                 'id="f-active"',
                 'id="chart-import-btn"',
                 'id="local-import-btn"',
+                # The database list replaces the empty top-bar picker, the
+                # chart metadata editor and the runs log moved/removed.
+                'id="db-select"',
+                'id="chart-meta-form"',
+                'id="runs-list"',
             }
             assert (not present) if removed else present, marker
     js = client.get("/assets/app.js").text
@@ -238,12 +246,11 @@ def test_console_controls_are_wired(client):
         # Database management + missing-link sections.
         "/api/databases",
         "/api/databases/import",
-        "/api/databases/chart",
+        "/api/databases/rename",
         "/api/links/",
-        "/api/database-spec",
         "renderDatabaseManagement",
         "renderLinkSection",
-        "loadChartMeta",
+        "verify-scope",
         # Chart filters: top 3/5/10/20/50 + chart year, no chart-name filter.
         "f-chart-year",
         "f-chart-top",

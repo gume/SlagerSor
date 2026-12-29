@@ -206,20 +206,23 @@ def test_chart_import_endpoint_validation(client, monkeypatch):
     assert job["result"]["coverage"]["missing_years"] == job["params"]["years"]
 
 
-def test_static_console_has_database_picker_and_universal_chart_controls(client):
+def test_static_console_has_database_list_and_universal_chart_controls(client):
     index = client.get("/").text
-    assert 'id="db-select"' in index
-    # Chart scraping was moved out of the admin page: databases are prepared
-    # by external tooling, the admin page only names the database's chart.
+    # The database list (select/rename/export/import) replaces the top picker.
+    assert 'id="db-manage-list"' in index
+    assert 'id="db-select"' not in index
+    # Chart scraping and chart metadata editing are not on the admin page:
+    # a database holds one chart, prepared by external tooling (docs 08).
     assert 'id="chart-import-btn"' not in index
     assert 'id="chart-sources"' not in index
-    assert 'id="chart-meta-form"' in index
-    assert 'id="not-a-chart-summary"' not in index
+    assert 'id="chart-meta-form"' not in index
+    assert 'id="f-chart-year"' in index
+    assert 'id="f-chart-top"' in index
     js = client.get("/assets/app.js").text
     assert "/api/databases/select" in js
-    assert "/api/databases/chart" in js
+    assert "/api/databases/rename" in js
     assert "/api/charts/import" not in js
-    assert "db-select" in js
+    assert "db-manage-list" in js
 
 
 def test_songs_api_filters_and_reports_chart_placements(client, monkeypatch):

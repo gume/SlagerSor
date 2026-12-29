@@ -549,6 +549,11 @@ class CheckAudioRequest(BaseModel):
 
 class VerifyRequest(BaseModel):
     song_ids: list[int] | None = None
+    # Only songs currently in these statuses (e.g. unverified,decided).
+    statuses: list[str] | None = None
+    # Re-check the songs whose year a human locked (locked years stay locked
+    # unless the evidence was changed by hand).
+    locked_only: bool = False
 
 
 class SongPatch(BaseModel):
@@ -1090,10 +1095,15 @@ def create_app() -> FastAPI:
 
     @app.post("/api/verify")
     def verify_songs(body: VerifyRequest) -> dict[str, Any]:
+        statuses = [item for item in (body.statuses or []) if item in YEAR_STATUSES]
         with session_scope() as session:
             stmt = select(Song).order_by(Song.id)
             if body.song_ids:
                 stmt = stmt.where(Song.id.in_(body.song_ids))
+            elif body.locked_only:
+                stmt = stmt.where(Song.year_locked.is_(True))
+            elif statuses:
+                stmt = stmt.where(Song.year_status.in_(statuses))
             songs = list(session.scalars(stmt).all())
             changed = 0
             for song in songs:
