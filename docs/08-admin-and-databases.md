@@ -117,6 +117,25 @@ and scan/repair endpoints:
 - Songs already searched without a Deezer hit in a given database are skipped on later
   runs (`already_checked`), so repeated repairs do not hammer the API.
 
+## 4.1 Song dialog: per-source sections
+
+The song editor shows the link sources one after another, each with its own
+section. The **Repair now** buttons call `POST /api/links/{provider}/repair`
+with `limit=1`, i.e. they repair the next song missing that link; the dialog
+then reloads and shows the result for the opened song:
+
+- Deezer preview and tracks (play/refresh/check, ISRC),
+- **MusicBrainz** — the matched recording id, its year evidence, the linked
+  Wikidata item and the ISRC; "Re-fetch from MusicBrainz" queues a `refresh`
+  enrichment for this song,
+- **Discogs** — release links found as identification/cross-check evidence;
+  "Re-fetch from Discogs" queues the same enrichment with Discogs on,
+- Recorded audio clip, then **External source** (formerly "second source"):
+  any outside reference that can corroborate the year, stored as auditable
+  evidence.
+
+"Second source" is called **External source / Külső forrás** from now on.
+
 ## 5. Catalog filters
 
 - **Preview:** any, has preview (Deezer or local), Deezer preview, local preview (audio

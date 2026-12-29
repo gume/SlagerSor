@@ -2074,3 +2074,30 @@ a {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* Song dialog: MusicBrainz / Discogs identity sections */
+.identity-list {
+  display: grid;
+  gap: 6px;
+  font-size: 0.84rem;
+}
+
+.identity-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.identity-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.identity-row .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

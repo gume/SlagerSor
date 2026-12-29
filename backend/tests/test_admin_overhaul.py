@@ -526,3 +526,68 @@ def test_delete_selected_database_falls_back_to_env(client, db_env, tmp_path):
     assert removed.status_code == 200, removed.text
     assert not (tmp_path / "data" / "databases" / "selected.db").exists()
     assert get_settings().database_url == "sqlite:///" + str(tmp_path / "test.db")
+
+
+def test_single_song_musicbrainz_and_discogs_repair(client, db_env, monkeypatch):
+    from slagersor.collector.deezer import DeezerClient
+    from slagersor.collector.discogs import DiscogsLookup
+    from slagersor.collector.musicbrainz import MusicBrainzClient
+    from tests.conftest import mb_lookup, mb_recording, mb_release
+
+    _seed([{"title": "Africa", "artist": "Toto", "year": 1982}])
+    looked_up: list[str] = []
+
+    def fake_mb(self, path, params=None, **kwargs):
+        looked_up.append(path)
+        if path == "/recording":
+            return {"recordings": [mb_recording("rec-africa", "Africa", "Toto")]}
+        if path == "/recording/rec-africa":
+            return mb_lookup(
+                "rec-africa",
+                "Africa",
+                [mb_release(release_id="rel-1", date="1982-10-11", release_group_id="rg-1")],
+            )
+        raise AssertionError(path)
+
+    def no_deezer(self, path, params=None, **kwargs):
+        raise AssertionError(f"unexpected Deezer call {path}")
+
+    monkeypatch.setattr(MusicBrainzClient, "get_json", fake_mb)
+    monkeypatch.setattr(DeezerClient, "get_json", no_deezer)
+
+    # limit=1 repairs the first song missing each link.
+    result = client.post("/api/links/musicbrainz/repair", json={"limit": 1}).json()
+    assert [item["title"] for item in result["linked"]] == ["Africa"], result
+    detail = client.get("/api/songs/1").json()
+    assert detail["mb_recording_id"] == "rec-africa"
+    assert any(item["source"] == "musicbrainz" for item in detail["evidence"])
+
+    from slagersor.collector import discogs as discogs_module
+
+    monkeypatch.setattr(
+        discogs_module,
+        "find",
+        lambda *args, **kwargs: DiscogsLookup(
+            title="Toto - Africa", artists=["Toto"], release_id=4242, year=1982
+        ),
+    )
+    result = client.post("/api/links/discogs/repair", json={"limit": 1}).json()
+    assert [item["title"] for item in result["linked"]] == ["Africa"], result
+    detail = client.get("/api/songs/1").json()
+    assert detail["discogs_release_id"] == "4242"
+    assert any(item["source"] == "discogs" for item in detail["evidence"])
+
+
+def test_song_dialog_has_musicbrainz_and_discogs_sections(client):
+    js = client.get("/assets/app.js").text
+    for marker in (
+        'id="musicbrainz-section"',
+        'id="discogs-section"',
+        'mb-repair-btn',
+        'discogs-repair-btn',
+        "secMusicBrainzHint",
+        "secDiscogsHint",
+        "External source",
+        "Külső forrás",
+    ):
+        assert marker in js, marker

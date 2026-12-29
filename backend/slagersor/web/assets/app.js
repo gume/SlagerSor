@@ -275,9 +275,9 @@
       clipCandidate: 'clip?',
       clipCandidateHint:
         'A video is identified but no clip is built yet — press “Download audio clip” to download and cut it.',
-      secondSourceTitle: 'Second source',
+      secondSourceTitle: 'External source',
       secondSourceHint2:
-        'Source the year from any reference (Wikipedia, Discogs, label discography, book…). It is stored as an auditable evidence row and only a manual override can make the year playable.',
+        'Any external reference that can corroborate the year (Wikipedia, Discogs, label discography, a book…). It is stored as an auditable evidence row; only a manual override can make the year playable.',
       secondSourceAdd: 'Add second source',
       secondSourceSaved: 'Second source saved',
       openGame: 'Open the game',
@@ -376,6 +376,32 @@
         'No Deezer track matched this song. Refresh / check / play Deezer preview are unavailable; use the recorded audio clip below.',
       playDeezerPreview: 'Play Deezer preview',
       deezerPreviewUnavailable: 'No Deezer preview URL for this song — use Refresh preview.',
+      secMusicBrainz: 'MusicBrainz',
+      secMusicBrainzHint:
+        'The recording MusicBrainz matched to this song (the primary year source) and the year/release evidence it supplied. Repair now searches with fallback spellings and stores a recording link.',
+      secDiscogs: 'Discogs',
+      secDiscogsHint:
+        'Discogs releases found for this song. They identify the release and cross-check the year, but never set a year on their own.',
+      linked: 'linked',
+      linkMissingGeneric: 'no link yet',
+      identityKindYear: 'year evidence',
+      identityKindIdentification: 'identification',
+      identityEmpty: 'No data yet — run the repair or the metadata fetch.',
+      linkRepairNow: 'Repair now',
+      mbEnrichBtn: 'Re-fetch from MusicBrainz',
+      discogsEnrichBtn: 'Re-fetch from Discogs',
+      mbEnrichDone: 'MusicBrainz enrichment finished',
+      discogsEnrichDone: 'Discogs enrichment finished',
+      mbEnrichFailed: 'MusicBrainz enrichment failed: {error}',
+      discogsEnrichFailed: 'Discogs enrichment failed: {error}',
+      linkRepairRunning: 'Searching…',
+      linkRepairLinkedOne: 'Linked: {title}',
+      linkRepairNoMatch: 'No match found for this song (the result is remembered, so a rerun skips it).',
+      linkRepairFailedOne: 'Repair failed: {error}',
+      mbEnrichRunning: 'Queueing a MusicBrainz re-check…',
+      mbEnrichQueued: 'MusicBrainz re-check queued (see Background jobs)',
+      discogsEnrichRunning: 'Queueing a Discogs re-check…',
+      discogsEnrichQueued: 'Discogs re-check queued (see Background jobs)',
       secEvidence: 'Year evidence',
       secAudits: 'Audit history',
       titleLabel: 'Title',
@@ -734,9 +760,9 @@
       clipCandidate: 'klip?',
       clipCandidateHint:
         'A videó azonosítva van, de a klip még nincs legyártva – nyomd meg a „Hangklip letöltése” gombot.',
-      secondSourceTitle: 'Második forrás',
+      secondSourceTitle: 'Külső forrás',
       secondSourceHint2:
-        'Az évet bármilyen forrásból igazolhatod (Wikipédia, Discogs, kiadói diszkográfia, könyv…). Ellenőrizhető bizonyíték-sorként tároljuk; csak a kézi felülírás teheti lejátszhatóvá az évet.',
+        'Bármilyen külső forrás, amely igazolhatja az évet (Wikipédia, Discogs, kiadói diszkográfia, könyv…). Ellenőrizhető bizonyíték-sorként tároljuk; csak a kézi felülírás teheti lejátszhatóvá az évet.',
       secondSourceAdd: 'Második forrás hozzáadása',
       secondSourceSaved: 'Második forrás elmentve',
       openGame: 'Játék megnyitása',
@@ -835,6 +861,32 @@
         'Ehhez a dalhoz nem találtunk Deezer-dalt. a Deezer-előzetes frissítése / ellenőrzése / lejátszása nem érhető el; használd a lentebbi rögzített hangklipet.',
       playDeezerPreview: 'Deezer-előzetes lejátszása',
       deezerPreviewUnavailable: 'Ehhez a dalhoz nincs Deezer-előzetes URL – használd az Előzetes frissítése gombot.',
+      secMusicBrainz: 'MusicBrainz',
+      secMusicBrainzHint:
+        'A dalhoz párosított MusicBrainz-felvétel (az elsődleges évforrás) és a hozzá tartozó év/kiadás-bizonyíték. A Javítás most tartalék írásmódokkal is keres, és felvétel-linket tárol.',
+      secDiscogs: 'Discogs',
+      secDiscogsHint:
+        'A dalhoz talált Discogs-kiadások. A kiadást azonosítják és egyeztetik az évet, de önmagukban soha nem állítanak be évet.',
+      linked: 'kapcsolva',
+      linkMissingGeneric: 'még nincs link',
+      identityKindYear: 'évbizonyíték',
+      identityKindIdentification: 'azonosítás',
+      identityEmpty: 'Még nincs adat — futtasd a javítást vagy a metaadat-lekérést.',
+      linkRepairNow: 'Javítás most',
+      mbEnrichBtn: 'Újralekérés a MusicBrainzről',
+      discogsEnrichBtn: 'Újralekérés a Discogsról',
+      mbEnrichDone: 'MusicBrainz-ellenőrzés kész',
+      discogsEnrichDone: 'Discogs-ellenőrzés kész',
+      mbEnrichFailed: 'A MusicBrainz-ellenőrzés sikertelen: {error}',
+      discogsEnrichFailed: 'A Discogs-ellenőrzés sikertelen: {error}',
+      linkRepairRunning: 'Keresés…',
+      linkRepairLinkedOne: 'Kapcsolva: {title}',
+      linkRepairNoMatch: 'Ehhez a dalhoz nincs találat (az eredmény eltárolódik, így az újrafuttatás kihagyja).',
+      linkRepairFailedOne: 'A javítás sikertelen: {error}',
+      mbEnrichRunning: 'MusicBrainz-ellenőrzés sorba állítása…',
+      mbEnrichQueued: 'MusicBrainz-ellenőrzés sorba állítva (lásd a háttérfeladatokat)',
+      discogsEnrichRunning: 'Discogs-ellenőrzés sorba állítása…',
+      discogsEnrichQueued: 'Discogs-ellenőrzés sorba állítva (lásd a háttérfeladatokat)',
       secEvidence: 'Év bizonyítékok',
       secAudits: 'Módosítási napló',
       titleLabel: 'Cím',
@@ -2690,6 +2742,33 @@
     state.lastFocused = null;
   }
 
+  function modalEvidence(d, sources) {
+    return (d.evidence || []).filter((item) => sources.includes(item.source));
+  }
+
+  function identityRow(item) {
+    const link = item.source_url
+      ? `<a class="mono" href="${esc(item.source_url)}" target="_blank" rel="noopener">${esc(
+          item.external_id || '↗'
+        )}</a>`
+      : `<span class="mono">${esc(item.external_id || '—')}</span>`;
+    const details = [
+      item.kind === 'identification' ? t('identityKindIdentification') : t('identityKindYear'),
+      item.proposed_date || '',
+      item.match_score !== null && item.match_score !== undefined
+        ? `${t('matchLabel')} ${Number(item.match_score).toFixed(3)}`
+        : '',
+      item.detail || '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return `<div class="identity-row">
+      ${link}
+      ${item.proposed_year ? `<span class="badge ok">${esc(item.proposed_year)}</span>` : ''}
+      <span class="hint">${esc(shortMessage(details, 240))}</span>
+    </div>`;
+  }
+
   function renderModal() {
     const d = state.detail;
     if (!d) return;
@@ -2766,6 +2845,69 @@
           )
           .join('')
       : `<p class="hint">${esc(t('tracksEmpty'))}</p>`;
+
+    const mbEvidence = modalEvidence(d, ['musicbrainz']);
+    const discogsEvidence = modalEvidence(d, ['discogs']);
+    const mbLinked = Boolean(d.mb_recording_id) || mbEvidence.length > 0;
+    const discogsLinked = Boolean(d.discogs_release_id) || discogsEvidence.length > 0;
+    const trackIsrc = deezerTrack && deezerTrack.isrc ? deezerTrack.isrc : null;
+    const mbWiki = (d.evidence || []).find((item) => item.source === 'wikidata');
+    const mbSection = `<section class="modal-section" id="musicbrainz-section">
+      <h3>${esc(t('secMusicBrainz'))} <span class="badge ${mbLinked ? 'ok' : 'muted'}">${esc(
+      mbLinked ? t('linked') : t('linkMissingGeneric')
+    )}</span></h3>
+      <p class="hint">${esc(t('secMusicBrainzHint'))}</p>
+      <div class="identity-list">
+        ${
+          d.mb_recording_id
+            ? `<div class="identity-row"><span class="mono">${esc(d.mb_recording_id)}</span><a href="https://musicbrainz.org/recording/${esc(
+                d.mb_recording_id
+              )}" target="_blank" rel="noopener">${esc(t('mbLink'))}</a>${
+                d.mb_release_group_id
+                  ? ` · <span class="mono">${esc(d.mb_release_group_id)}</span>`
+                  : ''
+              }</div>`
+            : ''
+        }
+        ${mbEvidence.map(identityRow).join('')}
+        ${
+          mbWiki
+            ? `<div class="identity-row"><a href="https://www.wikidata.org/wiki/${esc(
+                (mbWiki.external_id || '').split('@')[0]
+              )}" target="_blank" rel="noopener">${esc(t('wdLink'))}</a><span class="hint">${esc(
+                `${mbWiki.proposed_year || ''} · ${mbWiki.detail || ''}`
+              )}</span></div>`
+            : ''
+        }
+        ${trackIsrc ? `<div class="identity-row"><span class="hint">${esc(t('isrcLabel'))}: <span class="mono">${esc(trackIsrc)}</span></span></div>` : ''}
+        ${!mbLinked && !trackIsrc ? `<p class="hint">${esc(t('identityEmpty'))}</p>` : ''}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="mb-repair-btn">${esc(t('linkRepairNow'))}</button>
+        <button type="button" class="btn ghost" id="mb-enrich-btn">${esc(t('mbEnrichBtn'))}</button>
+      </div>
+    </section>`;
+    const discogsSection = `<section class="modal-section" id="discogs-section">
+      <h3>${esc(t('secDiscogs'))} <span class="badge ${discogsLinked ? 'ok' : 'muted'}">${esc(
+      discogsLinked ? t('linked') : t('linkMissingGeneric')
+    )}</span></h3>
+      <p class="hint">${esc(t('secDiscogsHint'))}</p>
+      <div class="identity-list">
+        ${
+          d.discogs_url
+            ? `<div class="identity-row"><a href="${esc(d.discogs_url)}" target="_blank" rel="noopener">${esc(
+                t('openDiscogs')
+              )}</a></div>`
+            : ''
+        }
+        ${discogsEvidence.map(identityRow).join('')}
+        ${!discogsLinked ? `<p class="hint">${esc(t('identityEmpty'))}</p>` : ''}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="discogs-repair-btn">${esc(t('linkRepairNow'))}</button>
+        <button type="button" class="btn ghost" id="discogs-enrich-btn">${esc(t('discogsEnrichBtn'))}</button>
+      </div>
+    </section>`;
 
     const chartsHtml = (d.charts || []).length
       ? d.charts
@@ -3040,6 +3182,10 @@
         </div>
         <div class="tracks-list">${tracksHtml}</div>
       </section>
+
+      ${mbSection}
+
+      ${discogsSection}
 
       <section class="modal-section" id="clip-section">
         <h3>${esc(t('clipSection'))} ${d.clip ? `<span class="badge ${d.clip.status === 'ready' ? 'ok' : d.clip.status === 'error' ? 'danger' : 'info'}">${esc(d.clip.status)}</span>` : ''}</h3>
@@ -3360,6 +3506,90 @@
         toast(err.message, 'error');
       }
     });
+
+    const closeAndReload = async () => {
+      state.detail = await api(`/api/songs/${d.id}`);
+      if (state.modalOpen) renderModal();
+      await loadSongs();
+    };
+    const mbRepairBtn = $('#mb-repair-btn');
+    if (mbRepairBtn) {
+      mbRepairBtn.addEventListener('click', async () => {
+        mbRepairBtn.disabled = true;
+        setModalStatus(t('linkRepairRunning'));
+        try {
+          const result = await postJson('/api/links/musicbrainz/repair', { limit: 1 });
+          const linked = (result.linked || []).find((item) => item.id === d.id);
+          toast(
+            linked ? t('linkRepairLinkedOne', { title: d.title }) : t('linkRepairNoMatch'),
+            linked ? 'ok' : 'error'
+          );
+          setModalStatus('');
+          await closeAndReload();
+        } catch (err) {
+          setModalStatus(t('linkRepairFailedOne', { error: err.message }), 'error');
+          mbRepairBtn.disabled = false;
+        }
+      });
+    }
+    const discogsRepairBtn = $('#discogs-repair-btn');
+    if (discogsRepairBtn) {
+      discogsRepairBtn.addEventListener('click', async () => {
+        discogsRepairBtn.disabled = true;
+        setModalStatus(t('linkRepairRunning'));
+        try {
+          const result = await postJson('/api/links/discogs/repair', { limit: 1 });
+          const linked = (result.linked || []).find((item) => item.id === d.id);
+          toast(
+            linked ? t('linkRepairLinkedOne', { title: d.title }) : t('linkRepairNoMatch'),
+            linked ? 'ok' : 'error'
+          );
+          setModalStatus('');
+          await closeAndReload();
+        } catch (err) {
+          setModalStatus(t('linkRepairFailedOne', { error: err.message }), 'error');
+          discogsRepairBtn.disabled = false;
+        }
+      });
+    }
+    const mbEnrichBtn = $('#mb-enrich-btn');
+    if (mbEnrichBtn) {
+      mbEnrichBtn.addEventListener('click', async () => {
+        mbEnrichBtn.disabled = true;
+        setModalStatus(t('mbEnrichRunning'));
+        try {
+          await postJson('/api/enrich', {
+            song_ids: [d.id],
+            wikidata: true,
+            discogs: false,
+            refresh: true,
+          });
+          toast(t('mbEnrichQueued'), 'ok');
+        } catch (err) {
+          setModalStatus(t('mbEnrichFailed', { error: err.message }), 'error');
+          mbEnrichBtn.disabled = false;
+        }
+      });
+    }
+    const discogsEnrichBtn = $('#discogs-enrich-btn');
+    if (discogsEnrichBtn) {
+      discogsEnrichBtn.addEventListener('click', async () => {
+        discogsEnrichBtn.disabled = true;
+        setModalStatus(t('discogsEnrichRunning'));
+        try {
+          await postJson('/api/enrich', {
+            song_ids: [d.id],
+            wikidata: false,
+            discogs: true,
+            refresh: true,
+          });
+          toast(t('discogsEnrichQueued'), 'ok');
+        } catch (err) {
+          setModalStatus(t('discogsEnrichFailed', { error: err.message }), 'error');
+          discogsEnrichBtn.disabled = false;
+        }
+      });
+    }
 
     const identifyBtn = $('#identify-btn');
     if (identifyBtn) {
