@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import logging
 import re
 from datetime import datetime
@@ -14,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
 
-from .. import database_spec, databases, game, global_store, link_sources
+from .. import database_spec, databases, game, global_store, link_sources, song_table
 from ..config import get_settings
 from ..db import session_scope
 from ..models import (
@@ -615,6 +616,13 @@ class JobSettingsRequest(BaseModel):
     max_parallel: int = Field(ge=1, le=8)
 
 
+class SongTableImportRequest(BaseModel):
+    # The edited table file (the export itself) as text: CSV or JSON.
+    content: str = Field(min_length=1, max_length=80_000_000)
+    format: Literal["csv", "json"] | None = None
+    dry_run: bool = False
+
+
 class DatabaseImportRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     # Raw bytes as base64 (a plain JSON request; no multipart dependency).
@@ -845,6 +853,49 @@ def create_app() -> FastAPI:
             return counts
 
     # -- songs --------------------------------------------------------------
+
+    @app.get("/api/songs/table/export")
+    def export_song_table(
+        format: Literal["csv", "json"] = "csv", database: str | None = None
+    ) -> Response:
+        name = database or databases.active_database_name()
+        if name != databases.active_database_name():
+            raise HTTPException(
+                status_code=409,
+                detail=f"Selected database is {databases.active_database_name()}; select {name} first.",
+            )
+        chart = databases.read_chart_meta(name)
+        with _READ_LOCK, session_scope() as session:
+            filename, content = song_table.export_songs(
+                session, fmt=format, database=name, database_chart=chart
+            )
+        media = "application/json" if format == "json" else "text/csv"
+        return Response(
+            content=content,
+            media_type=f"{media}; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.post("/api/songs/table/import")
+    def import_song_table(body: SongTableImportRequest) -> dict[str, Any]:
+        """Apply an edited export (CSV/JSON) back onto the catalog."""
+        try:
+            rows = song_table._parse_rows(body.content, body.format)
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read the file: {exc}") from exc
+        if not rows:
+            raise HTTPException(status_code=400, detail="The file contains no songs")
+        with _READ_LOCK, session_scope() as session:
+            report = song_table.import_songs(
+                session,
+                rows,
+                actor="import",
+                database=databases.active_database_name(),
+            )
+            if body.dry_run:
+                session.rollback()
+        report["dry_run"] = body.dry_run
+        return report
 
     @app.get("/api/songs")
     def list_songs(

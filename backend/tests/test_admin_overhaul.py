@@ -126,7 +126,7 @@ def test_same_folder_database_is_listed_once(client, db_env, tmp_path):
     # database must not show up a second time as "databases/<name>".
     names = [item["name"] for item in client.get("/api/databases").json()["items"]]
     assert len(names) == len(set(names)), names
-    assert sum(1 for name in names if name.endswith("slagersor")) == 1, names
+    assert all("/" not in name for name in names), names
 
 
 def test_database_spec_and_listing_of_dropped_files(client, db_env, tmp_path):

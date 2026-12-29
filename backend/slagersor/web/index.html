@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#2b1b4a">
   <title>SlágerSor – Collection Console</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-11">
+  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-12">
 </head>
 <body>
   <a class="skip-link" href="#catalog">Skip to catalog</a>
@@ -85,6 +85,22 @@
             <span data-i18n="dbImportActivate">Select the imported database</span>
           </label>
           <p class="hint small" id="db-io-status" role="status"></p>
+        </div>
+
+        <div class="db-io db-table-io">
+          <h3 class="eyebrow" data-i18n="tableIoTitle">Song table (batch review)</h3>
+          <p class="hint small" data-i18n="tableIoHint">Plain CSV/JSON of the songs: id, artist, title, year, date, status, lock, scope, genres, chart placements. Edit it outside the console and import the same file back: rows are matched by id (then artist+title); empty cells mean no change; year/status changes are locked as manual decisions.</p>
+          <div class="btn-row">
+            <a class="btn" id="table-export-csv" href="/api/songs/table/export?format=csv" data-i18n="tableExportCsv">Export CSV</a>
+            <a class="btn" id="table-export-json" href="/api/songs/table/export?format=json" data-i18n="tableExportJson">Export JSON</a>
+            <button type="button" class="btn" id="table-import-btn" data-i18n="tableImport">Import edited CSV/JSON…</button>
+            <input id="table-import-file" type="file" accept=".csv,.json,text/csv,application/json" hidden>
+          </div>
+          <label class="check">
+            <input id="table-import-dry" type="checkbox">
+            <span data-i18n="tableImportDry">Only check (show what would change, save nothing)</span>
+          </label>
+          <div id="table-import-report" class="chart-summary"></div>
         </div>
       </div>
     </section>
@@ -435,7 +451,7 @@
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/assets/fetch-helpers.js?v=console-admin-11" defer></script>
-  <script src="/assets/app.js?v=console-admin-11" defer></script>
+  <script src="/assets/fetch-helpers.js?v=console-admin-12" defer></script>
+  <script src="/assets/app.js?v=console-admin-12" defer></script>
 </body>
 </html>

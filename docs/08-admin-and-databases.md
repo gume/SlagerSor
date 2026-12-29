@@ -51,6 +51,27 @@ Deezer collection lives on its own page, linked from the top bar:
 
 The console (`/`) no longer contains the collection form.
 
+## 1.2 Song table for batch review (CSV/JSON)
+
+The Databases panel has a **Song table (batch review)** section:
+
+- `GET /api/songs/table/export?format=csv|json` downloads one row per song:
+  `id, artist, title, year, year_date, year_status, year_locked, scope, genres,
+  chart, chart_placements, deezer_id, mb_recording_id, discogs_release_id,
+  status_note, note`. `title`, `year`/`year_date` (the song's date) and the chart
+  placements (`1982 1982-12-25:3` = year, chart date, rank) are the core columns;
+  the rest is context. The JSON form adds the database chart metadata and a
+  `format`/`hint` header.
+- Edit the file anywhere, then `POST /api/songs/table/import {content, format,
+  dry_run}` (or the "Import edited CSV/JSON…" button). Rows are matched by `id`
+  first, then by normalized artist+title; unknown songs are reported, never
+  created. Empty cells mean "no change"; `genres` accept `;` or `,`; the `note`
+  column documents the review in the audit/evidence.
+- A changed `year`, `year_date` or `year_status` is stored as a **locked manual
+  decision** (with the note as the citing evidence), so a later automatic
+  verification does not undo the reviewed value. "Only check" (dry run) shows
+  what would change without saving.
+
 ## 2. One chart per database
 
 Each database names at most one chart in the `database_meta` table (id = 1):

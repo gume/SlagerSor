@@ -196,3 +196,12 @@ WantedBy=multi-user.target
 * **Security:** the console has no authentication yet (planned); keep it behind the
   reverse proxy on a private network or add basic auth in the proxy until the login
   exists. Provider tokens live only in `.env`.
+
+## 2.1 The selected database is stored as an absolute path
+
+`data/active_database.json` remembers the console's database selection with the
+**absolute** SQLite path. If the checkout (or the data repo) is moved, that path no
+longer exists and the app falls back to `SLAGERSOR_DATABASE_URL` (or an empty
+`data/slagersor.db` "sandbox"). After moving the files, either set
+`SLAGERSOR_DATABASE_URL` to the new path, or delete
+`data/active_database.json` and select the database again in the Databases panel.

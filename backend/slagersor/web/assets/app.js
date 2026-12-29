@@ -180,6 +180,21 @@
       dbCreateHint:
         'One chart per database (or none). The new database becomes selected and imports go straight into it.',
       dbCreate: 'Create & select',
+      tableIoTitle: 'Song table (batch review)',
+      tableIoHint:
+        'Plain CSV/JSON of the songs: id, artist, title, year, date, status, lock, scope, genres, chart placements. Edit it outside the console and import the same file back: rows are matched by id (then artist+title); empty cells mean no change; year/status changes are locked as manual decisions.',
+      tableExportCsv: 'Export CSV',
+      tableExportJson: 'Export JSON',
+      tableImport: 'Import edited CSV/JSON…',
+      tableImportDry: 'Only check (show what would change, save nothing)',
+      tableImportPick: 'Choose the exported CSV or JSON file to import.',
+      tableImportRunning: 'Reading the file…',
+      tableImportSummary:
+        '{rows} rows: {updated} updated, {unchanged} unchanged, {notFound} not found, {invalid} invalid',
+      tableImportDryResult: 'Check only: nothing was saved.',
+      tableImportDone: 'Song table imported',
+      tableImportFailed: 'Import failed: {error}',
+      tableImportRow: 'line',
       dbIoTitle: 'Selected database',
       dbExport: 'Export .db',
       dbImport: 'Import .db…',
@@ -678,6 +693,21 @@
       dbCreateHint:
         'Adatbázisonként egy slágerlista (vagy egy sem). Az új adatbázis lesz kiválasztva, és az importok közvetlenül ebbe kerülnek.',
       dbCreate: 'Létrehozás és kiválasztás',
+      tableIoTitle: 'Dalok táblázata (tömeges átnézés)',
+      tableIoHint:
+        'Egyszerű CSV/JSON a dalokról: id, előadó, cím, év, dátum, státusz, zár, hatókör, műfajok, lista-helyezések. Szerkeszd a konzolon kívül, majd ugyanezt a fájlt importáld vissza: a sorokat id, majd előadó+cím alapján párosítja; az üres cella nem változtat; az év/státusz módosítás kézi döntésként zárolódik.',
+      tableExportCsv: 'CSV export',
+      tableExportJson: 'JSON export',
+      tableImport: 'Szerkesztett CSV/JSON importálása…',
+      tableImportDry: 'Csak ellenőrzés (mit változtatna, mentés nélkül)',
+      tableImportPick: 'Válaszd ki az exportált CSV vagy JSON fájlt.',
+      tableImportRunning: 'Fájl olvasása…',
+      tableImportSummary:
+        '{rows} sor: {updated} frissítve, {unchanged} változatlan, {notFound} nem található, {invalid} hibás',
+      tableImportDryResult: 'Csak ellenőrzés: semmi nem mentődött.',
+      tableImportDone: 'Dalok táblázata importálva',
+      tableImportFailed: 'Az import sikertelen: {error}',
+      tableImportRow: 'sor',
       dbIoTitle: 'Kiválasztott adatbázis',
       dbExport: '.db exportálása',
       dbImport: '.db importálása…',
@@ -1466,6 +1496,7 @@
 
   function renderDatabaseSelect() {
     renderDatabaseManagement();
+    syncTableExportLinks();
   }
 
   function renderDatabaseManagement() {
@@ -1668,6 +1699,78 @@
       toast(t('dbExportFailed', { error: err.message }), 'error');
       if (status) status.textContent = '';
     }
+  }
+
+  function syncTableExportLinks() {
+    // Both exports download the *selected* database's song table.
+    for (const [id, format] of [
+      ['#table-export-csv', 'csv'],
+      ['#table-export-json', 'json'],
+    ]) {
+      const link = $(id);
+      if (link) link.href = `/api/songs/table/export?format=${format}`;
+    }
+  }
+
+  async function importSongTable(file) {
+    if (!file) {
+      toast(t('tableImportPick'), 'error');
+      return;
+    }
+    const box = $('#table-import-report');
+    if (box) box.innerHTML = `<p class="hint">${esc(t('tableImportRunning'))}</p>`;
+    try {
+      const content = await file.text();
+      const format = /\.json$/i.test(file.name) ? 'json' : 'csv';
+      const report = await postJson('/api/songs/table/import', {
+        content,
+        format,
+        dry_run: Boolean($('#table-import-dry')?.checked),
+      });
+      renderTableImportReport(report);
+      if (!report.dry_run && report.updated) {
+        await Promise.allSettled([loadSongs(), loadStats(), loadLinkChecks(), loadDatabases()]);
+      }
+    } catch (err) {
+      if (box) box.innerHTML = `<p class="hint">${esc(t('tableImportFailed', { error: err.message }))}</p>`;
+      toast(t('tableImportFailed', { error: err.message }), 'error');
+    }
+  }
+
+  function renderTableImportReport(report) {
+    const box = $('#table-import-report');
+    if (!box) return;
+    const rows = [
+      t('tableImportSummary', {
+        rows: report.rows || 0,
+        updated: report.updated || 0,
+        unchanged: report.unchanged || 0,
+        notFound: (report.not_found || []).length,
+        invalid: (report.invalid || []).length,
+      }),
+    ];
+    if (report.dry_run) rows.push(t('tableImportDryResult'));
+    (report.changes || []).slice(0, 15).forEach((change) => {
+      rows.push(
+        `✔ #${change.id} ${change.artist} — ${change.title}: ${change.fields.join(', ')}${
+          change.fields.includes('year') ? ` (${change.year ?? '–'} → ${change.new_year ?? '–'})` : ''
+        }`
+      );
+    });
+    (report.not_found || []).slice(0, 10).forEach((item) => {
+      rows.push(`? ${t('tableImportRow')} ${item.line}: ${item.artist} — ${item.title}`);
+    });
+    (report.invalid || []).slice(0, 10).forEach((item) => {
+      rows.push(`⚠ ${t('tableImportRow')} ${item.line}: ${item.error}`);
+    });
+    box.innerHTML = rows
+      .map((row, index) =>
+        index === 0
+          ? `<div class="chart-summary-row lead">${esc(row)}</div>`
+          : `<div class="chart-summary-row">${esc(row)}</div>`
+      )
+      .join('');
+    toast(report.dry_run ? t('tableImportDryResult') : t('tableImportDone'), 'ok');
   }
 
   function readFileAsBase64(file) {
@@ -3976,6 +4079,12 @@
     $('#db-export-btn').addEventListener('click', () => {
       const active = state.databases?.active;
       if (active) exportDatabase(active.name);
+    });
+    $('#table-import-btn').addEventListener('click', () => $('#table-import-file')?.click());
+    $('#table-import-file').addEventListener('change', async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      await importSongTable(file);
     });
     $('#db-import-file').addEventListener('change', async (event) => {
       const file = event.target.files?.[0];
