@@ -207,6 +207,7 @@
       dbEntries: '{n} chart entries',
       dbForeign: 'outside data/databases',
       dbBuiltin: 'built-in',
+      dbScratch: 'scratch catalog — not chart data',
       dbFactsName: 'Name',
       dbFactsPath: 'File',
       dbFactsSongs: 'Songs',
@@ -663,6 +664,7 @@
       dbEntries: '{n} lista-bejegyzés',
       dbForeign: 'a data/databases mappán kívül',
       dbBuiltin: 'beépített',
+      dbScratch: 'átmeneti katalógus — nem listás adat',
       dbFactsName: 'Név',
       dbFactsPath: 'Fájl',
       dbFactsSongs: 'Dalok',
@@ -1048,6 +1050,18 @@
     }
   }
 
+  function scopeLabel(value) {
+    const scope = (state.meta?.scopes || []).find((s) => s.value === value);
+    if (!scope) return value || '—';
+    return state.lang === 'hu' ? scope.label_hu : scope.label_en;
+  }
+
+  function genreLabel(slug) {
+    const genre = (state.meta?.genres || []).find((g) => g.slug === slug);
+    if (!genre) return slug;
+    return state.lang === 'hu' ? genre.name_hu : genre.name_en;
+  }
+
   function scopeOptions() {
     return (state.meta?.scopes || []).map((scope) => ({
       value: scope.value,
@@ -1095,6 +1109,10 @@
     window.setTimeout(() => el.remove(), type === 'error' ? 6500 : 4200);
   }
 
+  function databaseItems() {
+    return [...(state.databases?.items || [])];
+  }
+
   function renderDatabaseSelect() {
     const active = state.databases?.active || null;
     if (active) {
@@ -1131,6 +1149,9 @@
         const tags = [];
         if (item.active) tags.push(`<span class="badge ok">${esc(t('dbActive'))}</span>`);
         if (item.builtin) tags.push(`<span class="badge muted">${esc(t('dbBuiltin'))}</span>`);
+        if (item.name === 'sandbox') {
+          tags.push(`<span class="badge warn">${esc(t('dbScratch'))}</span>`);
+        }
         if (item.chart_name) tags.push(`<span class="badge muted">${esc(item.chart_name)}</span>`);
         else if (item.chart_entry_count) tags.push(`<span class="badge warn">${esc(t('dbFactsNone'))}</span>`);
         if (item.path && !item.path.includes('/databases/')) {
@@ -1183,13 +1204,11 @@
   async function switchDatabase(name) {
     try {
       state.databases = await postJson('/api/databases/select', { database: name });
-      state.selected.clear();
-      state.page = 1;
-      state.globalCheck = null;
       renderDatabaseSelect();
       await Promise.allSettled([loadMeta(), loadJobs()]);
       if (state.meta) {
-        rebuildMetaControls();
+        fillSelect($('#disc-scope'), scopeOptions(), $('#disc-scope')?.value || 'hu');
+        renderDiscGenres();
         renderPresets();
       }
       toast(t('databaseSwitched', { name: state.databases.active?.name || name }), 'ok');
@@ -1217,7 +1236,8 @@
       renderDatabaseSelect();
       await Promise.allSettled([loadMeta(), loadJobs()]);
       if (state.meta) {
-        rebuildMetaControls();
+        fillSelect($('#disc-scope'), scopeOptions(), $('#disc-scope')?.value || 'hu');
+        renderDiscGenres();
         renderPresets();
       }
       toast(t('dbCreated', { name }), 'ok');
@@ -1298,10 +1318,13 @@
         overwrite: Boolean($('#db-import-overwrite')?.checked),
         activate: $('#db-import-activate')?.checked !== false,
       });
+      state.databases = await postJson('/api/databases', body);
+      $('#db-create-form').reset();
       renderDatabaseSelect();
       await Promise.allSettled([loadMeta(), loadJobs()]);
       if (state.meta) {
-        rebuildMetaControls();
+        fillSelect($('#disc-scope'), scopeOptions(), $('#disc-scope')?.value || 'hu');
+        renderDiscGenres();
         renderPresets();
       }
       toast(t('dbImported', { name }), 'ok');
@@ -1310,6 +1333,60 @@
       toast(t('dbImportFailed', { error: err.message }), 'error');
       if (status) status.textContent = '';
     }
+  }
+
+  function clampInt(value, min, max, fallback) {
+    const num = parseInt(value, 10);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.min(max, Math.max(min, num));
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '—';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return String(iso);
+    return date.toLocaleString(state.lang === 'hu' ? 'hu-HU' : 'en-GB', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  function jobTitle(kind) {
+    const key = `job${String(kind || '')
+      .split('_')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join('')}`;
+    return t(key);
+  }
+
+  function jobStatusLabel(status) {
+    const key = {
+      queued: 'statusQueued',
+      running: 'statusRunning',
+      done: 'statusDone',
+      error: 'statusError',
+    }[status];
+    return key ? t(key) : status;
+  }
+
+  function jobStatusClass(status) {
+    return (
+      {
+        queued: 'muted',
+        running: 'info',
+        done: 'ok',
+        error: 'danger',
+      }[status] || 'muted'
+    );
+  }
+
+  function refreshAll() {
+    // The scrape page has no catalog view: refresh the job list and the
+    // database facts after a finished job.
+    return Promise.allSettled([loadDatabases(), loadJobs()]);
   }
 
   function jobSummary(job) {

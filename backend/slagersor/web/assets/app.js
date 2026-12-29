@@ -204,6 +204,7 @@
       dbEntries: '{n} chart entries',
       dbForeign: 'outside data/databases',
       dbBuiltin: 'built-in',
+      dbScratch: 'scratch catalog — not chart data',
       dbFactsName: 'Name',
       dbFactsPath: 'File',
       dbFactsSongs: 'Songs',
@@ -657,6 +658,7 @@
       dbEntries: '{n} lista-bejegyzés',
       dbForeign: 'a data/databases mappán kívül',
       dbBuiltin: 'beépített',
+      dbScratch: 'átmeneti katalógus — nem listás adat',
       dbFactsName: 'Név',
       dbFactsPath: 'Fájl',
       dbFactsSongs: 'Dalok',
@@ -1221,6 +1223,51 @@
   // ---------------------------------------------------------------------
   // Static i18n / option builders
 
+  function applyStaticI18n() {
+    document.documentElement.lang = state.lang;
+    document.title = `SlágerSor – ${t('brandSub')}`;
+    $$('[data-i18n]').forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    const langBtn = $('#lang-toggle');
+    if (langBtn) {
+      langBtn.textContent = state.lang === 'en' ? 'HU' : 'EN';
+      langBtn.setAttribute('aria-label', state.lang === 'en' ? 'Váltás magyarra' : 'Switch to English');
+    }
+    const perPage = $('#f-per-page');
+    if (perPage) {
+      Array.from(perPage.options).forEach((option) => {
+        option.textContent = `${option.value} / ${state.lang === 'hu' ? 'oldal' : 'page'}`;
+      });
+    }
+    const selectPage = $('#select-page');
+    if (selectPage) selectPage.setAttribute('aria-label', t('selectPage'));
+    const playerSeek = $('#player-seek');
+    if (playerSeek) playerSeek.setAttribute('aria-label', state.lang === 'hu' ? 'Tecker' : 'Seek');
+  }
+
+  function toast(message, type = '') {
+    if (!message) return;
+    const box = $('#toasts');
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    el.textContent = shortMessage(message, 600);
+    box.appendChild(el);
+    while (box.children.length > 3) box.removeChild(box.firstElementChild);
+    window.setTimeout(() => el.remove(), type === 'error' ? 6500 : 4200);
+  }
+
+  function chartTopOptions() {
+    return [
+      { value: '', label: t('chartAnyRank') },
+      ...[3, 5, 10, 20, 50].map((value) => ({
+        value: String(value),
+        label: t(`chartTop${value}`),
+      })),
+    ];
+  }
+
   function fillSelect(select, options, preferred) {
     if (!select) return;
     select.innerHTML = options
@@ -1273,9 +1320,6 @@
     const meta = state.meta;
     if (!meta) return;
 
-    const discScope = $('#disc-scope');
-    fillSelect(discScope, scopeOptions(), discScope.value || 'hu');
-
     fillSelect($('#enrich-scope'), [
       { value: '', label: t('allScopes') },
       ...scopeOptions(),
@@ -1309,22 +1353,9 @@
       chartYear.title = t('chartFilterHint');
       chartYear.placeholder = t('chartYear');
     }
-
-    renderDiscGenres();
   }
 
-  function renderDiscGenres() {
-    const box = $('#disc-genres');
-    if (!box || !state.meta) return;
-    box.innerHTML = state.meta.genres
-      .map(
-        (genre) =>
-          `<label class="chip"><input type="checkbox" value="${esc(genre.slug)}" ${
-            state.discGenres.has(genre.slug) ? 'checked' : ''
-          }>${esc(genreLabel(genre.slug))}</label>`
-      )
-      .join('');
-  }
+
 
   // ---------------------------------------------------------------------
   // Meta / stats / runs / jobs loading
@@ -1338,12 +1369,6 @@
   }
 
   function renderDatabaseSelect() {
-    const active = state.databases?.active || null;
-    if (active) {
-      const label = active.chart_name || '';
-      const target = $('#collect-target');
-      if (target) target.textContent = active.name + (label ? ` · ${label}` : '');
-    }
     renderDatabaseManagement();
   }
 
@@ -1367,12 +1392,15 @@
         .join('');
     }
     if (!list) return;
-    const items = databaseItems();
+    const items = state.databases?.items || [];
     list.innerHTML = items
       .map((item) => {
         const tags = [];
         if (item.active) tags.push(`<span class="badge ok">${esc(t('dbActive'))}</span>`);
         if (item.builtin) tags.push(`<span class="badge muted">${esc(t('dbBuiltin'))}</span>`);
+        if (item.name === 'sandbox') {
+          tags.push(`<span class="badge warn">${esc(t('dbScratch'))}</span>`);
+        }
         if (item.chart_name) tags.push(`<span class="badge muted">${esc(item.chart_name)}</span>`);
         else if (item.chart_entry_count) tags.push(`<span class="badge warn">${esc(t('dbFactsNone'))}</span>`);
         if (item.path && !item.path.includes('/databases/')) {
@@ -1433,8 +1461,7 @@
       await Promise.allSettled([loadMeta(), refreshAll(), loadJobs()]);
       if (state.meta) {
         rebuildMetaControls();
-        renderPresets();
-      }
+              }
       toast(t('databaseSwitched', { name: state.databases.active?.name || name }), 'ok');
     } catch (err) {
       toast(t('databaseSwitchFailed', { error: err.message }), 'error');
@@ -1464,8 +1491,7 @@
       await Promise.allSettled([loadMeta(), refreshAll(), loadJobs()]);
       if (state.meta) {
         rebuildMetaControls();
-        renderPresets();
-      }
+              }
       toast(t('dbCreated', { name }), 'ok');
     } catch (err) {
       toast(t('dbCreateFailed', { error: err.message }), 'error');
@@ -1550,8 +1576,7 @@
       await Promise.allSettled([loadMeta(), refreshAll(), loadJobs()]);
       if (state.meta) {
         rebuildMetaControls();
-        renderPresets();
-      }
+              }
       toast(t('dbImported', { name }), 'ok');
       if (status) status.textContent = '';
     } catch (err) {
@@ -3477,8 +3502,7 @@
     applyStaticI18n();
     if (state.meta) {
       rebuildMetaControls();
-      renderPresets();
-    }
+          }
     renderStats();
     renderGlobal();
     LINK_PROVIDERS.forEach(renderLinkSection);

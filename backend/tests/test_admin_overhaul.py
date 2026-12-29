@@ -79,6 +79,19 @@ def test_create_rename_export_import_database(client, db_env, tmp_path):
     assert exported.headers["content-type"].startswith("application/vnd.sqlite3")
     assert exported.content[:16] == b"SQLite format 3\x00"
 
+    # A WAL-mode file copied without its -wal sidecar has no readable schema
+    # pages here; the import refuses it instead of storing an empty catalog.
+    wal_copy = tmp_path / "wal_copy.db"
+    wal_copy.write_bytes(b"SQLite format 3\x00" + b"\x00" * 4 + b"\x02\x02\x00" + b"\x00" * 200)
+    from base64 import b64encode as _b64
+
+    refused = client.post(
+        "/api/databases/import",
+        json={"name": "wal_copy", "content_base64": _b64(wal_copy.read_bytes()).decode("ascii")},
+    )
+    assert refused.status_code == 400
+    assert not (tmp_path / "data" / "databases" / "wal_copy.db").exists()
+
     imported = client.post(
         "/api/databases/import",
         json={
@@ -106,6 +119,14 @@ def test_create_rename_export_import_database(client, db_env, tmp_path):
     assert (tmp_path / "data" / "databases" / "hu80s.db").exists()
     assert not new_path.exists()
     assert databases.effective_database_url().endswith("hu80s.db")
+
+
+def test_same_folder_database_is_listed_once(client, db_env, tmp_path):
+    # The project data dir equals the configured data dir here: the default
+    # database must not show up a second time as "databases/<name>".
+    names = [item["name"] for item in client.get("/api/databases").json()["items"]]
+    assert len(names) == len(set(names)), names
+    assert sum(1 for name in names if name.endswith("slagersor")) == 1, names
 
 
 def test_database_spec_and_listing_of_dropped_files(client, db_env, tmp_path):
@@ -448,3 +469,21 @@ def test_global_stats_show_local_clips(client, db_env, tmp_path):
     assert stats["songs_with_local_clips"] == 1
     assert stats["local_clip_songs"][0]["title"] == "Clip Song"
     assert stats["local_clip_songs"][0]["has_local_clip"] is True
+
+
+def test_stale_active_selection_falls_back_to_env(client, db_env, tmp_path):
+    # A selection pointing at a moved/deleted file must not be migrated as a
+    # new empty catalog (it used to create data/slagersor.db).
+    from slagersor.config import get_settings
+
+    settings = get_settings()
+    active = tmp_path / "data" / "active_database.json"
+    missing = tmp_path / "data" / "databases" / "gone.db"
+    active.parent.mkdir(parents=True, exist_ok=True)
+    active.write_text(json.dumps({"url": f"sqlite:///{missing}", "name": "gone"}))
+
+    from slagersor import db
+
+    db.reset_engine()
+    assert db.default_database_url() == settings.database_url
+    assert not missing.exists()

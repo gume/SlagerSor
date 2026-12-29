@@ -13,10 +13,19 @@ database dropdown.
 
 - **Rename:** `POST /api/databases/rename` moves the file (keeping it selected when it
   was active) and rewrites the global song database's source labels.
-- **Export / import:** `GET /api/databases/export?name=…` streams the whole SQLite file;
+- **Export / import:** `GET /api/databases/export?name=…` checkpoints the WAL and
+  streams a self-contained (non-WAL) copy of the whole SQLite file;
   `POST /api/databases/import` takes the file as base64 (no multipart dependency),
-  validates it (header, integrity check, required tables), migrates it and stores it
-  under the requested name (optionally overwriting).
+  validates it (header, integrity check, required tables) and refuses a WAL-mode
+  file whose `-wal` sidecar is missing (an uploaded file would look empty), migrates
+  it and stores it under the requested name (optionally overwriting).
+- **Scratch catalog:** when no database is configured (`SLAGERSOR_DATABASE_URL` unset
+  and no selection), the app falls back to the git-ignored `data/slagersor.db`. That
+  file is listed as **sandbox** and marked "scratch catalog — not chart data" in the
+  Databases panel. A console selection whose file no longer exists is ignored (the
+  configured database is used) instead of being migrated as a new empty catalog.
+- **Duplicate entries:** the same database file is listed once, even when the data
+  directory is the project's `data/` folder.
 - **Format spec:** `GET /api/database-spec` returns the machine-readable description
   (documentation; not rendered on the admin page).
 

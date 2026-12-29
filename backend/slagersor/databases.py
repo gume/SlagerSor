@@ -79,6 +79,17 @@ def _sqlite_path(url: str | None) -> Path | None:
     return Path(raw)
 
 
+def _url_key(url: str) -> str:
+    """Canonical key for a database URL (resolved path, case-insensitive names)."""
+    path = _sqlite_path(url)
+    if path is None:
+        return url
+    try:
+        return str(path.resolve())
+    except OSError:
+        return str(path.absolute())
+
+
 def _url_for_path(path: Path) -> str:
     return f"sqlite:///{path.resolve()}"
 
@@ -130,6 +141,20 @@ def resolve_database(value: str | None, settings: Settings | None = None) -> str
         )
     filename = raw if raw.lower().endswith(".db") else f"{raw}.db"
     return _url_for_path(database_dir(current) / filename)
+
+
+def selection_url(settings: Settings | None = None) -> str | None:
+    """Raw URL stashed in the console selection file (None when unset)."""
+    current = settings or get_settings()
+    path = active_file(current)
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    url = payload.get("url")
+    return url if isinstance(url, str) and url else None
 
 
 def effective_database_url(settings: Settings | None = None) -> str:
@@ -198,8 +223,15 @@ def list_databases(
 ) -> list[dict[str, Any]]:
     current = settings or get_settings()
     active_url = effective_database_url(current)
-    entries: list[tuple[str, str]] = [(_default_name(current.database_url, current), current.database_url)]
-    seen_urls = {current.database_url}
+    default_name = (
+        SCRATCH_DATABASE_NAME
+        if is_scratch_catalog(current.database_url, current)
+        else _default_name(current.database_url, current)
+    )
+    entries: list[tuple[str, str]] = [(default_name, current.database_url)]
+    # Normalized URLs: the same file reached through different spellings must
+    # be listed once (no "databases/<name>" duplicate of the default database).
+    seen_urls = {_url_key(current.database_url)}
     seen_names = {name for name, _ in entries}
     directories = [database_dir(current)]
     # Avoid duplicate names when a custom data dir is used with the project
@@ -212,20 +244,20 @@ def list_databases(
             continue
         for path in sorted(directory.glob("*.db")):
             url = _url_for_path(path)
-            if url in seen_urls:
+            if _url_key(url) in seen_urls:
                 continue
-            seen_urls.add(url)
+            seen_urls.add(_url_key(url))
             name = path.stem
             if name in seen_names:
                 name = f"{DATABASES_SUBDIR}/{path.stem}"
             seen_names.add(name)
             entries.append((name, url))
-    if active_url not in seen_urls:
+    if _url_key(active_url) not in seen_urls:
         name = _default_name(active_url, current)
         if any(existing == name for existing, _ in entries):
             name = f"{DATABASES_SUBDIR}/{name}"
         entries.append((name, active_url))
-        seen_urls.add(active_url)
+        seen_urls.add(_url_key(active_url))
     result = []
     for name, url in entries:
         if include_counts:
@@ -261,12 +293,30 @@ def databases_payload(settings: Settings | None = None) -> dict[str, Any]:
     }
 
 
+SCRATCH_DATABASE_NAME = "sandbox"
+
+
+def is_scratch_catalog(url: str | None, settings: Settings | None = None) -> bool:
+    """True for the git-ignored data/<name>.db scratch catalog.
+
+    When no database is configured the app falls back to data/slagersor.db; it
+    must never be listed as a chart database next to data/databases/slagersor.db.
+    """
+    current = settings or get_settings()
+    path = _sqlite_path(url)
+    if path is None:
+        return False
+    return path.stem == "slagersor" and path.parent.resolve() == Path(current.data_dir).resolve()
+
+
 def active_database_name(settings: Settings | None = None) -> str:
     current = settings or get_settings()
     url = effective_database_url(current)
     for item in list_databases(current, include_counts=False):
         if item["url"] == url:
             return str(item["name"])
+    if is_scratch_catalog(url, current):
+        return SCRATCH_DATABASE_NAME
     return _default_name(url, current)
 
 
@@ -282,6 +332,11 @@ def _database_path_by_name(name: str | None, settings: Settings | None = None) -
             if path is None:
                 raise ValueError(f"Database {raw} is not a SQLite file")
             return path
+    # "sandbox" is the scratch catalog registered in the data dir, not a file
+    # named data/databases/sandbox.db; anything else outside the registry must
+    # not be turned into a fresh path by accident.
+    if raw == SCRATCH_DATABASE_NAME:
+        raise KeyError(f"Unknown database: {raw}")
     if is_valid_database_name(raw):
         return database_dir(current) / f"{raw}.db"
     raise KeyError(f"Unknown database: {raw}")
@@ -503,7 +558,11 @@ def rename_database(
         raise ValueError("The new database name is the same as the old one")
     source = _database_path_by_name(old, current)
     if not source.exists():
-        raise KeyError(f"Unknown database: {old}")
+        fallback = _sqlite_path(current.database_url)
+        if fallback is not None and fallback.exists() and fallback.stem == old:
+            source = fallback
+        else:
+            raise KeyError(f"Unknown database: {old}")
     directory = database_dir(current)
     if source.resolve().parent != directory.resolve():
         raise ValueError("Only databases in the writable data/databases folder can be renamed")
@@ -555,6 +614,20 @@ def rename_database(
     return _describe(destination_url, new, effective_database_url(current), current)
 
 
+def _checkpoint(path: Path) -> None:
+    """Fold a WAL file into the main file so a plain copy is complete."""
+    if not path.exists():
+        return
+    try:
+        connection = sqlite3.connect(str(path), timeout=10)
+        try:
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        pass
+
+
 def export_database(
     name: str | None = None, *, settings: Settings | None = None
 ) -> tuple[str, bytes]:
@@ -567,10 +640,15 @@ def export_database(
     tmp_path = Path(handle.name)
     handle.close()
     try:
+        # The backup must contain the rows still sitting in the WAL file.
+        _checkpoint(path)
         source = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
         destination = sqlite3.connect(str(tmp_path))
         try:
             source.backup(destination)
+            # The copied file may still claim WAL mode; make it a plain,
+            # self-contained journal file (no -wal sidecar needed).
+            destination.execute("PRAGMA journal_mode=DELETE")
         finally:
             destination.close()
             source.close()
@@ -644,6 +722,14 @@ def import_database(
     sidecars: list[Path] = []
     try:
         tmp_path.write_bytes(data)
+        # A SQLite file written in WAL mode loses the WAL sidecar on upload; the
+        # rows then live only in the missing -wal file. Refuse such a file
+        # instead of importing an apparently empty catalog.
+        if data[18:20] == b"\x02\x02" and data[20:21] not in (b"\x01", b"\x02"):
+            raise ValueError(
+                "The uploaded database was copied while its WAL file was still "
+                "pending; export it again from the admin page."
+            )
         validate_sqlite_database(tmp_path)
         from . import db
 
