@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#2b1b4a">
   <title>SlágerSor – Collection Console</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-6">
+  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-8">
 </head>
 <body>
   <a class="skip-link" href="#catalog">Skip to catalog</a>
@@ -89,151 +89,155 @@
       </div>
     </section>
 
+    <!-- Overview: job status + global cache on the left, the three missing-link checks on the right. -->
     <div class="columns">
-      <div class="side-stack">
+      <div class="side-stack side-stack-main">
         <section class="card" aria-labelledby="jobs-title">
-          <div class="card-head">
-            <h2 id="jobs-title" data-i18n="jobsTitle">Background jobs</h2>
-            <span id="jobs-badge" class="badge muted" hidden></span>
-            <a class="hint" href="/scrape" data-i18n="scrapeFromConsole">Scrape songs from Deezer →</a>
-          </div>
-          <div id="jobs-log"></div>
-          <div id="jobs-list" class="jobs-list">
-            <p class="empty" data-i18n="noJobs">No jobs yet in this session.</p>
-          </div>
-        </section>
+        <div class="card-head">
+          <h2 id="jobs-title" data-i18n="jobsTitle">Background jobs</h2>
+          <span id="jobs-badge" class="badge muted" hidden></span>
+          <a class="hint" href="/scrape" data-i18n="scrapeFromConsole">Scrape songs from Deezer →</a>
+        </div>
+        <div id="jobs-log"></div>
+        <div id="jobs-list" class="jobs-list">
+          <p class="empty" data-i18n="noJobs">No jobs yet in this session.</p>
+        </div>
+      </section>
 
-        <section class="card chart-card" aria-labelledby="global-title">
-          <div class="card-head">
-            <h2 id="global-title" data-i18n="globalTitle">Global song database</h2>
-            <p class="hint" data-i18n="globalHint">Shared deduplicated cache so each song is checked and enriched once across catalogs. The same song can carry several charts here.</p>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn" id="global-sync-btn" data-i18n="globalSyncBtn">Sync selected database</button>
-            <button type="button" class="btn primary" id="global-check-btn" data-i18n="globalCheckBtn">Check selected database</button>
-          </div>
-          <div id="global-summary" class="chart-summary"></div>
+      <section class="card chart-card" aria-labelledby="global-title">
+        <div class="card-head">
+          <h2 id="global-title" data-i18n="globalTitle">Global song database</h2>
+          <p class="hint" data-i18n="globalHint">Shared deduplicated cache so each song is checked and enriched once across catalogs. The same song can carry several charts here.</p>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn" id="global-sync-btn" data-i18n="globalSyncBtn">Sync selected database</button>
+          <button type="button" class="btn primary" id="global-check-btn" data-i18n="globalCheckBtn">Check selected database</button>
+        </div>
+        <div id="global-summary" class="chart-summary"></div>
         </section>
+      </div>
 
+      <div class="side-stack side-stack-links">
         <section class="card source-card" aria-labelledby="deezer-links-title">
-          <div class="card-head">
-            <h2 id="deezer-links-title" data-i18n="deezerLinksTitle">Missing Deezer links</h2>
-            <p class="hint" data-i18n="deezerLinksHint">Deezer = playback. Searches try fallback spellings (punctuation removed, accents folded, loose title+artist). Songs with only a local audio clip are listed separately.</p>
-          </div>
-          <div id="links-summary-deezer" class="chart-summary"></div>
-          <div class="field-row">
-            <label class="field">
-              <span data-i18n="repairLimit">Max songs</span>
-              <input id="links-limit-deezer" type="number" min="1" max="2000" value="25" inputmode="numeric">
-            </label>
-            <label class="check">
-              <input type="checkbox" id="links-missing-year-deezer">
-              <span data-i18n="onlyMissingYear">Only songs without a year</span>
-            </label>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn" data-provider="deezer" data-action="rescan" data-i18n="linkRescan">Rescan</button>
-            <button type="button" class="btn primary" data-provider="deezer" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
-            <button type="button" class="btn" data-provider="deezer" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
-          </div>
-        </section>
+        <div class="card-head">
+          <h2 id="deezer-links-title" data-i18n="deezerLinksTitle">Missing Deezer links</h2>
+          <p class="hint" data-i18n="deezerLinksHint">Deezer = playback. Searches try fallback spellings (punctuation removed, accents folded, loose title+artist). Songs with only a local audio clip are listed separately.</p>
+        </div>
+        <div id="links-summary-deezer" class="chart-summary"></div>
+        <div class="field-row">
+          <label class="field">
+            <span data-i18n="repairLimit">Max songs</span>
+            <input id="links-limit-deezer" type="number" min="1" max="2000" value="25" inputmode="numeric">
+          </label>
+          <label class="check">
+            <input type="checkbox" id="links-missing-year-deezer">
+            <span data-i18n="onlyMissingYear">Only songs without a year</span>
+          </label>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn" data-provider="deezer" data-action="rescan" data-i18n="linkRescan">Rescan</button>
+          <button type="button" class="btn primary" data-provider="deezer" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
+          <button type="button" class="btn" data-provider="deezer" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
+        </div>
+      </section>
 
-        <section class="card source-card" aria-labelledby="mb-links-title">
-          <div class="card-head">
-            <h2 id="mb-links-title" data-i18n="mbLinksTitle">Missing MusicBrainz links</h2>
-            <p class="hint" data-i18n="mbLinksHint">MusicBrainz is the primary year source. Missing recording links are searched with fallback spellings; finding a recording also stores its release year as evidence.</p>
-          </div>
-          <div id="links-summary-musicbrainz" class="chart-summary"></div>
-          <div class="field-row">
-            <label class="field">
-              <span data-i18n="repairLimit">Max songs</span>
-              <input id="links-limit-musicbrainz" type="number" min="1" max="2000" value="25" inputmode="numeric">
-            </label>
-            <label class="check">
-              <input type="checkbox" id="links-missing-year-musicbrainz">
-              <span data-i18n="onlyMissingYear">Only songs without a year</span>
-            </label>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn" data-provider="musicbrainz" data-action="rescan" data-i18n="linkRescan">Rescan</button>
-            <button type="button" class="btn primary" data-provider="musicbrainz" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
-            <button type="button" class="btn" data-provider="musicbrainz" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
-          </div>
-        </section>
+      <section class="card source-card" aria-labelledby="mb-links-title">
+        <div class="card-head">
+          <h2 id="mb-links-title" data-i18n="mbLinksTitle">Missing MusicBrainz links</h2>
+          <p class="hint" data-i18n="mbLinksHint">MusicBrainz is the primary year source. Missing recording links are searched with fallback spellings; finding a recording also stores its release year as evidence.</p>
+        </div>
+        <div id="links-summary-musicbrainz" class="chart-summary"></div>
+        <div class="field-row">
+          <label class="field">
+            <span data-i18n="repairLimit">Max songs</span>
+            <input id="links-limit-musicbrainz" type="number" min="1" max="2000" value="25" inputmode="numeric">
+          </label>
+          <label class="check">
+            <input type="checkbox" id="links-missing-year-musicbrainz">
+            <span data-i18n="onlyMissingYear">Only songs without a year</span>
+          </label>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn" data-provider="musicbrainz" data-action="rescan" data-i18n="linkRescan">Rescan</button>
+          <button type="button" class="btn primary" data-provider="musicbrainz" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
+          <button type="button" class="btn" data-provider="musicbrainz" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
+        </div>
+      </section>
 
-        <section class="card source-card" aria-labelledby="discogs-links-title">
-          <div class="card-head">
-            <h2 id="discogs-links-title" data-i18n="discogsLinksTitle">Missing Discogs links</h2>
-            <p class="hint" data-i18n="discogsLinksHint">Discogs releases identify the song and cross-check the year; they never set a year alone. Needs DISCOGS_PAT in .env.</p>
-          </div>
-          <div id="links-summary-discogs" class="chart-summary"></div>
-          <div class="field-row">
-            <label class="field">
-              <span data-i18n="repairLimit">Max songs</span>
-              <input id="links-limit-discogs" type="number" min="1" max="2000" value="25" inputmode="numeric">
-            </label>
-            <label class="check">
-              <input type="checkbox" id="links-missing-year-discogs">
-              <span data-i18n="onlyMissingYear">Only songs without a year</span>
-            </label>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn" data-provider="discogs" data-action="rescan" data-i18n="linkRescan">Rescan</button>
-            <button type="button" class="btn primary" data-provider="discogs" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
-            <button type="button" class="btn" data-provider="discogs" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
-          </div>
+      <section class="card source-card" aria-labelledby="discogs-links-title">
+        <div class="card-head">
+          <h2 id="discogs-links-title" data-i18n="discogsLinksTitle">Missing Discogs links</h2>
+          <p class="hint" data-i18n="discogsLinksHint">Discogs releases identify the song and cross-check the year; they never set a year alone. Needs DISCOGS_PAT in .env.</p>
+        </div>
+        <div id="links-summary-discogs" class="chart-summary"></div>
+        <div class="field-row">
+          <label class="field">
+            <span data-i18n="repairLimit">Max songs</span>
+            <input id="links-limit-discogs" type="number" min="1" max="2000" value="25" inputmode="numeric">
+          </label>
+          <label class="check">
+            <input type="checkbox" id="links-missing-year-discogs">
+            <span data-i18n="onlyMissingYear">Only songs without a year</span>
+          </label>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn" data-provider="discogs" data-action="rescan" data-i18n="linkRescan">Rescan</button>
+          <button type="button" class="btn primary" data-provider="discogs" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
+          <button type="button" class="btn" data-provider="discogs" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
+        </div>
         </section>
-
-        <section class="card" aria-labelledby="verify-title">
-          <div class="card-head">
-            <h2 id="verify-title" data-i18n="verifyTitle">Recompute year status</h2>
-            <p class="hint" data-i18n="verifyHint">Uses the evidence already collected above (Deezer hint, MusicBrainz, Wikidata, Discogs): it sets each song's year and status — verified, corroborated, disputed or unverified — from the sources that agree or disagree. It does not call Deezer, MusicBrainz or Discogs. Locked manual years are kept.</p>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span data-i18n="verifyScope">Songs</span>
-              <select id="verify-scope">
-                <option value="all" data-i18n="verifyScopeAll">All songs (default)</option>
-                <option value="unverified,disputed" data-i18n="verifyScopeOpen">Only undecided / disputed</option>
-                <option value="locked" data-i18n="verifyScopeLocked">Only locked years</option>
-              </select>
-            </label>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn primary" id="verify-btn" data-i18n="verifyBtn">Recompute statuses now</button>
-          </div>
-          <div id="verify-result" class="chart-summary"></div>
-          <details class="spec-details">
-            <summary data-i18n="enrichTitle">Fetch music metadata now (Deezer, MusicBrainz, Discogs)</summary>
-            <p class="hint" data-i18n="enrichHint">Optional and slow: looks up and stores missing evidence for the chosen songs (rate limited, runs in the background). The missing-link sections above are usually the better first step.</p>
-            <div class="status-picks" id="enrich-statuses"></div>
-            <div class="field-row">
-              <label class="field">
-                <span data-i18n="scopeFilter">Scope</span>
-                <select id="enrich-scope"></select>
-              </label>
-              <label class="field">
-                <span data-i18n="limit">Track limit</span>
-                <input id="enrich-limit" type="number" min="1" max="500" value="25" inputmode="numeric">
-              </label>
-            </div>
-            <label class="check">
-              <input type="checkbox" id="enrich-wikidata" checked>
-              <span data-i18n="wikidataCheck">Cross-check Wikidata</span>
-            </label>
-            <label class="check">
-              <input type="checkbox" id="enrich-discogs" checked>
-              <span data-i18n="discogsCheck">Cross-check Discogs (needs DISCOGS_PAT, free token)</span>
-            </label>
-            <div class="btn-row">
-              <button type="button" class="btn" id="enrich-start" data-i18n="enrichBtn">Enrich songs</button>
-            </div>
-            <p class="hint small" data-i18n="verifyTiming">MusicBrainz allows ~1 request per second, so enrichment runs in the background.</p>
-          </details>
-        </section>
-
       </div>
     </div>
+
+    <!-- Leftover verification jobs: recompute statuses, or fetch metadata first. -->
+      <section class="card verify-card" aria-labelledby="verify-title">
+        <div class="card-head">
+          <h2 id="verify-title" data-i18n="verifyTitle">Recompute year status</h2>
+          <p class="hint" data-i18n="verifyHint">Uses the evidence already collected above (Deezer hint, MusicBrainz, Wikidata, Discogs): it sets each song's year and status — verified, corroborated, disputed or unverified — from the sources that agree or disagree. It does not call Deezer, MusicBrainz or Discogs. Locked manual years are kept.</p>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span data-i18n="verifyScope">Songs</span>
+            <select id="verify-scope">
+              <option value="all" data-i18n="verifyScopeAll">All songs (default)</option>
+              <option value="unverified,disputed" data-i18n="verifyScopeOpen">Only undecided / disputed</option>
+              <option value="locked" data-i18n="verifyScopeLocked">Only locked years</option>
+            </select>
+          </label>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn primary" id="verify-btn" data-i18n="verifyBtn">Recompute statuses now</button>
+        </div>
+        <div id="verify-result" class="chart-summary"></div>
+        <details class="spec-details">
+          <summary data-i18n="enrichTitle">Fetch music metadata now (Deezer, MusicBrainz, Discogs)</summary>
+          <p class="hint" data-i18n="enrichHint">Optional and slow: looks up and stores missing evidence for the chosen songs (rate limited, runs in the background). The missing-link sections above are usually the better first step.</p>
+          <div class="status-picks" id="enrich-statuses"></div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="scopeFilter">Scope</span>
+              <select id="enrich-scope"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="limit">Track limit</span>
+              <input id="enrich-limit" type="number" min="1" max="500" value="25" inputmode="numeric">
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="enrich-wikidata" checked>
+            <span data-i18n="wikidataCheck">Cross-check Wikidata</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="enrich-discogs" checked>
+            <span data-i18n="discogsCheck">Cross-check Discogs (needs DISCOGS_PAT, free token)</span>
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn" id="enrich-start" data-i18n="enrichBtn">Enrich songs</button>
+          </div>
+          <p class="hint small" data-i18n="verifyTiming">MusicBrainz allows ~1 request per second, so enrichment runs in the background.</p>
+        </details>
+      </section>
+
 
     <section class="card catalog-card" id="catalog" aria-labelledby="catalog-title">
       <div class="card-head row">
@@ -430,7 +434,7 @@
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/assets/fetch-helpers.js?v=console-admin-6" defer></script>
-  <script src="/assets/app.js?v=console-admin-6" defer></script>
+  <script src="/assets/fetch-helpers.js?v=console-admin-8" defer></script>
+  <script src="/assets/app.js?v=console-admin-8" defer></script>
 </body>
 </html>

@@ -296,6 +296,25 @@ def databases_payload(settings: Settings | None = None) -> dict[str, Any]:
 SCRATCH_DATABASE_NAME = "sandbox"
 
 
+def _catalog_is_empty(path: Path) -> bool:
+    """True when no songs and no chart entries are stored in the file."""
+    try:
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return False
+    try:
+        for table in ("songs", "chart_entries"):
+            try:
+                count = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            except sqlite3.Error:
+                continue
+            if int(count or 0):
+                return False
+        return True
+    finally:
+        connection.close()
+
+
 def is_scratch_catalog(url: str | None, settings: Settings | None = None) -> bool:
     """True for the git-ignored data/<name>.db scratch catalog.
 
@@ -614,6 +633,76 @@ def rename_database(
     return _describe(destination_url, new, effective_database_url(current), current)
 
 
+def delete_database(
+    name: str,
+    *,
+    settings: Settings | None = None,
+    trash_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Delete a catalog database file.
+
+    The file is moved into ``data/deleted_databases/`` (or ``trash_dir``)
+    rather than unlinked, so a mistaken click can still be undone. The scratch
+    fallback catalog can never be deleted (it is where the app starts from).
+    """
+    current = settings or get_settings()
+    label = str(name or "").strip()
+    known = {item["name"]: item for item in list_databases(current, include_counts=False)}
+    item = known.get(label)
+    if item is None:
+        raise KeyError(f"Unknown database: {label}")
+    path = _sqlite_path(item["url"])
+    if path is None:
+        raise ValueError("Only SQLite database files can be deleted")
+    if is_scratch_catalog(item["url"], current) or item.get("builtin"):
+        raise ValueError("The built-in scratch database cannot be deleted")
+    directory = database_dir(current)
+    if path.resolve().parent != directory.resolve():
+        raise ValueError("Only databases in the data/databases folder can be deleted")
+    from . import db
+
+    with _SWITCH_LOCK:
+        from .server.jobs import _STATE_LOCK
+
+        with _STATE_LOCK:
+            if (
+                engine_points_to(item["url"])
+                and effective_database_url(current) == item["url"]
+                and path.exists()
+                and not _catalog_is_empty(path)
+            ):
+                raise ValueError(
+                    "This database is in use by the running backend; select another one first"
+                )
+            if path.exists():
+                target_dir = (
+                    Path(trash_dir) if trash_dir is not None else Path(current.data_dir) / "deleted_databases"
+                )
+                target_dir.mkdir(parents=True, exist_ok=True)
+                # Fold any pending WAL rows into the file before archiving it.
+                try:
+                    conn = sqlite3.connect(str(path), timeout=30)
+                    try:
+                        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    finally:
+                        conn.close()
+                except sqlite3.Error:
+                    pass
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                os.replace(path, target_dir / f"{stamp}-{path.name}")
+                for suffix in ("-wal", "-shm"):
+                    sidecar = Path(f"{path}{suffix}")
+                    if sidecar.exists():
+                        sidecar.unlink()
+        if effective_database_url(current) == item["url"]:
+            # The deleted database was selected: fall back to the configured
+            # one (or the scratch catalog) instead of recreating the file.
+            _persist_active(current.database_url, current)
+            db.reset_engine()
+    archived = Path(trash_dir) if trash_dir is not None else Path(current.data_dir) / "deleted_databases"
+    return {"deleted": label, "path": str(path), "archived_in": str(archived)}
+
+
 def _checkpoint(path: Path) -> None:
     """Fold a WAL file into the main file so a plain copy is complete."""
     if not path.exists():
@@ -783,6 +872,27 @@ def import_database(
     return _describe(_url_for_path(destination), value, effective_database_url(current), current)
 
 
+# File the process-wide engine was configured for by activate_database()
+# (URLs can differ in spelling/resolution; deleting uses the file itself).
+_ENGINE_PATH: Path | None = None
+
+
+def engine_database_path() -> Path | None:
+    return _ENGINE_PATH
+
+
+def engine_points_to(url: str) -> bool:
+    if _ENGINE_PATH is None:
+        return False
+    path = _sqlite_path(url)
+    if path is None:
+        return False
+    try:
+        return path.resolve() == _ENGINE_PATH.resolve()
+    except OSError:
+        return False
+
+
 def activate_database(
     value: str | None,
     *,
@@ -806,9 +916,11 @@ def activate_database(
         from .server.jobs import _STATE_LOCK
 
         with _STATE_LOCK:
+            global _ENGINE_PATH
+            db.configure_engine(url)
+            _ENGINE_PATH = _sqlite_path(url)
             if migrate:
                 db.run_migrations(url)
-            db.configure_engine(url)
             if seed:
                 with db.session_scope() as session:
                     service.seed_genres(session)

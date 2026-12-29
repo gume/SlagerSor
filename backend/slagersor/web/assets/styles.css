@@ -2043,3 +2043,34 @@ a {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+
+/* Destructive action in the database list */
+.btn.danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn.danger:hover {
+  background: var(--danger-soft);
+}
+
+/* Overview row: the sticky job/global cards on the left, the three missing
+   link sections on the right; the full-width verification card follows. */
+.verify-card .spec-details {
+  margin-top: 14px;
+}
+
+@media (max-width: 1020px) {
+  .side-stack-main,
+  .side-stack-links {
+    min-width: 0;
+  }
+}
+
+/* Overview row has two compact columns; collapse them earlier than the
+   (wider) catalog-wide layouts so cards never squeeze into a narrow strip. */
+@media (max-width: 1180px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

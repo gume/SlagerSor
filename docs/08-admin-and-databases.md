@@ -13,6 +13,15 @@ database dropdown.
 
 - **Rename:** `POST /api/databases/rename` moves the file (keeping it selected when it
   was active) and rewrites the global song database's source labels.
+- **Delete:** `POST /api/databases/delete {name}` — the button is in the database row
+  (not for the running/selected database, not for the scratch catalog, only inside
+  `data/databases`). The file is **archived** into `data/deleted_databases/<stamp>-<name>.db`
+  (WAL checkpointed first) rather than unlinked, so a mistaken click can be undone by
+  importing it again. Deleting the selected database falls back to
+  `SLAGERSOR_DATABASE_URL`. The console asks for the database name a second time.
+- **When a selection takes effect:** selecting a database only changes which catalog
+  the admin works on and persists the selection; the running engine moves on the next
+  start (or when a new database is created and switched to directly).
 - **Export / import:** `GET /api/databases/export?name=…` checkpoints the WAL and
   streams a self-contained (non-WAL) copy of the whole SQLite file;
   `POST /api/databases/import` takes the file as base64 (no multipart dependency),

@@ -192,6 +192,11 @@
       dbCreated: 'Database created: {name}',
       dbCreateFailed: 'Could not create the database: {error}',
       dbRenamed: 'Database renamed: {name}',
+      dbDelete: 'Delete',
+      dbDeletePrompt: 'Delete database {name}? Type the name to confirm (the file is archived in data/deleted_databases, not erased):',
+      dbDeleteMismatch: 'The typed name does not match; nothing was deleted.',
+      dbDeleted: 'Database deleted: {name} (archived in {folder})',
+      dbDeleteFailed: 'Could not delete the database: {error}',
       dbRenameFailed: 'Could not rename the database: {error}',
       dbExportStarted: 'Exporting {name}…',
       dbExportFailed: 'Export failed: {error}',
@@ -649,6 +654,11 @@
       dbCreated: 'Adatbázis létrehozva: {name}',
       dbCreateFailed: 'Nem sikerült létrehozni az adatbázist: {error}',
       dbRenamed: 'Adatbázis átnevezve: {name}',
+      dbDelete: 'Törlés',
+      dbDeletePrompt: 'Törlöd a(z) {name} adatbázist? Írd be a nevét megerősítésként (a fájl a data/deleted_databases mappába kerül, nem törlődik véglegesen):',
+      dbDeleteMismatch: 'A beírt név nem egyezik; nem történt törlés.',
+      dbDeleted: 'Adatbázis törölve: {name} (archívum: {folder})',
+      dbDeleteFailed: 'Nem sikerült törölni az adatbázist: {error}',
       dbRenameFailed: 'Nem sikerült átnevezni az adatbázist: {error}',
       dbExportStarted: '{name} exportálása…',
       dbExportFailed: 'Az export nem sikerült: {error}',
@@ -1163,8 +1173,10 @@
         ]
           .filter(Boolean)
           .join(' · ');
-        // Only files in the writable data/databases folder can be renamed.
+        // Only files in the writable data/databases folder can be renamed or
+        // deleted; the scratch catalog and the running one are protected.
         const renamable = Boolean(item.path) && item.path.includes('/databases/');
+        const deletable = renamable && item.name !== 'sandbox' && !item.active;
         return `<div class="db-manage-row${item.active ? ' active' : ''}">
           <div class="db-manage-main">
             <strong>${esc(item.name)}</strong>
@@ -1186,6 +1198,13 @@
             <button type="button" class="btn sm ghost" data-db-action="export" data-db="${esc(
               item.name
             )}">${esc(t('dbExport'))}</button>
+            ${
+              deletable
+                ? `<button type="button" class="btn sm ghost danger" data-db-action="delete" data-db="${esc(
+                    item.name
+                  )}">${esc(t('dbDelete'))}</button>`
+                : ''
+            }
           </span>
         </div>`;
       })
@@ -1257,6 +1276,28 @@
     } catch (err) {
       toast(t('dbRenameFailed', { error: err.message }), 'error');
     }
+  }
+
+  function deleteDatabase(name) {
+    // Two-step confirmation: the file is archived, not unlinked, but a
+    // catalog with its songs should never disappear on a stray click.
+    const typed = window.prompt(t('dbDeletePrompt', { name }));
+    if (typed === null) return;
+    if (String(typed).trim() !== name) {
+      toast(t('dbDeleteMismatch'), 'error');
+      return;
+    }
+    return (async () => {
+      try {
+        const result = await postJson('/api/databases/delete', { name });
+        state.databases = result.databases;
+        renderDatabaseSelect();
+        await Promise.allSettled([loadMeta(), loadJobs()]);
+        toast(t('dbDeleted', { name, folder: result.archived_in || '' }), 'ok');
+      } catch (err) {
+        toast(t('dbDeleteFailed', { error: err.message }), 'error');
+      }
+    })();
   }
 
   async function exportDatabase(name) {
@@ -1756,6 +1797,7 @@
       if (button.dataset.dbAction === 'select') switchDatabase(name);
       else if (button.dataset.dbAction === 'rename') renameDatabase(name);
       else if (button.dataset.dbAction === 'export') exportDatabase(name);
+      else if (button.dataset.dbAction === 'delete') deleteDatabase(name);
     });
 
     // Discover form

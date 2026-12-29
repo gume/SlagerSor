@@ -487,3 +487,42 @@ def test_stale_active_selection_falls_back_to_env(client, db_env, tmp_path):
     db.reset_engine()
     assert db.default_database_url() == settings.database_url
     assert not missing.exists()
+
+
+def test_delete_database_archives_the_file(client, db_env, tmp_path):
+    created = client.post("/api/databases", json={"name": "todelete", "activate": True})
+    assert created.status_code == 200
+    path = tmp_path / "data" / "databases" / "todelete.db"
+    assert path.exists()
+
+    # Selecting does not move the running engine: the (empty) selected
+    # database can be deleted right away.
+
+    # No list entry called "sandbox" exists here (the data dir is the project
+    # one); unknown names are 404. The scratch catalog is covered below.
+    assert client.post("/api/databases/delete", json={"name": "sandbox"}).status_code == 404
+    assert client.post("/api/databases/delete", json={"name": "nope"}).status_code == 404
+
+    deleted = client.post("/api/databases/delete", json={"name": "todelete"})
+    assert deleted.status_code == 200, deleted.text
+    payload = deleted.json()
+    assert payload["deleted"] == "todelete"
+    assert not path.exists()
+    # Archived, not erased: restorable from data/deleted_databases.
+    archive = tmp_path / "data" / "deleted_databases"
+    assert any(item.name.endswith("-todelete.db") for item in archive.iterdir())
+    assert "todelete" not in [item["name"] for item in payload["databases"]["items"]]
+
+
+def test_delete_selected_database_falls_back_to_env(client, db_env, tmp_path):
+    # Selecting never moves the running engine, so the newly selected (empty)
+    # database is safe to delete; the selection then falls back to the env one.
+    from slagersor.config import get_settings
+
+    created = client.post("/api/databases", json={"name": "selected", "activate": True})
+    assert created.status_code == 200
+    assert client.get("/api/databases").json()["active"]["name"] == "selected"
+    removed = client.post("/api/databases/delete", json={"name": "selected"})
+    assert removed.status_code == 200, removed.text
+    assert not (tmp_path / "data" / "databases" / "selected.db").exists()
+    assert get_settings().database_url == "sqlite:///" + str(tmp_path / "test.db")

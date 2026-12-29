@@ -603,6 +603,10 @@ class DatabaseRenameRequest(BaseModel):
     new_name: str = Field(min_length=1, max_length=64)
 
 
+class DatabaseDeleteRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=500)
+
+
 class DatabaseImportRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     # Raw bytes as base64 (a plain JSON request; no multipart dependency).
@@ -1211,6 +1215,18 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return databases.databases_payload()
+
+    @app.post("/api/databases/delete")
+    def delete_database(body: DatabaseDeleteRequest) -> dict[str, Any]:
+        _require_idle()
+        try:
+            result = databases.delete_database(body.name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        result["databases"] = databases.databases_payload()
+        return result
 
     @app.get("/api/databases/export")
     def export_database(name: str | None = None) -> Response:
