@@ -2101,3 +2101,29 @@ a {
 .identity-row .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+
+/* Job rows: open button + inline controls (pause/resume/cancel/priority) */
+.job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.job-open {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.job-open:hover {
+  text-decoration: underline;
+}
+
+.job-row .job-row-sub {
+  margin-top: 2px;
+}

@@ -13,7 +13,7 @@ from urllib.parse import quote, urlencode
 import httpx
 
 from ..config import Settings, get_settings
-from .http import ProviderError, RateLimiter
+from .http import ProviderError, provider_limiter
 from .normalization import fold_accents, normalize_text
 
 ProgressFn = Callable[[int, int, str], None]
@@ -175,7 +175,7 @@ class WebFetcher:
         self.cache_dir = cache_dir
         self.cache_ttl_s = cache_ttl_s
         self.max_retries = max(0, max_retries)
-        self.limiter = RateLimiter(min_interval_s)
+        self.limiter = provider_limiter("charts", min_interval_s)
         self._client = client or httpx.Client(
             headers={"User-Agent": user_agent, "Accept": "*/*"},
             timeout=timeout_s,

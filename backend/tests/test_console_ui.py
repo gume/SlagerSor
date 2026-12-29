@@ -57,4 +57,18 @@ def test_console_playback_and_editor_controls_are_wired(client):
     assert "max-height" in css and "overflow-y: auto" in css
     assert "chartYearUse" in js
 
-    assert "v=console-admin-9" in html
+    assert "v=console-admin-11" in html
+
+
+def test_modal_link_repair_handlers_use_the_bound_detail(client):
+    # bindModalEvents() binds `detail`; a handler reading the outer `d` threw
+    # "d is not defined" when the Discogs/MusicBrainz repair ran.
+    js = client.get("/assets/app.js").text
+    start = js.index("function bindModalEvents()")
+    end = js.index("const identifyBtn = $('#identify-btn');", start)
+    block = js[start:end]
+    for key in ("mb-repair-btn", "discogs-repair-btn", "mb-enrich-btn", "discogs-enrich-btn"):
+        assert key in block, key
+    assert "state.detail = await api(`/api/songs/${detail.id}`);" in block
+    for marker in ("detail.title", "detail.id"):
+        assert marker in block

@@ -117,6 +117,27 @@ and scan/repair endpoints:
 - Songs already searched without a Deezer hit in a given database are skipped on later
   runs (`already_checked`), so repeated repairs do not hammer the API.
 
+## 4.2 Background jobs: status, priority, pause, parallelism
+
+- **Status:** every job shows its phase (`done/total`), the last step message and
+  "last activity x ago" (a heartbeat keeps that timestamp fresh during long
+  provider calls). The scrape page's Background jobs card lists the jobs with
+  **Pause / Resume / Cancel / Priority** buttons on each row.
+- **Priority:** a queued job can be sent to the front (`POST
+  /api/jobs/{id}/control {action: "prioritize"}`); the dialog's "Repair now"
+  runs this way automatically for the song opened in the dialog.
+- **Pause / resume / cancel:** pausing stops a running job at its next step and
+  releases the worker; "Resume" puts it back at the front of its priority class.
+  Cancel works for queued and running jobs.
+- **Parallelism:** provider-bound jobs (discovery, repairs, enrichment, preview
+  checks) run in up to *N* workers (default 3, set with the "Parallel jobs"
+  selector on the scrape page → `POST /api/jobs/settings`). Catalog-wide jobs
+  (chart/list import, global sync) run exclusively: they wait until the parallel
+  jobs finish and nothing starts meanwhile.
+- **Rate limits stay global:** each provider gets one process-wide limiter
+  (Deezer, MusicBrainz 1 req/s, Wikidata, Discogs, chart scraping), so parallel
+  jobs never exceed the provider's accepted request rate.
+
 ## 4.1 Song dialog: per-source sections
 
 The song editor shows the link sources one after another, each with its own

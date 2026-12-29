@@ -170,6 +170,61 @@ def rename_database_source(old_name: str, new_name: str, settings: Settings | No
             connection.close()
 
 
+def forget_no_deezer(title: str, artist: str, settings: Settings | None = None) -> None:
+    """Drop the "Deezer searched, nothing found" marker for a song.
+
+    The marker is what makes later chart imports and repairs skip the song;
+    the "Repair now" buttons clear it so a fresh search really happens.
+    """
+    key = song_key(title, artist)
+    with _LOCK:
+        connection = _connect(settings)
+        try:
+            connection.execute(
+                "UPDATE global_songs SET enriched_at = NULL, updated_at = ? "
+                "WHERE dedupe_key = ? AND deezer_id IS NULL",
+                (_now(), key),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+
+def song_present_in(title: str, artist: str, path: Path, settings: Settings | None = None) -> bool:
+    """True when the global index has a source row for this song in ``path``.
+
+    Path-based on purpose: naming the database goes through the registry,
+    which takes the process state lock (the background worker holds it).
+    """
+    key = song_key(title, artist)
+    try:
+        expected = Path(path).resolve()
+    except OSError:
+        return False
+    with _LOCK:
+        connection = _connect(settings)
+        try:
+            row = connection.execute(
+                "SELECT id, enriched_at, deezer_id FROM global_songs WHERE dedupe_key = ?",
+                (key,),
+            ).fetchone()
+            if row is None or not row["enriched_at"] or row["deezer_id"]:
+                return False
+            for source in connection.execute(
+                "SELECT database_name FROM global_song_sources WHERE global_song_id = ?",
+                (int(row["id"]),),
+            ).fetchall():
+                try:
+                    source_path = databases._database_path_by_name(str(source["database_name"]))
+                except (KeyError, ValueError):
+                    continue
+                if source_path.resolve() == expected:
+                    return True
+            return False
+        finally:
+            connection.close()
+
+
 def lookup_source_paths(title: str, artist: str, settings: Settings | None = None) -> list[Path]:
     """Catalog files where this song was searched and no Deezer track was found.
 
@@ -559,8 +614,12 @@ def record_song(
     chart_year: int | None = None,
     checked: bool | None = None,
     settings: Settings | None = None,
+    forget_no_deezer: bool = False,
 ) -> int | None:
     """Upsert a local song into the global index and record its source DB.
+
+    ``forget_no_deezer`` clears an earlier "searched, no Deezer track" marker
+    (e.g. when a repair or a provider check is retried deliberately).
 
     ``checked=None`` infers whether the song already has provider evidence or
     a resolved status; callers can pass ``False`` for raw chart imports and
@@ -574,7 +633,7 @@ def record_song(
     if checked is None:
         checked = _song_has_been_checked(song)
     now = _now()
-    enriched_at = now if checked else None
+    enriched_at = None if forget_no_deezer else (now if checked else None)
     db_label = database or _current_database_label()
     with _LOCK:
         conn = _connect(settings)
@@ -677,6 +736,8 @@ def record_song(
                     if sig not in seen_clips:
                         merged_clips.append(item)
                         seen_clips.add(sig)
+                if forget_no_deezer:
+                    existing["enriched_at"] = None
                 fields: dict[str, Any] = {
                     "evidence_json": json.dumps(merged_evidence, ensure_ascii=False),
                     "genres_json": json.dumps(merged_genres, ensure_ascii=False),
@@ -684,7 +745,9 @@ def record_song(
                     "clips_json": json.dumps(merged_clips, ensure_ascii=False),
                     "updated_at": now,
                 }
-                if enriched_at and (prefer_incoming or not existing.get("enriched_at")):
+                if forget_no_deezer and not snapshot["deezer_id"]:
+                    fields["enriched_at"] = None
+                elif enriched_at and (prefer_incoming or not existing.get("enriched_at")):
                     fields["enriched_at"] = enriched_at
                 if prefer_incoming:
                     for field in (

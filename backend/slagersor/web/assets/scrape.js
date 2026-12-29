@@ -261,6 +261,29 @@
       linkRepairDone: '{provider}: {linked} linked, {failed} still missing',
       linkRepairFailed: '{provider} repair failed: {error}',
       linkSample: 'Missing (first {n}): {list}',
+      jobsHint:
+        'Provider work runs a few jobs in parallel (rate limits are shared); catalog imports wait for them. Use the buttons on a job to pause, resume, cancel or prioritize it.',
+      statusPausing: 'pausing',
+      statusPaused: 'paused',
+      statusCancelling: 'cancelling',
+      statusCancelled: 'cancelled',
+      agoNow: 'just now',
+      agoSeconds: '{n} s ago',
+      agoMinutes: '{n} min ago',
+      jobLastReport: 'last activity {ago}',
+      jobAction_pause: 'Pause',
+      jobAction_resume: 'Resume',
+      jobAction_cancel: 'Cancel',
+      jobAction_prioritize: 'Priority',
+      jobActionDone_pause: 'Job pausing',
+      jobActionDone_resume: 'Job resumed',
+      jobActionDone_cancel: 'Job cancelled',
+      jobActionDone_prioritize: 'Job set to run first',
+      jobActionFailed: 'Job action failed: {error}',
+      jobsParallel: 'Parallel jobs',
+      jobsWorkers: '{n} worker(s) · {running} running',
+      jobsParallelSaved: '{n} parallel job(s)',
+      jobProgressDetail: '{done} of {total} · last activity {last}',
       jobSourceCheck: 'Missing-link repair',
       thLinks: 'Links',
       linkFilter: 'Link',
@@ -723,6 +746,29 @@
       linkRepairDone: '{provider}: {linked} kapcsolva, {failed} még hiányzik',
       linkRepairFailed: '{provider} javítás sikertelen: {error}',
       linkSample: 'Hiányzó (első {n}): {list}',
+      jobsHint:
+        'A szolgáltatói munka néhány feladatot párhuzamosan futtat (a sebességkorlátok közösek); a katalógus-importok megvárják őket. A feladat gombjaival szüneteltethető, folytatható, megszakítható vagy előrébb sorolható.',
+      statusPausing: 'szüneteltetés…',
+      statusPaused: 'szüneteltetve',
+      statusCancelling: 'megszakítás…',
+      statusCancelled: 'megszakítva',
+      agoNow: 'most',
+      agoSeconds: '{n} mp-e',
+      agoMinutes: '{n} perce',
+      jobLastReport: 'utolsó jelzés: {ago}',
+      jobAction_pause: 'Szünet',
+      jobAction_resume: 'Folytatás',
+      jobAction_cancel: 'Megszakítás',
+      jobAction_prioritize: 'Előre',
+      jobActionDone_pause: 'A feladat szünetel',
+      jobActionDone_resume: 'A feladat folytatódik',
+      jobActionDone_cancel: 'A feladat megszakítva',
+      jobActionDone_prioritize: 'A feladat előre sorolva',
+      jobActionFailed: 'A feladat művelete sikertelen: {error}',
+      jobsParallel: 'Párhuzamos feladatok',
+      jobsWorkers: '{n} munkaszál · {running} fut',
+      jobsParallelSaved: '{n} párhuzamos feladat',
+      jobProgressDetail: '{done} / {total} · utolsó aktivitás: {last}',
       jobSourceCheck: 'Hiányzó linkek javítása',
       thLinks: 'Linkek',
       linkFilter: 'Link',
@@ -1407,10 +1453,84 @@
     const key = {
       queued: 'statusQueued',
       running: 'statusRunning',
+      pausing: 'statusPausing',
+      paused: 'statusPaused',
+      cancelling: 'statusCancelling',
+      cancelled: 'statusCancelled',
       done: 'statusDone',
       error: 'statusError',
     }[status];
     return key ? t(key) : status;
+  }
+
+  function agoLabel(iso) {
+    if (!iso) return '';
+    const then = Date.parse(iso);
+    if (Number.isNaN(then)) return '';
+    const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
+    if (seconds < 5) return t('agoNow');
+    if (seconds < 60) return t('agoSeconds', { n: seconds });
+    return t('agoMinutes', { n: Math.floor(seconds / 60) });
+  }
+
+  const JOB_ACTIONS = {
+    queued: ['prioritize', 'pause', 'cancel'],
+    paused: ['resume', 'cancel'],
+    pausing: [],
+    running: ['pause', 'cancel'],
+    cancelling: [],
+    done: ['prioritize'],
+    error: ['prioritize'],
+    cancelled: ['prioritize'],
+  };
+
+  function jobActions(job) {
+    const actions = JOB_ACTIONS[job.status] ? JOB_ACTIONS[job.status] : [];
+    return actions
+      .map(
+        (action) =>
+          `<button type="button" class="btn sm ghost" data-job-action="${action}" data-job="${esc(
+            job.id
+          )}" title="${esc(t(`jobAction_${action}`))}">${esc(t(`jobAction_${action}`))}</button>`
+      )
+      .join('');
+  }
+
+  async function loadJobSettings() {
+    try {
+      const settings = await api('/api/jobs/settings');
+      const select = $('#jobs-max-parallel');
+      if (select) select.value = String(settings.max_parallel);
+      const workers = $('#jobs-workers');
+      if (workers) {
+        workers.textContent = t('jobsWorkers', {
+          n: settings.workers,
+          running: settings.running,
+        });
+      }
+    } catch (err) {
+      console.warn('job settings failed', err);
+    }
+  }
+
+  async function saveJobSettings(value) {
+    try {
+      await postJson('/api/jobs/settings', { max_parallel: Number(value) });
+      await loadJobSettings();
+      toast(t('jobsParallelSaved', { n: value }), 'ok');
+    } catch (err) {
+      toast(t('jobActionFailed', { error: err.message }), 'error');
+    }
+  }
+
+  async function controlJob(jobId, action) {
+    try {
+      await postJson(`/api/jobs/${jobId}/control`, { action });
+      await loadJobs();
+      toast(t(`jobActionDone_${action}`), 'ok');
+    } catch (err) {
+      toast(t('jobActionFailed', { error: err.message }), 'error');
+    }
   }
 
   function jobStatusClass(status) {
@@ -1486,7 +1606,9 @@
       }
     }
     updateJobsBadge();
-    const hasActive = state.jobs.some((job) => job.status === 'queued' || job.status === 'running');
+    const hasActive = state.jobs.some((job) =>
+      ['queued', 'running', 'pausing', 'paused', 'cancelling'].includes(job.status)
+    );
     if (hasActive) startPolling();
     else stopPolling();
     if (shouldRefresh) {
@@ -1550,14 +1672,34 @@
       .slice(0, 12)
       .map((job) => {
         const selected = job.id === state.activeJobId ? ' selected' : '';
+        const progress =
+          job.total > 0 ? ` · ${job.done || 0}/${job.total}` : '';
+        const refreshed =
+          job.status === 'running' && job.last_progress_at
+            ? ` · ${esc(t('jobLastReport', { ago: agoLabel(job.last_progress_at) }))}`
+            : '';
         return `
-          <button type="button" class="job-row${selected}" data-job-id="${esc(job.id)}">
+          <div class="job-row${selected}" data-job-id="${esc(job.id)}">
             <span class="job-row-top">
-              <span>${esc(jobTitle(job.kind))}${esc(jobSummary(job))}</span>
-              <span class="badge ${jobStatusClass(job.status)}">${esc(jobStatusLabel(job.status))}</span>
+              <button type="button" class="job-open" data-job-open="${esc(job.id)}">
+                ${esc(jobTitle(job.kind))}${esc(jobSummary(job))}
+              </button>
+              <span class="badge ${jobStatusClass(job.status)}">${esc(jobStatusLabel(job.status))}${esc(progress)}</span>
             </span>
-            <span class="job-row-sub">${esc(formatDate(job.created_at))} · ${esc(job.message || '')}</span>
-          </button>`;
+            <span class="job-row-sub">${esc(job.message || '')}${refreshed}</span>
+            ${
+              job.status === 'paused' || job.status === 'pausing' || job.status === 'running'
+                ? `<span class="job-row-sub">${esc(
+                    t('jobProgressDetail', {
+                      done: job.done || 0,
+                      total: job.total || 0,
+                      last: job.last_progress_at ? agoLabel(job.last_progress_at) : '—',
+                    })
+                  )}</span>`
+                : ''
+            }
+            <span class="job-actions">${jobActions(job)}</span>
+          </div>`;
       })
       .join('');
   }
@@ -1819,9 +1961,17 @@
     });
 
     // Jobs
+    $('#jobs-max-parallel').addEventListener('change', (event) =>
+      saveJobSettings(event.target.value)
+    );
     $('#jobs-list').addEventListener('click', (event) => {
-      const row = event.target.closest('[data-job-id]');
-      if (row) setActiveJob(row.dataset.jobId);
+      const action = event.target.closest('[data-job-action]');
+      if (action) {
+        controlJob(action.dataset.job, action.dataset.jobAction);
+        return;
+      }
+      const open = event.target.closest('[data-job-open]');
+      if (open) setActiveJob(open.dataset.jobOpen);
     });
     $('#job-toggle-logs').addEventListener('click', () => {
       state.logCollapsed = !state.logCollapsed;
@@ -1846,6 +1996,7 @@
     applyStaticI18n();
     await loadDatabases();
     loadJobs();
+    loadJobSettings();
   }
 
   document.addEventListener('DOMContentLoaded', init);

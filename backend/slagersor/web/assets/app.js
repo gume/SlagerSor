@@ -339,6 +339,10 @@
       globalCheckDone: 'Local check finished (global DB)',
       globalCheckFailed: 'Global check failed: {error}',
       statusQueued: 'queued',
+      statusPausing: 'pausing',
+      statusPaused: 'paused',
+      statusCancelling: 'cancelling',
+      statusCancelled: 'cancelled',
       statusRunning: 'running',
       statusDone: 'done',
       statusError: 'error',
@@ -402,6 +406,15 @@
       mbEnrichQueued: 'MusicBrainz re-check queued (see Background jobs)',
       discogsEnrichRunning: 'Queueing a Discogs re-check…',
       discogsEnrichQueued: 'Discogs re-check queued (see Background jobs)',
+      linkRepairNotConfigured: '{provider} is not configured (check the token in .env).',
+      linkRepairNothing: 'Nothing to repair: every song already has a link for this source.',
+      linkRepairOther: 'The opened song is already linked; repaired another one: {title}',
+      linkRepairNextHint: 'Repair now fixes the first song missing this link — open the song you want to fix (use the link filter to list them).',
+      identifyWithVideo: 'Identify + find a YouTube video',
+      identifyWithVideoDone: 'Identification done — year: {year}, video: {video}',
+      identifySelected: 'Identify (Discogs → LLM)',
+      identifyBatchStarted: 'Identifying {n} songs in the background (Discogs → LLM)',
+      linkRepairLinkedIdentified: '{title}: identified — Discogs link stored, year {year}',
       secEvidence: 'Year evidence',
       secAudits: 'Audit history',
       titleLabel: 'Title',
@@ -824,6 +837,10 @@
       globalCheckDone: 'Helyi ellenőrzés kész (globális adatbázis)',
       globalCheckFailed: 'Globális ellenőrzés sikertelen: {error}',
       statusQueued: 'várakozik',
+      statusPausing: 'szüneteltetés…',
+      statusPaused: 'szüneteltetve',
+      statusCancelling: 'megszakítás…',
+      statusCancelled: 'megszakítva',
       statusRunning: 'fut',
       statusDone: 'kész',
       statusError: 'hiba',
@@ -887,6 +904,15 @@
       mbEnrichQueued: 'MusicBrainz-ellenőrzés sorba állítva (lásd a háttérfeladatokat)',
       discogsEnrichRunning: 'Discogs-ellenőrzés sorba állítása…',
       discogsEnrichQueued: 'Discogs-ellenőrzés sorba állítva (lásd a háttérfeladatokat)',
+      linkRepairNotConfigured: 'A(z) {provider} nincs beállítva (ellenőrizd a tokent a .env-ben).',
+      linkRepairNothing: 'Nincs javítanivaló: minden dalhoz tartozik link ehhez a forráshoz.',
+      linkRepairOther: 'A megnyitott dal már kapcsolva van; másikat javított: {title}',
+      linkRepairNextHint: 'A „Javítás most” az első hiányzó linkű dalt javítja — nyisd meg a javítandó dalt (a link-szűrővel listázhatod őket).',
+      identifyWithVideo: 'Azonosítás + YouTube-videó keresése',
+      identifyWithVideoDone: 'Azonosítás kész — év: {year}, videó: {video}',
+      identifySelected: 'Azonosítás (Discogs → LLM)',
+      identifyBatchStarted: '{n} dal azonosítása a háttérben (Discogs → LLM)',
+      linkRepairLinkedIdentified: '{title}: azonosítva — Discogs link eltárolva, év: {year}',
       secEvidence: 'Év bizonyítékok',
       secAudits: 'Módosítási napló',
       titleLabel: 'Cím',
@@ -1218,6 +1244,10 @@
     const key = {
       queued: 'statusQueued',
       running: 'statusRunning',
+      pausing: 'statusPausing',
+      paused: 'statusPaused',
+      cancelling: 'statusCancelling',
+      cancelled: 'statusCancelled',
       done: 'statusDone',
       error: 'statusError',
     }[status];
@@ -1229,6 +1259,10 @@
       {
         queued: 'muted',
         running: 'info',
+        pausing: 'warn',
+        paused: 'warn',
+        cancelling: 'warn',
+        cancelled: 'muted',
         done: 'ok',
         error: 'danger',
       }[status] || 'muted'
@@ -1968,12 +2002,16 @@
       }
     }
     renderJobsList();
-    const running = state.jobs.find((job) => job.status === 'running') ||
+    const running =
+      state.jobs.find((job) => job.status === 'running') ||
+      state.jobs.find((job) => job.status === 'pausing' || job.status === 'paused') ||
       state.jobs.find((job) => job.status === 'queued') ||
       (state.activeJobId ? state.jobs.find((job) => job.id === state.activeJobId) : null);
     renderActiveJob(running || null);
     updateJobsBadge();
-    const hasActive = state.jobs.some((job) => job.status === 'queued' || job.status === 'running');
+    const hasActive = state.jobs.some((job) =>
+      ['queued', 'running', 'pausing', 'paused', 'cancelling'].includes(job.status)
+    );
     if (hasActive) startPolling();
     else stopPolling();
     if (shouldRefresh) {
@@ -1986,7 +2024,9 @@
   function updateJobsBadge() {
     const badge = $('#jobs-badge');
     if (!badge) return;
-    const active = state.jobs.filter((job) => job.status === 'queued' || job.status === 'running').length;
+    const active = state.jobs.filter((job) =>
+      ['queued', 'running', 'pausing', 'paused', 'cancelling'].includes(job.status)
+    ).length;
     if (active > 0) {
       badge.hidden = false;
       badge.className = 'badge info';
@@ -2068,6 +2108,17 @@
   function setActiveJob(jobId) {
     // Job logs are on the scrape page.
     window.location.href = `/scrape#${encodeURIComponent(jobId)}`;
+  }
+
+  async function waitJob(jobId, onTick) {
+    // Polls one job until it leaves the queue (dialog buttons wait for their
+    // own priority job instead of firing and forgetting).
+    for (;;) {
+      const job = await api(`/api/jobs/${jobId}`);
+      if (onTick) onTick(job);
+      if (['done', 'error', 'cancelled'].includes(job.status)) return job;
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+    }
   }
 
   async function enqueue(requestFn) {
@@ -2392,6 +2443,21 @@
     }
     const job = await enqueue(() => postJson('/api/enrich', { song_ids: ids }));
     if (job) toast(t('enrichQueued'), 'ok');
+  }
+
+  async function bulkIdentify() {
+    const ids = [...state.selected];
+    if (!ids.length) {
+      toast(t('selectFirst'), 'error');
+      return;
+    }
+    const job = await enqueue(() =>
+      postJson('/api/links/discogs/repair', { song_ids: ids, identify: true })
+    );
+    if (job) {
+      toast(t('identifyBatchStarted', { n: ids.length }), 'ok');
+      safeScrollTo('#jobs-list');
+    }
   }
 
   async function bulkCheckAudio() {
@@ -2847,9 +2913,14 @@
       : `<p class="hint">${esc(t('tracksEmpty'))}</p>`;
 
     const mbEvidence = modalEvidence(d, ['musicbrainz']);
-    const discogsEvidence = modalEvidence(d, ['discogs']);
     const mbLinked = Boolean(d.mb_recording_id) || mbEvidence.length > 0;
-    const discogsLinked = Boolean(d.discogs_release_id) || discogsEvidence.length > 0;
+    const discogsEvidence = modalEvidence(d, ['discogs']);
+    const discogsLinked =
+      Boolean(d.discogs_release_id) ||
+      discogsEvidence.some((item) => {
+        const id = String(item.external_id || '');
+        return id.startsWith('release:') || id.startsWith('release@') || /^\d+$/.test(id);
+      });
     const trackIsrc = deezerTrack && deezerTrack.isrc ? deezerTrack.isrc : null;
     const mbWiki = (d.evidence || []).find((item) => item.source === 'wikidata');
     const mbSection = `<section class="modal-section" id="musicbrainz-section">
@@ -3220,6 +3291,7 @@
           }
           ${d.clip && d.clip.video_url ? `<a class="btn ghost" href="${esc(d.clip.video_url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ''}
           <button type="button" class="btn" id="identify-btn">${esc(t('identify'))}</button>
+          <button type="button" class="btn" id="identify-youtube-btn">${esc(t('identifyWithVideo'))}</button>
           <button type="button" class="btn" id="clip-search-btn">${esc(t('clipSearch'))}</button>
           <button type="button" class="btn primary" id="clip-build-btn">${esc(t('clipDownload'))}</button>
           ${d.clip ? `<button type="button" class="btn ghost" id="clip-delete-btn">${esc(t('clipDelete'))}</button>` : ''}
@@ -3508,49 +3580,92 @@
     });
 
     const closeAndReload = async () => {
-      state.detail = await api(`/api/songs/${d.id}`);
+      state.detail = await api(`/api/songs/${detail.id}`);
       if (state.modalOpen) renderModal();
-      await loadSongs();
+      await Promise.allSettled([loadSongs(), loadStats(), loadLinkChecks()]);
     };
-    const mbRepairBtn = $('#mb-repair-btn');
-    if (mbRepairBtn) {
-      mbRepairBtn.addEventListener('click', async () => {
-        mbRepairBtn.disabled = true;
-        setModalStatus(t('linkRepairRunning'));
+    const runSongRepair = async (provider, button) => {
+      button.disabled = true;
+      setModalStatus(t('linkRepairRunning'));
+      try {
+        // The identification path (Discogs + optional LLM, no YouTube search)
+        // works on exactly this song and finds the release and the year. It
+        // runs as a dedicated priority job, so this waits for its result.
+        const job = await postJson(`/api/links/${provider}/repair`, {
+          song_ids: [detail.id],
+          identify: true,
+        });
+        const finished = await waitJob(job.id, (current) => {
+          setModalStatus(
+            `${t('linkRepairRunning')} ${current.message || ''}`.trim()
+          );
+        });
+        const result = finished.result || {};
+        const linked = (result.linked || []).find((item) => item.id === detail.id);
+        const failed = (result.failed || []).find((item) => item.id === detail.id);
+        let message;
+        let level = 'ok';
+        if (finished.status !== 'done') {
+          message = t('linkRepairFailedOne', {
+            error: finished.error || finished.message || finished.status,
+          });
+          level = 'error';
+        } else if (linked) {
+          message = t('linkRepairLinkedIdentified', {
+            title: detail.title,
+            year: linked.year || '—',
+          });
+        } else if (result.configured === false) {
+          message = t('linkRepairNotConfigured', { provider });
+          level = 'error';
+        } else {
+          message = t('linkRepairFailedOne', {
+            error: (failed && failed.warning) || t('linkRepairNoMatch'),
+          });
+          level = 'error';
+        }
+        toast(message, level);
+        setModalStatus('');
+        await closeAndReload();
+      } catch (err) {
+        setModalStatus(t('linkRepairFailedOne', { error: err.message }), 'error');
+        button.disabled = false;
+      }
+    };
+    const identifyYoutubeBtn = $('#identify-youtube-btn');
+    if (identifyYoutubeBtn) {
+      identifyYoutubeBtn.addEventListener('click', async () => {
+        identifyYoutubeBtn.disabled = true;
+        setModalStatus(t('identifyRunning'));
         try {
-          const result = await postJson('/api/links/musicbrainz/repair', { limit: 1 });
-          const linked = (result.linked || []).find((item) => item.id === d.id);
+          const result = await postJson(`/api/songs/${detail.id}/identify`, {
+            use_llm: true,
+            apply_year: true,
+          });
+          const year = ((result.year || {}).year) || null;
+          const video = ((result.youtube || {}).chosen || {}).video_id || null;
           toast(
-            linked ? t('linkRepairLinkedOne', { title: d.title }) : t('linkRepairNoMatch'),
-            linked ? 'ok' : 'error'
+            t('identifyWithVideoDone', {
+              year: year || '—',
+              video: video ? `youtube:${video}` : '—',
+            }),
+            year || video ? 'ok' : 'error'
           );
           setModalStatus('');
           await closeAndReload();
         } catch (err) {
-          setModalStatus(t('linkRepairFailedOne', { error: err.message }), 'error');
-          mbRepairBtn.disabled = false;
+          setModalStatus(t('identifyFailed', { error: err.message }), 'error');
+          identifyYoutubeBtn.disabled = false;
         }
       });
     }
+    const mbRepairBtn = $('#mb-repair-btn');
+    if (mbRepairBtn) {
+      mbRepairBtn.addEventListener('click', () => runSongRepair('musicbrainz', mbRepairBtn));
+    }
     const discogsRepairBtn = $('#discogs-repair-btn');
     if (discogsRepairBtn) {
-      discogsRepairBtn.addEventListener('click', async () => {
-        discogsRepairBtn.disabled = true;
-        setModalStatus(t('linkRepairRunning'));
-        try {
-          const result = await postJson('/api/links/discogs/repair', { limit: 1 });
-          const linked = (result.linked || []).find((item) => item.id === d.id);
-          toast(
-            linked ? t('linkRepairLinkedOne', { title: d.title }) : t('linkRepairNoMatch'),
-            linked ? 'ok' : 'error'
-          );
-          setModalStatus('');
-          await closeAndReload();
-        } catch (err) {
-          setModalStatus(t('linkRepairFailedOne', { error: err.message }), 'error');
-          discogsRepairBtn.disabled = false;
-        }
-      });
+      discogsRepairBtn.addEventListener('click', () => runSongRepair('discogs', discogsRepairBtn));
     }
     const mbEnrichBtn = $('#mb-enrich-btn');
     if (mbEnrichBtn) {
@@ -3559,7 +3674,7 @@
         setModalStatus(t('mbEnrichRunning'));
         try {
           await postJson('/api/enrich', {
-            song_ids: [d.id],
+            song_ids: [detail.id],
             wikidata: true,
             discogs: false,
             refresh: true,
@@ -3578,7 +3693,7 @@
         setModalStatus(t('discogsEnrichRunning'));
         try {
           await postJson('/api/enrich', {
-            song_ids: [d.id],
+            song_ids: [detail.id],
             wikidata: false,
             discogs: true,
             refresh: true,
@@ -4016,6 +4131,7 @@
     $('#bulk-activate').addEventListener('click', () => bulkApply({ active: true }));
     $('#bulk-deactivate').addEventListener('click', () => bulkApply({ active: false }));
     $('#bulk-enrich').addEventListener('click', bulkEnrich);
+    $('#bulk-identify').addEventListener('click', bulkIdentify);
     $('#bulk-check-audio').addEventListener('click', bulkCheckAudio);
     $('#bulk-clear').addEventListener('click', () => {
       state.selected.clear();

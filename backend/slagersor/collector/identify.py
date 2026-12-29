@@ -68,6 +68,7 @@ def identify(
     settings: Any = None,
     with_clip_row: bool = True,  # kept for API compatibility; the row is always stored
     apply_year: bool = True,
+    search_youtube: bool = True,
 ) -> dict[str, Any]:
     """Identify a song via Discogs (+ YouTube candidates, + optional LLM)."""
     result: dict[str, Any] = {
@@ -138,13 +139,30 @@ def identify(
         title_for_search = parts[1].strip() if len(parts) == 2 else result["discogs"]["title"]
         if result["discogs"].get("title_spellings"):
             title_for_search = title_for_search or result["discogs"]["title_spellings"][-1]
+    chosen, candidates = None, []
+    if not search_youtube:
+        # Discogs-only mode (metadata/link import): no yt-dlp search, keep the
+        # video already stored for this song.
+        row = song_clip_query(session, song.id)
+        if row is not None and row.video_id:
+            result["youtube"] = {
+                "chosen": {
+                    "video_id": row.video_id,
+                    "url": f"https://www.youtube.com/watch?v={row.video_id}",
+                    "title": row.video_title,
+                },
+                "candidates": [],
+            }
+        else:
+            result["youtube"] = {"chosen": None, "candidates": []}
     try:
         from . import clips
 
-        chosen, candidates = clips.pick_video(
-            title_for_search, artist_for_search, limit=max(1, min(10, limit))
-        )
-        result["youtube"] = {"chosen": chosen.as_dict(), "candidates": candidates}
+        if search_youtube:
+            chosen, candidates = clips.pick_video(
+                title_for_search, artist_for_search, limit=max(1, min(10, limit))
+            )
+            result["youtube"] = {"chosen": chosen.as_dict(), "candidates": candidates}
     except Exception as exc:  # noqa: BLE001 - yt-dlp missing or search failed
         chosen, candidates = None, []
         result["youtube"] = {"chosen": None, "candidates": []}

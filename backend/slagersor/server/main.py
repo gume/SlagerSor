@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -48,7 +48,7 @@ from ..logging_setup import configure_logging
 # Charts sorted by play duration rather than by a year-end position. Their
 # entries have no numeric rank; the list order lives in ``raw.list_position``.
 DURATION_ORDER_SOURCES = (charts.DE_NUMBER_ONES_SOURCE, charts.UK_TOP10_SOURCE)
-from .jobs import _STATE_LOCK, job_manager, load_presets
+from .jobs import _READ_LOCK, _STATE_LOCK, job_manager, load_presets
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
@@ -607,6 +607,14 @@ class DatabaseDeleteRequest(BaseModel):
     name: str = Field(min_length=1, max_length=500)
 
 
+class JobControlRequest(BaseModel):
+    action: Literal["pause", "resume", "cancel", "prioritize"]
+
+
+class JobSettingsRequest(BaseModel):
+    max_parallel: int = Field(ge=1, le=8)
+
+
 class DatabaseImportRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     # Raw bytes as base64 (a plain JSON request; no multipart dependency).
@@ -626,9 +634,17 @@ class ChartMetaRequest(BaseModel):
 
 
 class SourceLinkRequest(BaseModel):
+    # Operator priority (higher jumps the queue / runs sooner).
+    priority: int = Field(default=0, ge=-10, le=100)
     database: str | None = None
     limit: int | None = Field(default=None, ge=1, le=2000)
     only_missing_year: bool = False
+    # Explicit songs (dialog buttons / list selection): repaired even when a
+    # link already exists.
+    song_ids: list[int] | None = None
+    # Full identification (Discogs + optional LLM, no YouTube search): the
+    # clip-section path that finds the release and the year reliably.
+    identify: bool = False
 
 
 class ChartImportRequest(BaseModel):
@@ -761,7 +777,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/meta")
     def meta() -> dict[str, Any]:
-        with session_scope() as session:
+        with _READ_LOCK, session_scope() as session:
             genres = _genres_payload(session)
         presets = [
             {
@@ -801,7 +817,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/stats")
     def stats() -> dict[str, Any]:
-        with session_scope() as session:
+        with _READ_LOCK, session_scope() as session:
             counts = service.catalog_counts(session)
             specs = [_preview_condition(value) for value in ("deezer", "local")]
             no_preview = session.scalar(
@@ -852,7 +868,9 @@ def create_app() -> FastAPI:
         page: int = Query(default=1, ge=1),
         per_page: int = Query(default=25, ge=1, le=100),
     ) -> dict[str, Any]:
-        with session_scope() as session:
+        # A read-only check: it must not queue behind a long background job
+        # (the job holds the state lock, which guards engine switches).
+        with _READ_LOCK, session_scope() as session:
             conditions = []
             if q and q.strip():
                 like = f"%{q.strip()}%"
@@ -957,7 +975,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/songs/{song_id}")
     def get_song(song_id: int) -> dict[str, Any]:
-        with session_scope() as session:
+        with _READ_LOCK, session_scope() as session:
             return _song_detail(session, song_id)
 
     @app.patch("/api/songs/{song_id}")
@@ -1124,12 +1142,34 @@ def create_app() -> FastAPI:
     def list_jobs() -> dict[str, Any]:
         return {"items": job_manager.list()}
 
+    @app.get("/api/jobs/settings")
+    def job_settings() -> dict[str, Any]:
+        return {
+            "max_parallel": job_manager.max_parallel,
+            "workers": job_manager.worker_count(),
+            "running": job_manager.running_count(),
+        }
+
+    @app.post("/api/jobs/settings")
+    def update_job_settings(body: JobSettingsRequest) -> dict[str, Any]:
+        value = job_manager.configure(max_parallel=body.max_parallel)
+        return {"max_parallel": value, "workers": job_manager.worker_count()}
+
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> dict[str, Any]:
         job = job_manager.get(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
         return job
+
+    @app.post("/api/jobs/{job_id}/control")
+    def control_job(job_id: str, body: JobControlRequest) -> dict[str, Any]:
+        try:
+            return job_manager.control(job_id, body.action)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/runs")
     def list_runs(limit: int = Query(default=20, ge=1, le=100)) -> dict[str, Any]:
@@ -1175,7 +1215,7 @@ def create_app() -> FastAPI:
         return databases.databases_payload()
 
     def _require_idle() -> None:
-        if job_manager.active_count() > 0:
+        if job_manager.running_count() > 0 or job_manager.exclusive_running():
             raise HTTPException(
                 status_code=409,
                 detail="Wait for running background jobs to finish first.",
@@ -1425,13 +1465,13 @@ def create_app() -> FastAPI:
         return global_store.stats()
 
     @app.post("/api/global/sync")
-    def start_global_sync(_body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def start_global_sync(_body: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
         return job_manager.enqueue(
             "global_sync", {"database": global_store.current_database_label()}
         )
 
     @app.post("/api/global/check")
-    def global_check(_body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def global_check(_body: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
         with session_scope() as session:
             return global_store.check_database(
                 session,
@@ -1651,15 +1691,37 @@ def create_app() -> FastAPI:
         return database
 
     def _source_repair(
-        provider: str, database: str | None, limit: int | None, only_missing_year: bool
+        provider: str,
+        database: str | None,
+        limit: int | None,
+        only_missing_year: bool,
+        song_ids: list[int] | None = None,
+        identify: bool = False,
     ) -> dict[str, Any]:
         _provider_or_404(provider)
         target = _known_provider_database(database)
+        if song_ids:
+            # Explicit songs (dialog button / list selection): a dedicated,
+            # higher-priority job that repairs exactly those songs.
+            params = {
+                "database": target,
+                "provider": provider,
+                "song_ids": list(song_ids),
+                "identify": identify,
+            }
+            return job_manager.enqueue("source_check", params)
         if limit:
             try:
-                return link_sources.repair(
-                    provider, database=target, limit=limit, only_missing_year=only_missing_year
-                )
+                def _run() -> dict[str, Any]:
+                    return link_sources.repair(
+                        provider,
+                        database=target,
+                        limit=limit,
+                        only_missing_year=only_missing_year,
+                        identify=identify,
+                    )
+
+                return _run()
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
         if target != databases.active_database_name():
@@ -1673,6 +1735,7 @@ def create_app() -> FastAPI:
             "database": target,
             "provider": provider,
             "only_missing_year": only_missing_year,
+            "identify": identify,
         }
         return job_manager.enqueue("source_check", params)
 
@@ -1688,7 +1751,14 @@ def create_app() -> FastAPI:
 
     @app.post("/api/links/{provider}/repair")
     def link_repair(provider: str, body: SourceLinkRequest) -> dict[str, Any]:
-        return _source_repair(provider, body.database, body.limit, body.only_missing_year)
+        return _source_repair(
+            provider,
+            body.database,
+            body.limit,
+            body.only_missing_year,
+            body.song_ids,
+            body.identify,
+        )
 
     @app.get("/api/game/preview/{token}")
     def game_preview(token: str) -> dict[str, Any]:

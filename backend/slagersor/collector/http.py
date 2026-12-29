@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -20,19 +21,42 @@ class NotFoundError(ProviderError):
     pass
 
 
+# Provider calls can come from several threads at once (parallel jobs): the
+# interval has to be enforced per provider, not per client instance.
+_GLOBAL_LIMITERS: dict[str, "RateLimiter"] = {}
+_GLOBAL_LIMITERS_LOCK = threading.Lock()
+
+
 class RateLimiter:
     def __init__(self, min_interval_s: float):
         self.min_interval_s = max(0.0, float(min_interval_s))
         self._last = 0.0
+        self._lock = threading.Lock()
 
     def wait(self) -> None:
         if self.min_interval_s <= 0:
             return
-        now = time.monotonic()
-        delay = self._last + self.min_interval_s - now
-        if delay > 0:
-            time.sleep(delay)
-        self._last = time.monotonic()
+        # The whole wait+stamp is one critical section: two threads must never
+        # both get past at the same moment.
+        with self._lock:
+            now = time.monotonic()
+            delay = self._last + self.min_interval_s - now
+            if delay > 0:
+                time.sleep(delay)
+            self._last = time.monotonic()
+
+
+def provider_limiter(provider: str, min_interval_s: float) -> RateLimiter:
+    """One shared limiter per provider for the whole process."""
+    key = str(provider)
+    with _GLOBAL_LIMITERS_LOCK:
+        limiter = _GLOBAL_LIMITERS.get(key)
+        if limiter is None:
+            limiter = RateLimiter(min_interval_s)
+            _GLOBAL_LIMITERS[key] = limiter
+        else:
+            limiter.min_interval_s = max(0.0, float(min_interval_s))
+        return limiter
 
 
 class JsonHttpClient:
@@ -56,7 +80,9 @@ class JsonHttpClient:
         self.base_url = base_url.rstrip("/")
         self.max_retries = max_retries
         self.cache_dir = cache_dir
-        self.limiter = RateLimiter(min_interval_s)
+        # One shared limiter per provider: parallel jobs still respect one
+        # global interval for e.g. MusicBrainz (1 req/s).
+        self.limiter = provider_limiter(self.provider_name or "http", min_interval_s)
         hdrs = {"User-Agent": user_agent, "Accept": "application/json"}
         if headers:
             hdrs.update(headers)

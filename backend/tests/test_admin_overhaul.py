@@ -571,7 +571,11 @@ def test_single_song_musicbrainz_and_discogs_repair(client, db_env, monkeypatch)
             title="Toto - Africa", artists=["Toto"], release_id=4242, year=1982
         ),
     )
-    result = client.post("/api/links/discogs/repair", json={"limit": 1}).json()
+    monkeypatch.setattr(discogs_module, "has_token", lambda settings=None: True)
+    queued = client.post("/api/links/discogs/repair", json={"song_ids": [1], "identify": True}).json()
+    job = wait_job(client, queued["id"])
+    assert job["status"] == "done", job
+    result = job["result"]
     assert [item["title"] for item in result["linked"]] == ["Africa"], result
     detail = client.get("/api/songs/1").json()
     assert detail["discogs_release_id"] == "4242"
@@ -591,3 +595,69 @@ def test_song_dialog_has_musicbrainz_and_discogs_sections(client):
         "Külső forrás",
     ):
         assert marker in js, marker
+
+
+def test_configured_discogs_repairs_the_given_song_by_identification(client, db_env, monkeypatch):
+    from slagersor import global_store
+    from slagersor.collector import discogs as discogs_module
+    from slagersor.collector.discogs import DiscogsLookup
+
+    _seed([{"title": "Mack the Knife", "artist": "Bobby Darin", "year": None}])
+    monkeypatch.setattr(discogs_module, "has_token", lambda settings=None: True)
+    monkeypatch.setattr(
+        discogs_module,
+        "find",
+        lambda *args, **kwargs: DiscogsLookup(
+            title="Bobby Darin - Mack the Knife", artists=["Bobby Darin"], release_id=77, year=1959
+        ),
+    )
+    # A previous search had recorded "no Deezer match" for this song.
+    global_store.forget_no_deezer("Mack the Knife", "Bobby Darin")
+    from slagersor.db import session_scope
+    from slagersor.models import Song
+
+    with session_scope() as session:
+        song = session.query(Song).filter_by(title="Mack the Knife").one()
+        song_id = song.id
+    assert client.get("/api/links/discogs").json()["configured"] is True
+
+    # The dialog button repairs exactly this song (a priority job for the
+    # explicit ids), even if it is already linked.
+    queued = client.post(
+        "/api/links/discogs/repair", json={"song_ids": [song_id], "identify": True}
+    ).json()
+    job = wait_job(client, queued["id"])
+    assert job["status"] == "done", job
+    result = job["result"]
+    assert result["attempted"] == 1, result
+    assert result["linked"][0]["id"] == song_id, result
+    detail = client.get(f"/api/songs/{song_id}").json()
+    assert detail["discogs_release_id"] == "77"
+    assert detail["year"] == 1959
+    assert any(item["source"] == "discogs" for item in detail["evidence"])
+
+
+def test_bulk_identify_queues_one_job_for_the_selection(client, db_env, monkeypatch):
+    from slagersor import link_sources
+
+    seen: dict = {}
+
+    def fake_repair(provider, **kwargs):
+        seen.update(kwargs)
+        return {
+            "provider": provider,
+            "database": kwargs.get("database"),
+            "configured": True,
+            "attempted": len(kwargs.get("song_ids") or []),
+            "linked": [],
+            "failed": [],
+            "skipped": [],
+            "message": "batch done",
+        }
+
+    monkeypatch.setattr(link_sources, "repair", fake_repair)
+    queued = client.post("/api/links/discogs/repair", json={"identify": True}).json()
+    assert queued["kind"] == "source_check"
+    job = wait_job(client, queued["id"])
+    assert job["status"] == "done", job
+    assert seen["identify"] is True

@@ -30,31 +30,62 @@ def load_presets() -> dict[str, Any]:
     return dict(data.get("presets") or {})
 
 
-class JobManager:
-    """Single-worker in-process job queue for discovery/enrichment work.
+class JobCancelled(Exception):
+    """Raised inside a job when the operator paused or cancelled it."""
 
-    A single worker keeps provider rate limits (Deezer, MusicBrainz, Wikidata)
-    serialized across all jobs. Jobs survive only for the lifetime of the server
-    process; durable history lives in `discovery_runs` / `admin_audit` tables.
+
+class Paused(Exception):
+    """Internal signal: the worker releases the job (status stays 'paused')."""
+
+
+def _job_parallel(kind: str) -> bool:
+    """Jobs that make rate-limited provider calls may run side by side.
+
+    Global imports and syncs rewrite the whole catalog, so they stay exclusive
+    (one at a time, in priority order).
+    """
+    return kind in PARALLEL_KINDS
+
+
+class JobManager:
+    """In-process job queue with priorities, pause and bounded parallelism.
+
+    - Provider-bound jobs (discovery, repairs, enrichment) run in up to
+      ``max_parallel`` workers; their provider rate limits are shared globally
+      (see ``collector.http.provider_limiter``), so MusicBrainz etc. still get
+      one request at a time.
+    - Catalog-wide jobs (charts/list import, global sync) run exclusively: they
+      wait until no parallel job is running and nothing else starts meanwhile.
+    - Jobs can be paused (stops at the next step, the job keeps its place when
+      resumed), cancelled, and given a priority (higher runs/short-circuits the
+      queue first).
+    Jobs survive only for the lifetime of the server process; durable history
+    lives in ``discovery_runs`` / ``admin_audit`` tables.
     """
 
-    def __init__(self, *, max_history: int = 50):
+    def __init__(self, *, max_history: int = 50, max_parallel: int = 3):
+        self._max_parallel = max(1, int(max_parallel))
         self._jobs: dict[str, dict[str, Any]] = {}
         self._order: list[str] = []
         self._lock = threading.Lock()
-        self._queue: "queue.Queue[tuple[str, str, dict[str, Any]]]" = queue.Queue()
-        self._worker: threading.Thread | None = None
+        # RLock: wait() adds a level, and the job runs LATER while a previous
+        # level is still held (otherwise the worker would deadlock itself).
+        self._cond = threading.Condition(threading.RLock())
+        self._workers: list[threading.Thread] = []
         self._max_history = max_history
 
     # -- public API ---------------------------------------------------------
 
-    def enqueue(self, kind: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def enqueue(
+        self, kind: str, params: dict[str, Any] | None = None, *, priority: int = 0
+    ) -> dict[str, Any]:
         job_id = f"job-{uuid.uuid4().hex[:10]}"
         job = {
             "id": job_id,
             "kind": kind,
             "params": params or {},
             "status": "queued",
+            "priority": int(priority or 0),
             "created_at": utcnow().isoformat(timespec="seconds") + "Z",
             "started_at": None,
             "finished_at": None,
@@ -64,13 +95,15 @@ class JobManager:
             "log": [],
             "result": None,
             "error": None,
+            "cancel_requested": False,
+            "pause_requested": False,
         }
-        with self._lock:
+        with self._cond:
             self._jobs[job_id] = job
             self._order.append(job_id)
             self._trim_history()
-            self._ensure_worker()
-        self._queue.put((job_id, kind, dict(params or {})))
+            self._ensure_workers()
+            self._cond.notify_all()
         return self.get(job_id) or job
 
     def get(self, job_id: str) -> dict[str, Any] | None:
@@ -83,10 +116,142 @@ class JobManager:
             return [self._snapshot(self._jobs[job_id]) for job_id in reversed(self._order)]
 
     def active_count(self) -> int:
+        """Jobs that hold (or soon hold) the catalog: queued, running or paused."""
         with self._lock:
             return sum(
-                1 for job in self._jobs.values() if job["status"] in ("queued", "running")
+                1
+                for job in self._jobs.values()
+                if job["status"] in ("queued", "running", "paused", "cancelling")
             )
+
+    def running_count(self) -> int:
+        with self._lock:
+            return sum(1 for job in self._jobs.values() if job["status"] in ("running", "cancelling"))
+
+    def exclusive_running(self) -> bool:
+        with self._lock:
+            return any(
+                job["status"] in ("running", "cancelling")
+                and not _job_parallel(str(job["kind"]))
+                for job in self._jobs.values()
+            )
+
+    @property
+    def max_parallel(self) -> int:
+        return self._max_parallel
+
+    def worker_count(self) -> int:
+        return len([worker for worker in self._workers if worker.is_alive()])
+
+    def clear_finished(self) -> int:
+        """Forget finished/paused/cancelled jobs (keeps the queue clean)."""
+        with self._cond:
+            keep = [
+                job_id
+                for job_id in self._order
+                if (self._jobs.get(job_id) or {}).get("status")
+                in ("queued", "running", "pausing", "cancelling")
+            ]
+            removed = len(self._jobs) - len(keep)
+            for job_id in list(self._jobs):
+                if job_id not in keep:
+                    self._jobs.pop(job_id, None)
+            self._order = keep
+            return removed
+
+    def shutdown(self, *, timeout: float = 2.0) -> None:
+        """Stop the workers (tests/restart): running jobs are cancelled."""
+        with self._cond:
+            for job in self._jobs.values():
+                if job["status"] in ("queued", "running", "pausing", "paused"):
+                    job["cancel_requested"] = True
+            self._max_parallel = 0
+            workers = list(self._workers)
+            self._workers = []
+            self._cond.notify_all()
+        for worker in workers:
+            worker.join(timeout=timeout)
+
+    def configure(self, *, max_parallel: int) -> int:
+        """Number of worker threads (2-8); paused threads finish their wait."""
+        wanted = max(1, min(8, int(max_parallel)))
+        with self._cond:
+            if wanted < self._max_parallel:
+                # Surplus workers stop when their index is no longer valid.
+                self._workers = self._workers[:wanted]
+            self._max_parallel = wanted
+            self._ensure_workers()
+            self._cond.notify_all()
+        return self._max_parallel
+
+    def control(self, job_id: str, action: str) -> dict[str, Any]:
+        """pause / resume / cancel / prioritize a job (operator action)."""
+        action = str(action or "").strip().lower()
+        if action not in ("pause", "resume", "cancel", "prioritize"):
+            raise ValueError(f"Unknown job action: {action}")
+        with self._cond:
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise KeyError(f"Job {job_id} not found")
+            status = job["status"]
+            if action == "cancel":
+                if status in ("queued", "paused"):
+                    job.update(
+                        status="cancelled",
+                        message="Cancelled",
+                        finished_at=utcnow().isoformat(timespec="seconds") + "Z",
+                    )
+                elif status in ("running", "pausing"):
+                    with _CONTROL_LOCK:
+                        job["cancel_requested"] = True
+                        job["pause_requested"] = False
+                    job["status"] = "cancelling"
+                    job["message"] = "Cancelling…"
+                else:
+                    raise ValueError(f"Job can no longer be cancelled (status: {status})")
+            elif action == "pause":
+                if status == "queued":
+                    job.update(status="paused", message="Paused (not started)")
+                elif status == "running":
+                    with _CONTROL_LOCK:
+                        job["pause_requested"] = True
+                    job["status"] = "pausing"
+                    job["message"] = f"Pausing… ({job.get('message') or ''})".strip()
+                elif status == "paused":
+                    pass
+                else:
+                    raise ValueError(f"Job can no longer be paused (status: {status})")
+            elif action == "resume":
+                if status == "paused":
+                    job.pop("released_by", None)
+                    job.update(status="queued", message="Queued", pause_requested=False)
+                elif status in ("pausing", "running"):
+                    with _CONTROL_LOCK:
+                        job["pause_requested"] = False
+                else:
+                    raise ValueError(f"Job is not paused (status: {status})")
+            else:  # prioritize
+                job["priority"] = int(job.get("priority") or 0) + 10
+                if status == "queued":
+                    job["message"] = f"Queued (priority {job['priority']})"
+            snapshot = self._snapshot(job)
+            self._cond.notify_all()
+        # Outside the job table lock: a pausing job only notices after it
+        # released the state lock (it checks between steps, not while holding
+        # the table lock).
+        threading.Thread(target=self._wait_until_paused, args=(job_id,), daemon=True).start()
+        return snapshot
+
+    def _wait_until_paused(self, job_id: str) -> None:
+        with _STATE_LOCK:
+            pass
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is not None and job["status"] == "pausing":
+                # The job finished between the request and its next step.
+                job["pause_requested"] = False
+                if job.get("finished_at"):
+                    job["message"] = str(job.get("message") or "").replace("Pausing… ", "")
 
     # -- internals ----------------------------------------------------------
 
@@ -99,17 +264,36 @@ class JobManager:
     def _trim_history(self) -> None:
         while len(self._order) > self._max_history:
             oldest = self._order[0]
-            if self._jobs.get(oldest, {}).get("status") in ("queued", "running"):
+            if self._jobs.get(oldest, {}).get("status") in (
+                "queued",
+                "running",
+                "paused",
+                "pausing",
+                "cancelling",
+            ):
                 break
             self._order.pop(0)
             self._jobs.pop(oldest, None)
 
-    def _ensure_worker(self) -> None:
-        if self._worker is None or not self._worker.is_alive():
-            self._worker = threading.Thread(
-                target=self._worker_loop, name="slagersor-jobs", daemon=True
+    def _ensure_workers(self) -> None:
+        # Retiring workers are dropped (their loop exits once they are no
+        # longer listed); freshly started threads report is_alive() False for
+        # a moment and must not be removed.
+        # Never trust Thread.is_alive() while spawning (a thread started in
+        # this call reports False until it gets its ident). Keep surplus
+        # threads: each worker checks its own index in _worker_loop and the
+        # surplus ones exit by themselves.
+        keep = list(self._workers)
+        while len(self._workers) < self._max_parallel:
+            index = len(self._workers)
+            worker = threading.Thread(
+                target=self._worker_loop,
+                args=(index,),
+                name=f"slagersor-jobs-{index + 1}",
+                daemon=True,
             )
-            self._worker.start()
+            self._workers.append(worker)
+            worker.start()
 
     def _update(self, job_id: str, *, log: str | None = None, **fields: Any) -> None:
         with self._lock:
@@ -123,39 +307,170 @@ class JobManager:
                 if len(job["log"]) > MAX_LOG_LINES:
                     del job["log"][: len(job["log"]) - MAX_LOG_LINES]
 
-    def _worker_loop(self) -> None:
+    def _next_job(self, exclude: set[str] | None = None) -> dict[str, Any] | None:
+        """Pick the next runnable job (priority first); caller holds the lock."""
+        running = [
+            job
+            for job in self._jobs.values()
+            if job["status"] in ("running", "cancelling", "pausing")
+        ]
+        if any(not _job_parallel(str(job["kind"])) for job in running):
+            # An exclusive job is active: nothing else may start.
+            return None
+        me = threading.get_ident()
+        candidates = [
+            job
+            for job in self._jobs.values()
+            if job["status"] == "queued" and job.get("released_by") != me
+        ]
+        if not candidates:
+            return None
+        candidates.sort(
+            key=lambda job: (-int(job.get("priority") or 0), self._order.index(job["id"]))
+        )
+        # An exclusive job waits until every parallel job finished.
+        for job in candidates:
+            if _job_parallel(str(job["kind"])):
+                return job
+            if not running:
+                return job
+        return None
+
+    def _check_control(self, job_id: str) -> None:
+        """Raise when the operator paused/cancelled the running job.
+
+        Never touch the job table lock here: control() may be waiting for the
+        job to acknowledge the pause, and a control request may arrive while
+        the worker holds the job table lock (see ``_wake_workers``).
+        """
+        with _CONTROL_LOCK:
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise JobCancelled("job removed")
+            if job.get("cancel_requested"):
+                raise JobCancelled("cancelled by the operator")
+            if job.get("pause_requested"):
+                raise Paused("paused by the operator")
+
+    def _worker_loop(self, index: int = 0) -> None:
+        current: str | None = None
         while True:
-            job_id, kind, params = self._queue.get()
-            _STATE_LOCK.acquire()
-            self._update(
-                job_id,
-                status="running",
-                started_at=utcnow().isoformat(timespec="seconds") + "Z",
-                message="Starting…",
-            )
+            with self._cond:
+                if index >= self._max_parallel:
+                    return
+                job = self._next_job()
+                if job is None:
+                    self._cond.wait(timeout=1.0)
+                    continue
+                current = str(job["id"])
+                job.update(
+                    status="running",
+                    message="Starting…",
+                    started_at=utcnow().isoformat(timespec="seconds") + "Z",
+                    last_progress_at=utcnow().isoformat(timespec="seconds") + "Z",
+                )
+                self._cond.notify_all()
+                kind = str(job["kind"])
+                params = dict(job["params"])
+            control = None
+            outcome = None
+            error: Exception | None = None
             try:
-                result = self._execute(job_id, kind, params)
+                with _STATE_LOCK:
+                    outcome = self._execute(current, kind, params)
+            except JobCancelled as exc:
+                control = ("cancelled", str(exc))
+            except Paused:
+                control = ("paused", None)
             except Exception as exc:  # noqa: BLE001 - report any job failure in job state
-                self._update(
-                    job_id,
-                    status="error",
-                    error=f"{type(exc).__name__}: {exc}",
-                    message=f"Failed: {exc}",
-                    finished_at=utcnow().isoformat(timespec="seconds") + "Z",
-                    log=traceback.format_exc(limit=6),
-                )
-            else:
-                self._update(
-                    job_id,
-                    status="done",
-                    result=result,
-                    finished_at=utcnow().isoformat(timespec="seconds") + "Z",
-                )
-            finally:
-                self._queue.task_done()
-                _STATE_LOCK.release()
+                error = exc
+            with self._cond:
+                if error is not None:
+                    self._update(
+                        current,
+                        status="error",
+                        error=f"{type(error).__name__}: {error}",
+                        message=f"Failed: {error}",
+                        finished_at=utcnow().isoformat(timespec="seconds") + "Z",
+                        log=traceback.format_exc(limit=6),
+                    )
+                elif control and control[0] == "cancelled":
+                    self._update(
+                        current,
+                        status="cancelled",
+                        message="Cancelled",
+                        finished_at=utcnow().isoformat(timespec="seconds") + "Z",
+                    )
+                elif control and control[0] == "paused":
+                    self._update(
+                        current,
+                        status="paused",
+                        pause_requested=False,
+                        cancel_requested=False,
+                        message=f"Paused — press Resume to continue ({self._job_message(current)})",
+                    )
+                else:
+                    self._update(
+                        current,
+                        status="done",
+                        result=outcome,
+                        finished_at=utcnow().isoformat(timespec="seconds") + "Z",
+                    )
+                # The worker never re-takes a job it just released: mark it so
+                # while both are under the same lock (resume clears the mark).
+                if control and control[0] in ("paused", "cancelled"):
+                    job["released_by"] = threading.get_ident()
+                current = None
+                self._cond.notify_all()
+
+    def _job_message(self, job_id: str) -> str:
+        return str((self._jobs.get(job_id) or {}).get("message") or "")
+
+    def _worker_update(self, job_id: str, **fields: Any) -> None:
+        """Update a job from the worker thread (job table lock only)."""
+        self._update(job_id, **fields)
 
     def _execute(self, job_id: str, kind: str, params: dict[str, Any]) -> dict[str, Any]:
+        # The worker holds _STATE_LOCK for the whole job. Anything that wants
+        # that lock (listing/selecting a database, rename/delete) is a quick
+        # admin action, not a concurrent worker: run it inside the job so those
+        # requests wait for the job even with a Pool(1) lock (tests re-enqueue).
+        # Parallel jobs all run on the same, already configured catalog, so
+        # they share it: taking the lock serially would defeat the parallelism.
+        # (The worker already holds _STATE_LOCK for exclusive jobs.)
+        return self._run_with_heartbeat(job_id, kind, params)
+
+    def _run_with_heartbeat(
+        self, job_id: str, kind: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        stop = threading.Event()
+        heartbeat = threading.Thread(
+            target=self._heartbeat_loop,
+            args=(job_id, stop),
+            name=f"slagersor-heartbeat-{job_id}",
+            daemon=True,
+        )
+        heartbeat.start()
+        try:
+            return self._execute_job(job_id, kind, params)
+        finally:
+            stop.set()
+            heartbeat.join(timeout=2)
+
+    def _heartbeat_loop(self, job_id: str, stop: threading.Event) -> None:
+        """Touch last_progress_at while the job makes progress.
+
+        Long provider calls (a 60 s MusicBrainz/Discogs request, a yt-dlp
+        search) would otherwise leave the job looking dead; the UI shows the
+        last message plus how long ago the job last reported.
+        """
+        while not stop.wait(2.0):
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job is not None and job.get("status") == "running":
+                    job["last_progress_at"] = utcnow().isoformat(timespec="seconds") + "Z"
+
+    def _execute_job(self, job_id: str, kind: str, params: dict[str, Any]) -> dict[str, Any]:
         if kind == "discover":
             return self._run_discover(job_id, params)
         if kind == "preset":
@@ -180,7 +495,15 @@ class JobManager:
 
     def _progress(self, job_id: str):
         def callback(done: int, total: int, message: str) -> None:
-            self._update(job_id, done=done, total=total, message=message, log=message)
+            self._check_control(job_id)
+            self._update(
+                job_id,
+                done=done,
+                total=total,
+                message=message,
+                log=message,
+                last_progress_at=utcnow().isoformat(timespec="seconds") + "Z",
+            )
 
         return callback
 
@@ -237,6 +560,7 @@ class JobManager:
         )
         with Collector() as collector:
             for index, playlist_query in enumerate(queries, start=1):
+                self._check_control(job_id)
                 self._update(
                     job_id,
                     message=f"[{index}/{len(queries)}] {playlist_query}",
@@ -312,6 +636,7 @@ class JobManager:
         )
         with Collector() as collector:
             for index, song_id in enumerate(ids, start=1):
+                self._check_control(job_id)
                 try:
                     with session_scope() as session:
                         song = session.get(Song, song_id)
@@ -380,6 +705,7 @@ class JobManager:
         self._update(job_id, total=len(ids), done=0, message=f"Checking {len(ids)} previews")
         with Collector() as collector:
             for index, song_id in enumerate(ids, start=1):
+                self._check_control(job_id)
                 message = ""
                 try:
                     with session_scope() as session:
@@ -643,8 +969,11 @@ class JobManager:
             provider,
             database=active,
             limit=params.get("limit"),
+            song_ids=params.get("song_ids") or None,
             only_missing_year=bool(params.get("only_missing_year")),
-            progress=self._progress(job_id),
+            identify=bool(params.get("identify")),
+            progress=lambda done, total, message: self._progress(job_id)(done, total, message),
+            checkpoint=lambda: self._check_control(job_id),
         )
         message = result["message"]
         self._update(
@@ -708,7 +1037,20 @@ def _compact_years(years: list[int]) -> str:
 # lock while it reads the catalogs / writes its session, and a job holds it for
 # its whole run. Plain threads only (no nesting), so RLock is not needed.
 _STATE_LOCK = threading.Lock()
+# Read-only endpoints (song list/detail, stats, meta) take this instead: a
+# running job may not block browsing the catalog. Engine switches take both.
+_READ_LOCK = threading.Lock()
 # Alembic upgrades and engine reconfiguration must not overlap a read.
 MIGRATION_LOCK = threading.Lock()
+# Guards the pause/cancel flags only (never taken by the job table lock).
+_CONTROL_LOCK = threading.Lock()
 
+PARALLEL_KINDS = (
+    "discover",
+    "preset",
+    "enrich",
+    "check_audio",
+    "source_check",
+    "deezer_gaps",
+)
 job_manager = JobManager()

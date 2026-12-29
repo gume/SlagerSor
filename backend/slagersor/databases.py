@@ -90,6 +90,29 @@ def _url_key(url: str) -> str:
         return str(path.absolute())
 
 
+def sqlite_path_of(url: str | None) -> Path | None:
+    """File behind a SQLAlchemy URL (read-only check; never creates anything)."""
+    return _sqlite_path(url or "")
+
+
+def describe_file(path: Path, settings: Settings | None = None) -> dict[str, Any]:
+    """Name and description of an SQLite catalog file we already know.
+
+    Read-only listing uses it instead of ``resolve_database``/``list_databases``:
+    those fall back to the process state lock (activate/rename/delete) and
+    should not be taken just to name a file.
+    """
+    current = settings or get_settings()
+    url = _url_for_path(path)
+    active_url = effective_database_url(current)
+    for item in list_databases(current, include_counts=False):
+        item_path = _sqlite_path(item["url"])
+        if item_path is not None and item_path.resolve() == path.resolve():
+            return _describe(item["url"], str(item["name"]), active_url, current)
+    name = SCRATCH_DATABASE_NAME if is_scratch_catalog(url, current) else _default_name(url, current)
+    return _describe(url, name, active_url, current)
+
+
 def _url_for_path(path: Path) -> str:
     return f"sqlite:///{path.resolve()}"
 
@@ -331,11 +354,12 @@ def is_scratch_catalog(url: str | None, settings: Settings | None = None) -> boo
 def active_database_name(settings: Settings | None = None) -> str:
     current = settings or get_settings()
     url = effective_database_url(current)
+    if url == current.database_url:
+        # The configured (or fallback) database: no registry scan needed.
+        return SCRATCH_DATABASE_NAME if is_scratch_catalog(url, current) else _default_name(url, current)
     for item in list_databases(current, include_counts=False):
         if item["url"] == url:
             return str(item["name"])
-    if is_scratch_catalog(url, current):
-        return SCRATCH_DATABASE_NAME
     return _default_name(url, current)
 
 
@@ -606,9 +630,9 @@ def rename_database(
     from . import db
 
     with _SWITCH_LOCK:
-        from .server.jobs import _STATE_LOCK
+        from .server.jobs import _READ_LOCK, _STATE_LOCK
 
-        with _STATE_LOCK:
+        with _STATE_LOCK, _READ_LOCK:
             if was_active:
                 try:
                     conn = sqlite3.connect(str(source), timeout=30)
@@ -662,9 +686,9 @@ def delete_database(
     from . import db
 
     with _SWITCH_LOCK:
-        from .server.jobs import _STATE_LOCK
+        from .server.jobs import _READ_LOCK, _STATE_LOCK
 
-        with _STATE_LOCK:
+        with _STATE_LOCK, _READ_LOCK:
             if (
                 engine_points_to(item["url"])
                 and effective_database_url(current) == item["url"]
@@ -913,9 +937,9 @@ def activate_database(
             path.parent.mkdir(parents=True, exist_ok=True)
         # Switching swaps the process-wide engine, so it must not race a game
         # reading another database or a background job using the old engine.
-        from .server.jobs import _STATE_LOCK
+        from .server.jobs import _READ_LOCK, _STATE_LOCK
 
-        with _STATE_LOCK:
+        with _STATE_LOCK, _READ_LOCK:
             global _ENGINE_PATH
             db.configure_engine(url)
             _ENGINE_PATH = _sqlite_path(url)

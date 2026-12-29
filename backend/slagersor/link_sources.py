@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Callable
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from . import databases, global_store
 from .collector.musicbrainz import extract_earliest_release
@@ -34,10 +34,18 @@ def source_gap_status(settings: Any = None) -> dict[str, bool]:
     from .config import get_settings
 
     current = settings or get_settings()
+    # Ask the Discogs client itself: the console/config flag and the client
+    # must never disagree ("Repair now" silently doing nothing).
+    try:
+        from .collector import discogs as discogs_module
+
+        discogs_ready = bool(discogs_module.has_token(current))
+    except Exception:  # noqa: BLE001 - optional dependency
+        discogs_ready = bool(getattr(current, "discogs_pat", None))
     return {
         "deezer": True,
         "musicbrainz": True,
-        "discogs": bool(getattr(current, "discogs_pat", None)),
+        "discogs": discogs_ready,
     }
 
 
@@ -192,30 +200,47 @@ def _catalog_rows(path: Path, provider: str) -> list[dict[str, Any]]:
 
 def was_checked_without_deezer(database: str, title: str, artist: str) -> bool:
     """True when a lookup already ran for this song in this database."""
+    try:
+        catalog = _catalog_path(database)
+    except KeyError:
+        return False
+    if global_store.song_present_in(title, artist, catalog):
+        return True
     path = global_store.lookup_source_paths(title, artist)
     if not path:
         return False
     try:
-        expected = _catalog_path(database).resolve()
+        expected = catalog.resolve()
     except KeyError:
         return False
     return any(candidate.resolve() == expected for candidate in path)
 
 
-def _same_catalog(database: str) -> bool:
-    """True when ``database`` is the catalog the ORM sessions are bound to."""
-    label = global_store.current_database_label()
-    if database == label:
-        return True
+def _is_orm_catalog(path: Path) -> bool:
+    """True when the file is the one the ORM engine is configured for.
+
+    Uses the engine's own URL (set at activation): resolving it through the
+    database registry would take the process state lock, which the background
+    worker holds for a whole job.
+    """
+    from .db import current_database_url
+
+    orm_path = databases.sqlite_path_of(current_database_url())
+    if orm_path is None or not orm_path.exists():
+        return False
     try:
-        return _catalog_path(database).resolve() == _catalog_path(label).resolve()
-    except KeyError:
+        return orm_path.resolve() == path.resolve()
+    except OSError:
         return False
 
 
 def _rows_for(provider: str, database: str | None) -> tuple[str, list[dict[str, Any]]]:
-    label = database or global_store.current_database_label()
-    if _same_catalog(label):
+    # Name/read the file directly instead of going through the registry
+    # (that would take the process state lock: listing is a read-only action
+    # that must never wait for a background job).
+    label = database or databases.active_database_name()
+    path = _catalog_path(label)
+    if _is_orm_catalog(path):
         with session_scope() as session:
             songs = list(session.scalars(select(Song).order_by(Song.id)).all())
             rows = []
@@ -224,10 +249,6 @@ def _rows_for(provider: str, database: str | None) -> tuple[str, list[dict[str, 
                 row["linked"] = _is_linked(song, provider)
                 rows.append(row)
         return label, rows
-    try:
-        path = _catalog_path(label)
-    except KeyError:
-        raise
     return label, _catalog_rows(path, provider)
 
 
@@ -235,12 +256,12 @@ def scan(provider: str, database: str | None = None) -> list[dict[str, Any]]:
     """Rows without a link to ``provider`` in the active (or given) database."""
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown provider: {provider}")
-    _label, rows = _rows_for(provider, database)
+    label, rows = _rows_for(provider, database)
     missing = [row for row in rows if not row["linked"]]
     if provider == "deezer":
         for row in missing:
             row["already_checked"] = was_checked_without_deezer(
-                global_store.current_database_label(), row["title"], row["artist"]
+                label, row["title"], row["artist"]
             )
     return missing
 
@@ -382,30 +403,93 @@ def _apply_musicbrainz(session, song: Song, collector, *, refresh: bool) -> dict
     return {"method": "search", "mbid": chosen.mbid, "score": chosen.match_score}
 
 
+def _set_discogs_link(
+    session, song_id: int, release_id: Any, release_url: str | None
+) -> None:
+    """Write the Discogs link columns straight to the row.
+
+    ORM assignment is unreliable here: identify()/recompute_song_status() runs
+    bulk updates and may reload the instance afterwards, which discards an
+    assignment that was not flushed yet.
+    """
+    # Flush first (identify() queued other changes) and forget every cached
+    # instance, then write the columns: a reloaded instance would otherwise
+    # write its stale value back over this update.
+    session.flush()
+    session.expire_all()
+    session.execute(
+        update(Song)
+        .where(Song.id == song_id)
+        .values(
+            discogs_release_id=str(release_id),
+            discogs_url=release_url or f"https://www.discogs.com/release/{release_id}",
+        )
+    )
+    session.flush()
+
+
+def _persist_discogs_link(session, song_id: int, release_id: Any, release_url: str | None) -> None:
+    """Write the Discogs link columns on the row, in the caller's transaction.
+
+    The song instance may be reloaded during identify() (the year recalculation
+    reads it again), which drops ORM assignments made before that; a column
+    update runs in the same transaction, so nothing can be lost in between.
+    """
+    session.flush()
+    session.execute(
+        update(Song)
+        .where(Song.id == song_id)
+        .values(
+            discogs_release_id=str(release_id),
+            discogs_url=release_url or f"https://www.discogs.com/release/{release_id}",
+        )
+    )
+    session.flush()
+
+
 def _apply_discogs(session, song: Song, collector, *, refresh: bool) -> dict[str, Any] | None:
+    """Find the Discogs release for a song (identification, never a year)."""
     from .collector import discogs as discogs_module
+    from .collector import identify as identify_module
     from .collector import service
 
-    lookup = discogs_module.find(
-        song.title, song.artist, year_hint=song.year, fetch_details=False
-    )
-    if lookup is None or lookup.release_id is None:
+    # Same lookup as the clip-section identification (it resolves `Artist -
+    # Title` searches into real release ids), but no YouTube search.
+    try:
+        result = identify_module.identify(
+            session,
+            song,
+            use_llm=False,
+            apply_year=False,
+            search_youtube=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - report as a failed row
+        logger.exception("Discogs lookup failed song=%s", song.id)
+        return {"failed": True, "warning": str(exc)}
+    found = result.get("discogs") or {}
+    release_id = found.get("release_id")
+    if not release_id:
         return None
-    song.discogs_release_id = str(lookup.release_id)
-    song.discogs_url = f"https://www.discogs.com/release/{lookup.release_id}"
+    external_id = f"release:{release_id}"
+    detail = (
+        "Discogs release found by the link repair "
+        f"({', '.join((found.get('formats') or [])[:3]) or '—'}; identification, never a year authority)"
+    )
+    # identify() already stored the identification evidence row; make sure the
+    # song-level columns point at the same release.
     service.upsert_evidence(
         session,
         song.id,
         source="discogs",
-        external_id=str(lookup.release_id),
+        external_id=external_id,
         source_url=song.discogs_url,
-        proposed_year=lookup.year,
-        detail="Discogs release found by the missing-link check (identification, never a year authority)",
+        proposed_year=found.get("year"),
+        detail=detail,
         kind="identification",
     )
     session.flush()
     global_store.record_song(session, song, checked=False)
-    return {"release_id": lookup.release_id, "year": lookup.year}
+    return {"release_id": release_id, "year": found.get("year")}
 
 
 def _apply_deezer(session, song: Song, collector) -> dict[str, Any] | None:
@@ -434,6 +518,50 @@ def _apply_deezer(session, song: Song, collector) -> dict[str, Any] | None:
     return {"deezer_id": str(info["deezer_id"]), "match": info.get("match_method")}
 
 
+def _identify_song(session, song: Song, provider: str, collector) -> dict[str, Any] | None:
+    """The clip-section identification (Discogs + LLM), without a YouTube search.
+
+    This is the path that reliably finds the release and the year; the link
+    repair exposes it per song (dialog) and in batches. An identified year is
+    applied exactly like the clip section does it (locked manual decision with
+    the citing source); no year found -> nothing is locked.
+    """
+    from .collector import identify as identify_module
+    from .collector import llm
+
+    try:
+        result = identify_module.identify(
+            session,
+            song,
+            use_llm=llm.is_configured(),
+            limit=5,
+            apply_year=True,
+            search_youtube=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - report as a failed row
+        logger.exception("Identification failed song=%s", song.id)
+        return {"failed": True, "warning": str(exc)}
+    discogs = result.get("discogs") or {}
+    year = (result.get("year") or {}).get("year")
+    if provider == "discogs":
+        if not discogs.get("release_id"):
+            return {"failed": True, "warning": "no Discogs release"}
+        # identify() does not write the song's discogs columns itself.
+        _persist_discogs_link(
+            session, song.id, discogs.get("release_id"), discogs.get("release_url")
+        )
+        session.flush()
+        return {
+            "method": "identify",
+            "release_id": discogs.get("release_id"),
+            "year": year,
+        }
+    if not year:
+        return {"failed": True, "warning": "no year found"}
+    session.flush()
+    return {"method": "identify", "year": year, "mbid": song.mb_recording_id}
+
+
 def repair(
     provider: str,
     *,
@@ -442,20 +570,31 @@ def repair(
     only_missing_year: bool = False,
     progress: ProgressFn | None = None,
     collector: Any = None,
+    forget_checked: bool = False,
+    song_ids: list[int] | None = None,
+    identify: bool = False,
+    checkpoint: Any = None,
 ) -> dict[str, Any]:
-    """Try to link songs of the active database to one source (rate limited)."""
+    """Try to link songs of the active database to one source (rate limited).
+
+    ``forget_checked`` ignores the global "already searched, no Deezer match"
+    marker (the explicit "Repair now" click), so every row is really retried.
+    """
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown provider: {provider}")
     status = source_gap_status()
     label = database or global_store.current_database_label()
     rows = scan(provider, label)
-    if provider == "deezer":
+    if provider == "deezer" and not forget_checked:
         rows = [row for row in rows if not row.get("already_checked")]
     if only_missing_year:
         rows = [row for row in rows if "missing_year" in row["issues"]]
-    ids = [int(row["id"]) for row in rows]
-    if limit:
-        ids = ids[: int(limit)]
+    if song_ids:
+        # An explicit selection repairs even songs already linked (re-check)
+        # and keeps the requested order.
+        ids = list(dict.fromkeys(int(item) for item in song_ids))
+    else:
+        ids = [int(row["id"]) for row in rows]
     result: dict[str, Any] = {
         "provider": provider,
         "database": label,
@@ -465,8 +604,13 @@ def repair(
         "failed": [],
         "skipped": [],
     }
+    if limit:
+        ids = ids[: int(limit)]
     if not status.get(provider, True):
         result["message"] = f"{provider}: not configured, nothing tried"
+        return result
+    if not ids:
+        result["message"] = f"{provider}: nothing to repair"
         return result
     owns_collector = collector is None and provider in ("deezer", "musicbrainz")
     if owns_collector:
@@ -477,6 +621,9 @@ def repair(
 
     try:
         for index, song_id in enumerate(ids, start=1):
+            if checkpoint is not None:
+                # Lets a background job stop on pause/cancel between songs.
+                checkpoint()
             row: dict[str, Any] = {"id": song_id}
             label_text = ""
             success = False
@@ -492,7 +639,11 @@ def repair(
                         "year": song.year,
                     }
                     label_text = f"{song.artist} — {song.title}"
-                    if provider == "deezer":
+                    if identify:
+                        outcome = _identify_song(session, song, provider, collector)
+                    elif provider == "deezer":
+                        if forget_checked:
+                            global_store.forget_no_deezer(song.title, song.artist)
                         outcome = _apply_deezer(session, song, collector)
                     elif provider == "musicbrainz":
                         outcome = _apply_musicbrainz(session, song, collector, refresh=False)

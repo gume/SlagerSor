@@ -162,6 +162,31 @@
       </section>
 
       <div class="side-stack">
+        <section class="card" aria-labelledby="jobs-title">
+          <div class="card-head">
+            <h2 id="jobs-title" data-i18n="jobsTitle">Background jobs</h2>
+            <span id="jobs-badge" class="badge muted" hidden></span>
+            <p class="hint small" data-i18n="jobsHint">Provider work runs a few jobs in parallel (rate limits are shared); catalog imports wait for them. Use the buttons on a job to pause, resume, cancel or prioritize it.</p>
+          </div>
+          <div class="jobs-toolbar">
+            <label class="field inline">
+              <span data-i18n="jobsParallel">Parallel jobs</span>
+              <select id="jobs-max-parallel">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="6">6</option>
+                <option value="8">8</option>
+              </select>
+            </label>
+            <span class="hint small" id="jobs-workers"></span>
+          </div>
+          <div id="jobs-list" class="jobs-list">
+            <p class="empty" data-i18n="noJobs">No jobs yet in this session.</p>
+          </div>
+        </section>
+
         <section class="card" id="job-panel" hidden aria-label="Active job">
           <div class="job-head">
             <div>
@@ -177,15 +202,6 @@
           <pre class="job-log" id="job-log" tabindex="0"></pre>
         </section>
 
-        <section class="card" aria-labelledby="jobs-title">
-          <div class="card-head">
-            <h2 id="jobs-title" data-i18n="jobsTitle">Background jobs</h2>
-            <span id="jobs-badge" class="badge muted" hidden></span>
-          </div>
-          <div id="jobs-list" class="jobs-list">
-            <p class="empty" data-i18n="noJobs">No jobs yet in this session.</p>
-          </div>
-        </section>
       </div>
     </div>
   </main>

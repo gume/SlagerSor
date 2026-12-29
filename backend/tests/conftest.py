@@ -280,3 +280,33 @@ def mb_release(
 
 def mb_lookup(mbid: str, title: str, releases: list[dict]) -> dict:
     return {"id": mbid, "title": title, "releases": releases}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_job_manager(monkeypatch):
+    """Every test gets its own job queue.
+
+    The console's job manager lives in a module that is imported (and its
+    threads started) during test collection; tests that monkeypatch job
+    runners must not share workers or jobs with each other.
+    """
+    from slagersor.server.jobs import JobManager
+
+    import slagersor.server.main as main_module
+    import slagersor.server.jobs as jobs_module
+
+    # The previous test's queue must not keep running (its fake runners are
+    # gone): it holds no jobs at teardown, so this is a no-op there.
+    for _instance in {main_module.job_manager, jobs_module.job_manager}:
+        try:
+            _instance.shutdown(timeout=5)
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+    fresh = JobManager()
+
+    # Patch the name the console's own closures look up (function globals),
+    # not only the module attribute.
+    for _name, _value in (("job_manager", fresh),):
+        monkeypatch.setitem(main_module.__dict__, _name, _value)
+        monkeypatch.setitem(jobs_module.__dict__, _name, _value)
+    yield fresh
