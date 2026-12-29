@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import re
 from datetime import datetime
@@ -12,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
 
-from .. import databases, game, global_store
+from .. import database_spec, databases, game, global_store, link_sources
 from ..config import get_settings
 from ..db import session_scope
 from ..models import (
@@ -26,6 +28,7 @@ from ..models import (
     Genre,
     Song,
     SongClip,
+    YearEvidence,
     utcnow,
 )
 from ..collector import (
@@ -141,6 +144,7 @@ def _chart_dict(item: ChartEntry) -> dict[str, Any]:
         "source": item.chart_source,
         "chart_name": item.chart_name,
         "chart_year": item.chart_year,
+        "chart_date": getattr(item, "chart_date", None),
         "category": item.category,
         "rank": item.rank,
         "chart_rank": item.rank,
@@ -181,7 +185,9 @@ def _placement_from_entry(entry: ChartEntry) -> dict[str, Any]:
     )
     return {
         "source": entry.chart_source,
+        "chart_name": entry.chart_name,
         "year": entry.chart_year,
+        "chart_date": getattr(entry, "chart_date", None),
         "rank": entry.rank,
         "placement_label": entry.placement_label,
         "duration_order": duration_order,
@@ -312,11 +318,15 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
         "mb_recording_id": song.mb_recording_id,
         "mb_release_group_id": song.mb_release_group_id,
         "wikidata_qid": song.wikidata_qid,
+        "discogs_release_id": getattr(song, "discogs_release_id", None),
+        "discogs_url": getattr(song, "discogs_url", None),
         "deezer_id": track.external_id if track and track.provider == "deezer" else None,
         "album": track.album if track else None,
         "duration_ms": track.duration_ms if track else None,
         "preview_url": track.preview_url if track else None,
         "preview_ok": track.preview_ok if track else None,
+        "has_deezer_preview": bool(track and track.preview_url),
+        "has_local_preview": _has_clip(song),
         "has_preview": bool(track and track.preview_url) or _has_clip(song),
         # Playable audio for the console player: a Deezer preview URL, or the
         # server-side preview clip when there is no Deezer track at all.
@@ -325,6 +335,14 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
             if track and track.preview_url
             else (f"/api/clips/{song.id}" if _has_clip(song) else None)
         ),
+        # Which sources this song is linked to (Deezer / MusicBrainz / Discogs).
+        "links": {
+            "deezer": bool(track and track.provider == "deezer"),
+            "musicbrainz": bool(song.mb_recording_id)
+            or any(item.source == "musicbrainz" for item in song.evidence),
+            "discogs": bool(getattr(song, "discogs_release_id", None))
+            or any(item.source == "discogs" for item in song.evidence),
+        },
         "deezer_url": (
             f"https://www.deezer.com/track/{track.external_id}"
             if track and track.provider == "deezer"
@@ -343,6 +361,7 @@ def song_to_dict(song: Song, *, detail: bool = False) -> dict[str, Any]:
                 "source": entry.chart_source,
                 "chart_name": entry.chart_name,
                 "year": entry.chart_year,
+                "chart_date": getattr(entry, "chart_date", None),
                 "rank": entry.rank,
                 "placement_label": entry.placement_label,
                 "duration_order": entry.chart_source in DURATION_ORDER_SOURCES,
@@ -405,6 +424,53 @@ def _run_dict(run: DiscoveryRun) -> dict[str, Any]:
     }
 
 
+def _ready_clip_condition():
+    from sqlalchemy import exists
+
+    return exists(
+        select(SongClip.id).where(
+            SongClip.song_id == Song.id,
+            SongClip.provider == "youtube",
+            SongClip.status == "ready",
+            SongClip.path.is_not(None),
+        )
+    )
+
+
+def _preview_condition(kind: str):
+    """SQL condition for a preview state: deezer | local | has | none."""
+    deezer = Song.external_tracks.any(
+        ExternalTrack.is_preferred.is_(True)
+        & ExternalTrack.preview_url.is_not(None)
+        & (ExternalTrack.provider == "deezer")
+    )
+    local = _ready_clip_condition()
+    if kind == "deezer":
+        return deezer
+    if kind == "local":
+        return local
+    if kind == "has":
+        return or_(deezer, local)
+    return ~(deezer | local)
+
+
+def _link_condition(provider: str):
+    if provider == "deezer":
+        return Song.external_tracks.any(ExternalTrack.provider == "deezer")
+    if provider == "musicbrainz":
+        return Song.mb_recording_id.is_not(None) | Song.evidence.any(
+            YearEvidence.source == "musicbrainz"
+        )
+    # Discogs identifications (year cross-checks, missing-link repair) count as
+    # a link; "discogs:unavailable"/"no-match" evidence does not.
+    identified = (
+        (YearEvidence.source == "discogs")
+        & YearEvidence.external_id.is_not(None)
+        & YearEvidence.external_id.not_in(("unavailable", "no-match", ""))
+    )
+    return Song.discogs_release_id.is_not(None) | Song.evidence.any(identified)
+
+
 def _genres_payload(session) -> list[dict[str, Any]]:
     genres = list(session.scalars(select(Genre).order_by(Genre.id)).all())
     if genres:
@@ -454,12 +520,15 @@ class DiscoverRequest(BaseModel):
     limit: int = Field(default=25, ge=1, le=100)
     max_playlists: int = Field(default=1, ge=1, le=5)
     refresh: bool = False
+    # Target database: imports always land in the selected database.
+    database: str | None = None
 
 
 class PresetRequest(BaseModel):
     preset: str
     refresh: bool = False
     limit: int | None = Field(default=None, ge=1, le=100)
+    database: str | None = None
 
 
 class EnrichRequest(BaseModel):
@@ -512,6 +581,45 @@ class BulkRequest(BaseModel):
 
 class DatabaseSelectRequest(BaseModel):
     database: str = Field(min_length=1, max_length=500)
+
+
+class DatabaseCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    activate: bool = True
+    chart_name: str | None = Field(default=None, max_length=300)
+    chart_source: str | None = Field(default=None, max_length=64)
+    source_url: str | None = Field(default=None, max_length=1000)
+    chart_date: str | None = Field(default=None, max_length=32)
+    rank_type: Literal["ranked", "duration_order", "unranked"] | None = None
+
+
+class DatabaseRenameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=500)
+    new_name: str = Field(min_length=1, max_length=64)
+
+
+class DatabaseImportRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    # Raw bytes as base64 (a plain JSON request; no multipart dependency).
+    content_base64: str | None = Field(default=None, max_length=400_000_000)
+    content_text: str | None = Field(default=None, max_length=400_000_000)
+    overwrite: bool = False
+    activate: bool = False
+
+
+class ChartMetaRequest(BaseModel):
+    chart_name: str | None = Field(default=None, max_length=300)
+    chart_source: str | None = Field(default=None, max_length=64)
+    source_url: str | None = Field(default=None, max_length=1000)
+    chart_date: str | None = Field(default=None, max_length=32)
+    rank_type: Literal["ranked", "duration_order", "unranked"] | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class SourceLinkRequest(BaseModel):
+    database: str | None = None
+    limit: int | None = Field(default=None, ge=1, le=2000)
+    only_missing_year: bool = False
 
 
 class ChartImportRequest(BaseModel):
@@ -686,15 +794,26 @@ def create_app() -> FastAPI:
     def stats() -> dict[str, Any]:
         with session_scope() as session:
             counts = service.catalog_counts(session)
+            specs = [_preview_condition(value) for value in ("deezer", "local")]
             no_preview = session.scalar(
-                select(func.count(Song.id)).where(
-                    ~Song.external_tracks.any(
-                        ExternalTrack.is_preferred.is_(True)
-                        & ExternalTrack.preview_url.is_not(None)
-                    )
-                )
+                select(func.count(Song.id)).where(~specs[0], ~specs[1])
             )
             counts["missing_preview"] = int(no_preview or 0)
+            counts["deezer_preview"] = int(
+                session.scalar(select(func.count(Song.id)).where(specs[0])) or 0
+            )
+            counts["local_preview"] = int(
+                session.scalar(select(func.count(Song.id)).where(specs[1])) or 0
+            )
+            counts["linked"] = {
+                provider: int(
+                    session.scalar(
+                        select(func.count(Song.id)).where(_link_condition(provider))
+                    )
+                    or 0
+                )
+                for provider in link_sources.PROVIDERS
+            }
             counts["inactive"] = int(
                 session.scalar(select(func.count(Song.id)).where(Song.active.is_(False))) or 0
             )
@@ -712,10 +831,13 @@ def create_app() -> FastAPI:
         locked: str | None = None,
         preview: str | None = None,
         playable: str | None = None,
+        link: str | None = None,
+        missing_year: str | None = None,
         chart_source: str | None = None,
         chart_year: int | None = Query(default=None, ge=1850, le=2100),
         chart_rank: int | None = Query(default=None, ge=1, le=500),
-        chart_rank_max: int = Query(default=5, ge=1, le=500),
+        chart_rank_max: int | None = Query(default=None, ge=1, le=500),
+        chart_top: int | None = Query(default=None, ge=1, le=500),
         chart_category: Literal["local", "scraped"] | None = None,
         sort: str = "id_asc",
         page: int = Query(default=1, ge=1),
@@ -745,12 +867,15 @@ def create_app() -> FastAPI:
                 conditions.append(Song.active.is_(active in ("true", "1")))
             if locked in ("true", "false", "1", "0"):
                 conditions.append(Song.year_locked.is_(locked in ("true", "1")))
-            if preview in ("yes", "no"):
-                has_preview = Song.external_tracks.any(
-                    ExternalTrack.is_preferred.is_(True)
-                    & ExternalTrack.preview_url.is_not(None)
-                )
-                conditions.append(has_preview if preview == "yes" else ~has_preview)
+            if preview and preview != "any":
+                aliases = {"yes": "has", "all": "has", "deezer_preview": "deezer", "local_preview": "local"}
+                conditions.append(_preview_condition(aliases.get(preview, preview)))
+            if link in link_sources.PROVIDERS:
+                conditions.append(_link_condition(link))
+            if missing_year in ("true", "1", "yes"):
+                conditions.append(Song.year.is_(None))
+            elif missing_year in ("false", "0", "no"):
+                conditions.append(Song.year.is_not(None))
             if playable in ("yes", "no"):
                 is_playable = (
                     Song.active.is_(True)
@@ -763,12 +888,15 @@ def create_app() -> FastAPI:
                 conditions.append(
                     Song.chart_entries.any(ChartEntry.chart_year == chart_year)
                 )
-            if chart_rank is not None:
-                if chart_rank_max < chart_rank:
+            top = chart_top or chart_rank_max
+            if chart_rank is not None or top is not None:
+                low = chart_rank or 1
+                high = top if top is not None else 5
+                if high < low:
                     raise HTTPException(
                         status_code=400, detail="chart_rank_max must be >= chart_rank"
                     )
-                ranked = ChartEntry.rank.between(chart_rank, chart_rank_max)
+                ranked = ChartEntry.rank.is_not(None) & ChartEntry.rank.between(low, high)
                 if chart_source:
                     ranked = ranked & (ChartEntry.chart_source == chart_source)
                 conditions.append(Song.chart_entries.any(ranked))
@@ -917,15 +1045,32 @@ def create_app() -> FastAPI:
         params["genres"] = [str(item) for item in params.get("genres") or [] if item]
         return params
 
+    def _target_database(value: str | None) -> str:
+        """Validate the import target: it must be the selected database.
+
+        Jobs run on the active catalog, so a switch is never started inside a
+        worker (that would deadlock on the state lock). New databases are
+        created and selected by the console before the import is queued.
+        """
+        active = databases.active_database_name()
+        if value and value != active:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Selected database is {active}; select {value} first.",
+            )
+        return active
+
     @app.post("/api/discover")
     def start_discover(body: DiscoverRequest) -> dict[str, Any]:
         params = _validate_discover(body)
+        params.pop("database", None)
         return job_manager.enqueue("discover", params)
 
     @app.post("/api/presets/run")
     def run_preset(body: PresetRequest) -> dict[str, Any]:
         if body.preset not in load_presets():
             raise HTTPException(status_code=404, detail=f"Unknown preset: {body.preset}")
+        _target_database(body.database)
         params: dict[str, Any] = {"preset": body.preset, "refresh": body.refresh}
         if body.limit:
             params["limit"] = body.limit
@@ -1014,6 +1159,99 @@ def create_app() -> FastAPI:
         except Exception as exc:  # noqa: BLE001 - database file/migration errors
             raise HTTPException(status_code=500, detail=f"Switch failed: {exc}") from exc
         return databases.databases_payload()
+
+    def _require_idle() -> None:
+        if job_manager.active_count() > 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Wait for running background jobs to finish first.",
+            )
+
+    @app.post("/api/databases")
+    def create_database(body: DatabaseCreateRequest) -> dict[str, Any]:
+        _require_idle()
+        chart = {
+            key: value
+            for key, value in {
+                "chart_name": body.chart_name,
+                "chart_source": body.chart_source,
+                "source_url": body.source_url,
+                "chart_date": body.chart_date,
+                "rank_type": body.rank_type,
+            }.items()
+            if value
+        }
+        try:
+            databases.create_database(body.name, chart=chart or None, activate=body.activate)
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return databases.databases_payload()
+
+    @app.post("/api/databases/rename")
+    def rename_database(body: DatabaseRenameRequest) -> dict[str, Any]:
+        _require_idle()
+        try:
+            databases.rename_database(body.name, body.new_name)
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return databases.databases_payload()
+
+    @app.get("/api/databases/export")
+    def export_database(name: str | None = None) -> Response:
+        try:
+            filename, data = databases.export_database(name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return Response(
+            content=data,
+            media_type="application/vnd.sqlite3",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.post("/api/databases/import")
+    def import_database(body: DatabaseImportRequest) -> dict[str, Any]:
+        _require_idle()
+        if body.content_base64:
+            try:
+                data = base64.b64decode(body.content_base64, validate=False)
+            except (binascii.Error, ValueError) as exc:
+                raise HTTPException(status_code=400, detail="Invalid base64 payload") from exc
+        elif body.content_text:
+            data = body.content_text.encode("utf-8")
+        else:
+            raise HTTPException(status_code=400, detail="Send the SQLite file as content_base64")
+        try:
+            databases.import_database(
+                body.name, data, overwrite=body.overwrite, activate=body.activate
+            )
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return databases.databases_payload()
+
+    @app.get("/api/databases/chart")
+    def database_chart(name: str | None = None) -> dict[str, Any]:
+        return databases.read_chart_meta(name)
+
+    @app.put("/api/databases/chart")
+    def update_database_chart(body: ChartMetaRequest, name: str | None = None) -> dict[str, Any]:
+        try:
+            return databases.write_chart_meta(name, body.model_dump(exclude_unset=True))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/database-spec")
+    def database_spec_payload() -> dict[str, Any]:
+        return database_spec.SPECIFICATION
 
     # -- charts -------------------------------------------------------------
 
@@ -1161,13 +1399,13 @@ def create_app() -> FastAPI:
         return global_store.stats()
 
     @app.post("/api/global/sync")
-    def start_global_sync() -> dict[str, Any]:
+    def start_global_sync(_body: dict[str, Any] | None = None) -> dict[str, Any]:
         return job_manager.enqueue(
             "global_sync", {"database": global_store.current_database_label()}
         )
 
     @app.post("/api/global/check")
-    def global_check() -> dict[str, Any]:
+    def global_check(_body: dict[str, Any] | None = None) -> dict[str, Any]:
         with session_scope() as session:
             return global_store.check_database(
                 session,
@@ -1224,16 +1462,20 @@ def create_app() -> FastAPI:
         items = game.available_databases()
         with session_scope() as session:
             genres = _genres_payload(session)
-        # Labels for every chart source found in the catalogs.
+        # Labels for the one chart of every catalog database.
         labels = {}
         for item in items:
-            for source in item.get("overview", {}).get("sources", []):
-                meta = charts.SOURCE_META.get(source["source"], {})
-                labels[source["source"]] = {
-                    "label_en": meta.get("label_en", source["source"]),
-                    "label_hu": meta.get("label_hu", source["source"]),
-                    "ranked_only": source["source"] in game.NO_RANK_SOURCES,
-                }
+            chart = item.get("overview", {}).get("chart") or {}
+            source = chart.get("chart_source")
+            if not source:
+                continue
+            meta = charts.SOURCE_META.get(source, {})
+            label = chart.get("chart_name") or meta.get("label_en", source)
+            labels[source] = {
+                "label_en": label,
+                "label_hu": chart.get("chart_name") or meta.get("label_hu", source),
+                "ranked_only": source in game.NO_RANK_SOURCES,
+            }
         return {
             "databases": items,
             "scopes": [
@@ -1363,15 +1605,64 @@ def create_app() -> FastAPI:
 
     @app.post("/api/game/deezer-gaps/repair")
     def deezer_gap_repair(body: DeezerGapRequest) -> dict[str, Any]:
-        database = body.database or databases.databases_payload()["active"]["name"]
+        return _source_repair("deezer", body.database, body.limit, False)
+
+    # -- missing links per source (Deezer / MusicBrainz / Discogs) ----------
+
+    def _provider_or_404(provider: str) -> str:
+        if provider not in link_sources.PROVIDERS:
+            raise HTTPException(status_code=404, detail=f"Unknown link source: {provider}")
+        return provider
+
+    def _known_provider_database(database: str | None) -> str:
+        if not database:
+            return databases.active_database_name()
+        known = {
+            item["name"]: item for item in databases.list_databases(include_counts=False)
+        }
+        if database not in known:
+            raise HTTPException(status_code=404, detail=f"Unknown database: {database}")
+        return database
+
+    def _source_repair(
+        provider: str, database: str | None, limit: int | None, only_missing_year: bool
+    ) -> dict[str, Any]:
+        _provider_or_404(provider)
+        target = _known_provider_database(database)
+        if limit:
+            try:
+                return link_sources.repair(
+                    provider, database=target, limit=limit, only_missing_year=only_missing_year
+                )
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if target != databases.active_database_name():
+            # Workers only write the selected database.
+            raise HTTPException(
+                status_code=409,
+                detail=f"Selected database is {databases.active_database_name()}; select {target} first.",
+            )
+        # A full repair makes rate-limited provider calls: run it as a job.
+        params: dict[str, Any] = {
+            "database": target,
+            "provider": provider,
+            "only_missing_year": only_missing_year,
+        }
+        return job_manager.enqueue("source_check", params)
+
+    @app.get("/api/links/{provider}")
+    def link_check(provider: str, database: str | None = None) -> dict[str, Any]:
+        _provider_or_404(provider)
         try:
-            game.scan_deezer_gaps(database)  # raises 404 for unknown databases
+            return link_sources.check(provider, database)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        if body.limit:
-            return game.repair_deezer_gaps(database, limit=body.limit)
-        # A full repair takes minutes (rate-limited provider calls): run it as a job.
-        return job_manager.enqueue("deezer_gaps", {"database": database})
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/links/{provider}/repair")
+    def link_repair(provider: str, body: SourceLinkRequest) -> dict[str, Any]:
+        return _source_repair(provider, body.database, body.limit, body.only_missing_year)
 
     @app.get("/api/game/preview/{token}")
     def game_preview(token: str) -> dict[str, Any]:

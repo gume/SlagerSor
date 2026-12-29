@@ -297,9 +297,16 @@ def _read_catalog_uncached(name: str, path: Path) -> list[dict[str, Any]] | None
             "SELECT song_id, external_id, raw FROM external_tracks "
             "WHERE provider = 'deezer' AND is_preferred = 1"
         ).fetchall()
-        entry_rows = connection.execute(
-            "SELECT song_id, chart_source, chart_year, rank, raw FROM chart_entries"
-        ).fetchall()
+        try:
+            entry_rows = connection.execute(
+                "SELECT song_id, chart_source, chart_name, chart_year, chart_date, rank, raw "
+                "FROM chart_entries"
+            ).fetchall()
+        except sqlite3.Error:
+            entry_rows = connection.execute(
+                "SELECT song_id, chart_source, chart_name, chart_year, NULL AS chart_date, rank, raw "
+                "FROM chart_entries"
+            ).fetchall()
         try:
             clip_rows = connection.execute(
                 "SELECT song_id, path FROM song_clips WHERE provider = 'youtube' "
@@ -307,6 +314,21 @@ def _read_catalog_uncached(name: str, path: Path) -> list[dict[str, Any]] | None
             ).fetchall()
         except sqlite3.Error:
             clip_rows = []  # catalogs created before the clip migration
+        meta: dict[str, Any] = {}
+        try:
+            meta_row = connection.execute(
+                "SELECT chart_name, chart_source, chart_date, rank_type FROM database_meta "
+                "WHERE id = 1"
+            ).fetchone()
+        except sqlite3.Error:
+            meta_row = None  # catalogs created before the metadata migration
+        if meta_row is not None:
+            meta = {
+                "chart_name": meta_row["chart_name"],
+                "chart_source": meta_row["chart_source"],
+                "chart_date": meta_row["chart_date"],
+                "rank_type": meta_row["rank_type"],
+            }
     except sqlite3.Error:
         connection.close()
         return None
@@ -338,7 +360,9 @@ def _read_catalog_uncached(name: str, path: Path) -> list[dict[str, Any]] | None
         entries.setdefault(int(row["song_id"]), []).append(
             {
                 "source": row["chart_source"],
+                "chart_name": row["chart_name"],
                 "chart_year": int(row["chart_year"]),
+                "chart_date": row["chart_date"],
                 "rank": row["rank"],
                 "list_position": raw.get("list_position"),
             }
@@ -363,6 +387,7 @@ def _read_catalog_uncached(name: str, path: Path) -> list[dict[str, Any]] | None
                 "isrc": track["isrc"] if track else "",
                 "clip_path": clip_paths.get(song_id),
                 "charts": entries.get(song_id, []),
+                "chart": meta,
             }
         )
     connection.close()
@@ -415,13 +440,40 @@ def _global_deezer_lookup(songs: list[dict[str, Any]]) -> None:
             connection.close()
 
 
+def _database_chart(songs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The single chart this database is built on (one chart per database)."""
+    for song in songs:
+        meta = song.get("chart")
+        if meta and (meta.get("chart_name") or meta.get("chart_source")):
+            return dict(meta)
+    # Older catalogs have no metadata: infer from the entries.
+    for song in songs:
+        for entry in song.get("charts") or []:
+            return {
+                "chart_name": entry.get("chart_name") or entry.get("source"),
+                "chart_source": entry.get("source"),
+                "chart_date": None,
+                "rank_type": None,
+            }
+    return None
+
+
 def _source_breakdown(songs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     sources: dict[str, dict[str, Any]] = {}
     for song in songs:
         for entry in song.get("charts") or []:
+            key = str(entry["source"])
             item = sources.setdefault(
-                str(entry["source"]), {"source": str(entry["source"]), "entries": 0, "years": set()}
+                key,
+                {
+                    "source": key,
+                    "chart_name": entry.get("chart_name"),
+                    "entries": 0,
+                    "years": set(),
+                },
             )
+            if not item.get("chart_name") and entry.get("chart_name"):
+                item["chart_name"] = entry.get("chart_name")
             item["entries"] += 1
             item["years"].add(int(entry["chart_year"]))
     result = []
@@ -465,6 +517,7 @@ def _overview(songs: list[dict[str, Any]]) -> dict[str, Any]:
         "year_to": years[-1] if years else None,
         "playable_year_from": playable_years[0] if playable_years else None,
         "playable_year_to": playable_years[-1] if playable_years else None,
+        "chart": _database_chart(songs),
         "sources": _source_breakdown(songs),
         "_streams": streams,
     }
@@ -622,13 +675,15 @@ def _entry_matches(
     filters: list[dict[str, Any]],
     years_by_source: dict[str, list[int]],
     ranges_by_source: dict[str, dict[str, int]] | None = None,
+    db_chart: dict[str, Any] | None = None,
 ) -> bool:
     if entry["source"] in NO_RANK_SOURCES:
         return False
     if int(entry["chart_year"]) != year:
         return False
+    db_source = (db_chart or {}).get("chart_source")
     for filt in filters:
-        if filt.get("source") and entry["source"] != filt["source"]:
+        if filt.get("source") and entry["source"] != filt["source"] and entry["source"] != db_source:
             continue
         allowed_years = years_by_source.get(entry["source"]) or []
         if allowed_years and year not in allowed_years:
@@ -690,8 +745,11 @@ def _matches(
         return False
     years_by_source = config.get("chart_years") or {}
     ranges_by_source = config.get("chart_year_ranges") or {}
+    db_chart = song.get("chart") or None
     return any(
-        _entry_matches(entry, int(song["year"]), filters, years_by_source, ranges_by_source)
+        _entry_matches(
+            entry, int(song["year"]), filters, years_by_source, ranges_by_source, db_chart
+        )
         for entry in song["charts"]
     )
 
@@ -978,6 +1036,28 @@ def repair_deezer_gaps(
     unless ``limit`` forces a re-scan; a successful match is written into the
     catalog (preferred Deezer track) so the game can play it.
     """
+    from . import link_sources
+
+    if database == global_store.current_database_label():
+        before = sum(1 for song in _fresh_catalog(database) if not song.get("deezer_id"))
+        result = link_sources.repair(
+            "deezer",
+            database=database,
+            limit=limit,
+            progress=progress,
+            collector=collector,
+        )
+        after = scan_deezer_gaps(database)
+        return {
+            "database": database,
+            "missing": after["missing"],
+            "already_checked": after["already_checked"],
+            "attempted": result["attempted"],
+            "repaired": result["linked"],
+            "failed": result["failed"],
+            "remaining_before": before,
+            "message": result["message"],
+        }
     path = _catalog_path(database)
     if path is None or not path.exists():
         raise KeyError(f"Unknown database: {database}")
@@ -1108,20 +1188,47 @@ def repair_deezer_gaps(
 
 
 def scan_deezer_gaps(database: str) -> dict[str, Any]:
-    path = _catalog_path(database)
-    if path is None or not path.exists():
-        raise KeyError(f"Unknown database: {database}")
-    songs = _fresh_catalog(database)
-    missing = [song for song in songs if not song.get("deezer_id")]
-    already = sum(1 for song in missing if _was_checked_without_deezer(database, song["title"], song["artist"]))
+    from . import link_sources
+
+    report = link_sources.check("deezer", database)
+    if report["database"] != database:
+        # The link check works on the active catalog; other databases still get
+        # the lightweight catalog scan.
+        path = _catalog_path(database)
+        if path is None or not path.exists():
+            raise KeyError(f"Unknown database: {database}")
+        songs = _fresh_catalog(database)
+        missing = [song for song in songs if not song.get("deezer_id")]
+        already = sum(
+            1 for song in missing if _was_checked_without_deezer(database, song["title"], song["artist"])
+        )
+        return {
+            "database": database,
+            "provider": "deezer",
+            "songs": len(songs),
+            "missing": len(missing),
+            "already_checked": already,
+            "songs_list": [
+                {"id": song["id"], "title": song["title"], "artist": song["artist"], "year": song["year"]}
+                for song in missing[:200]
+            ],
+        }
     return {
         "database": database,
-        "songs": len(songs),
-        "missing": len(missing),
-        "already_checked": already,
+        "provider": "deezer",
+        "songs": report["total"],
+        "linked": report["linked"],
+        "missing": report["missing"],
+        "already_checked": report["already_checked"],
         "songs_list": [
-            {"id": song["id"], "title": song["title"], "artist": song["artist"], "year": song["year"]}
-            for song in missing[:200]
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "artist": row["artist"],
+                "year": row["year"],
+                "issues": row["issues"],
+            }
+            for row in report["missing_rows"][:200]
         ],
     }
 
@@ -1168,18 +1275,9 @@ def _fresh_catalog(name: str) -> list[dict[str, Any]]:
 
 
 def _was_checked_without_deezer(database: str, title: str, artist: str) -> bool:
-    key = global_store.song_key(title, artist)
-    with global_store._LOCK:
-        connection = global_store._connect()
-        try:
-            row = connection.execute(
-                "SELECT gs.enriched_at, gs.deezer_id FROM global_songs gs "
-                "WHERE gs.dedupe_key = ?",
-                (key,),
-            ).fetchone()
-        finally:
-            connection.close()
-    return bool(row and row["enriched_at"] and not row["deezer_id"])
+    from . import link_sources
+
+    return link_sources.was_checked_without_deezer(database, title, artist)
 
 
 def clip_audio_path(token: str) -> Path:

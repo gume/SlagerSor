@@ -74,6 +74,24 @@ def strip_leading_article(text: str | None) -> str:
     return re.sub(r"^the\s+", "", value, flags=re.I)
 
 
+# Commas, periods and similar separators often differ between chart rows and
+# provider databases ("Hello, World!" vs "Hello World"). Provider searches get
+# explicit fallback rounds with this punctuation removed.
+_SEARCH_PUNCT = re.compile(r"[,.;:!?/\\()\[\]{}\"“”„«»]+")
+
+
+def strip_punctuation_for_search(text: str | None) -> str:
+    value = strip_cosmetic_annotations(str(text or ""))
+    value = _APOSTROPHES_TO_PLAIN.sub("'", value)
+    value = _SEARCH_PUNCT.sub(" ", value)
+    return _MULTI_SPACE.sub(" ", value).strip(" -–—")
+
+
+def fold_accents_for_search(text: str | None) -> str:
+    """Accent-folded spelling variant used as a last search fallback."""
+    return _MULTI_SPACE.sub(" ", fold_accents(str(text or ""))).strip()
+
+
 def strip_cosmetic_annotations(title: str) -> str:
     cleaned = title
     for pattern in _COSMETIC:

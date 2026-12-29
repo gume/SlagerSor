@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     Float,
@@ -82,6 +83,8 @@ class Song(Base):
     mb_recording_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mb_release_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     wikidata_qid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    discogs_release_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    discogs_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
@@ -217,6 +220,7 @@ class ChartEntry(Base):
     chart_source: Mapped[str] = mapped_column(String(48), index=True)
     chart_name: Mapped[str] = mapped_column(String(300))
     chart_year: Mapped[int] = mapped_column(Integer, index=True)
+    chart_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
     category: Mapped[str | None] = mapped_column(String(160), nullable=True)
     rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     placement_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -264,6 +268,28 @@ class SongClip(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     song: Mapped["Song"] = relationship(back_populates="clips")
+
+
+class DatabaseMeta(Base):
+    """Per-database metadata. A catalog belongs to one chart (or none).
+
+    Universal charts: the database names its chart once, while individual
+    chart entries carry their own year/date/rank and can span several years.
+    """
+
+    __tablename__ = "database_meta"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chart_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    chart_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chart_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    rank_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_database_meta_single_row"),)
 
 
 class AdminAudit(Base):

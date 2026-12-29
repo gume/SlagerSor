@@ -18,6 +18,10 @@
       deezerGapQueued: 'Deezer gap repair queued',
       deezerGapFailed: 'Gap repair failed: {error}',
       jobDeezerGaps: 'Deezer gap repair',
+      jobGlobalSync: 'Global song database sync',
+      dbRename: 'Rename',
+      anyRankType: 'Not set',
+      statLocalPreview: 'Local clip',
       databaseSwitched: 'Switched database: {name}',
       databaseSwitchFailed: 'Could not switch database: {error}',
       refresh: 'Refresh',
@@ -84,7 +88,7 @@
       chartYearsLabel: 'Chart years: {years}',
       chartFilterHint: 'e.g. Billboard from 1975, top 5',
       anyPreview: 'Any preview state',
-      withPreview: 'Has preview',
+      withPreview: 'Has preview (Deezer or local)',
       noPreview: 'No preview',
       playable: 'Playable',
       anyPlayable: 'Playable or not',
@@ -161,23 +165,100 @@
       jobPreset: 'Preset discovery',
       jobEnrich: 'Year enrichment',
       jobCheckAudio: 'Preview check',
-      jobChartsImport: 'Chart scrape & import',
-      chartTitle: 'Year-end charts',
-      chartHint:
-        'Import Rádiós Top 100 year-end charts (2004+) and Táncdalfesztivál finalists, with missing years reported.',
-      chartSrcRadio: 'Rádiós Top 100 (slagerlistak.hu)',
-      chartSrcTancdal: 'Táncdalfesztivál finalists (Wikipedia)',
-      chartFromYear: 'From year',
-      chartToYear: 'To year',
-      chartGenre: 'Default genre',
-      chartRetryMissing: 'Retry Deezer matching for entries still missing a track',
-      chartImportBtn: 'Scrape & import charts',
-      chartImportStarted: 'Chart scrape & import queued',
-      chartPickSource: 'Choose at least one chart source.',
-      chartYearInvalid: 'Enter a valid year range between 1965 and 2026.',
-      chartSummaryEmpty: 'No chart entries in this database yet.',
-      chartSourceSummary: '{name}: {entries} entries · present {present} · missing {missing}',
+      dbManage: 'Databases',
+      dbManageHint:
+        'Every .db file in the data/databases folder is listed automatically. Charts are converted outside the admin page; here you only create, rename, export or import the SQLite files.',
+      dbCreateTitle: 'New database',
+      dbName: 'Database name',
+      dbChartName: 'Chart name (optional)',
+      dbChartDate: 'Chart date',
+      dbCreateHint:
+        'One chart per database (or none). The new database becomes selected and imports go straight into it.',
+      dbCreate: 'Create & select',
+      dbIoTitle: 'Selected database',
+      dbExport: 'Export .db',
+      dbImport: 'Import .db…',
+      dbImportOverwrite: 'Overwrite an existing database with the same name',
+      dbImportActivate: 'Select the imported database',
+      dbListTitle: 'All databases',
+      dbCreated: 'Database created: {name}',
+      dbCreateFailed: 'Could not create the database: {error}',
+      dbRenamed: 'Database renamed: {name}',
+      dbRenameFailed: 'Could not rename the database: {error}',
+      dbExportStarted: 'Exporting {name}…',
+      dbExportFailed: 'Export failed: {error}',
+      dbImportStarted: 'Importing {file}…',
+      dbImported: 'Database imported: {name}',
+      dbImportFailed: 'Import failed: {error}',
+      dbImportPick: 'Choose an .db file to import.',
+      dbNameRequired: 'Enter a database name.',
+      dbRenamePrompt: 'New name for database {name}:',
+      dbOpen: 'Select',
+      dbActive: 'active',
+      dbSongs: '{n} songs',
+      dbEntries: '{n} chart entries',
+      dbForeign: 'outside data/databases',
+      dbBuiltin: 'built-in',
+      dbFactsName: 'Name',
+      dbFactsPath: 'File',
+      dbFactsSongs: 'Songs',
+      dbFactsEntries: 'Chart entries',
+      dbFactsChart: 'Chart',
+      dbFactsNone: 'no chart',
+      collectTarget: 'Imports into:',
+      chartMetaTitle: 'Database chart',
+      chartMetaHint:
+        'One chart belongs to this database (or none). Chart entries carry their own date and rank; the song year is separate. Chart files are produced outside the admin page.',
+      chartMetaSource: 'Chart key',
+      chartMetaRankType: 'Ranking type',
+      chartMetaSourceUrl: 'Chart source URL',
+      chartMetaClear: 'No chart',
+      chartMetaSaved: 'Database chart saved',
+      chartMetaCleared: 'Chart metadata cleared',
+      chartMetaFailed: 'Could not save the chart metadata: {error}',
+      chartMetaEmpty: 'No chart metadata yet for this database.',
       chartNone: 'none',
+      chartMetaSummary: 'Chart: {name} · {entries} entries · years {years}',
+      chartMetaYears: '{n} chart years',
+      rankTypeRanked: 'Ranked (1 = best)',
+      rankTypeDuration: 'Ordered by weeks on chart',
+      rankTypeUnranked: 'Unranked list',
+      specTitle: 'Song database format specification',
+      specFailed: 'Could not load the specification: {error}',
+      deezerLinksTitle: 'Missing Deezer links',
+      deezerLinksHint:
+        'Deezer = playback. Searches try fallback spellings (punctuation removed, accents folded, loose title+artist). Songs with only a local audio clip are listed separately.',
+      mbLinksTitle: 'Missing MusicBrainz links',
+      mbLinksHint:
+        'MusicBrainz is the primary year source. Missing recording links are searched with fallback spellings; finding a recording also stores its release year as evidence.',
+      discogsLinksTitle: 'Missing Discogs links',
+      discogsLinksHint:
+        'Discogs releases identify the song and cross-check the year; they never set a year alone. Needs DISCOGS_PAT in .env.',
+      linkRescan: 'Rescan',
+      linkRepair: 'Repair now',
+      linkRepairAll: 'Repair all in background',
+      repairLimit: 'Max songs',
+      onlyMissingYear: 'Only songs without a year',
+      linkSummary:
+        '{linked} / {total} linked · {missing} missing · {clipOnly} local clip only · {noYear} without year',
+      linkNotConfigured: 'Not configured — set DISCOGS_PAT in .env.',
+      linkRepairStarted: '{provider}: repairing up to {n} songs…',
+      linkRepairQueued: '{provider}: full repair queued',
+      linkRepairDone: '{provider}: {linked} linked, {failed} still missing',
+      linkRepairFailed: '{provider} repair failed: {error}',
+      linkSample: 'Missing (first {n}): {list}',
+      jobSourceCheck: 'Missing-link repair',
+      thLinks: 'Links',
+      linkFilter: 'Link',
+      anyLink: 'Any link state',
+      linkFilterDeezer: 'Linked to Deezer',
+      linkFilterMusicBrainz: 'Linked to MusicBrainz',
+      linkFilterDiscogs: 'Linked to Discogs',
+      linkMissing: 'no {provider}',
+      deezerPreview: 'Deezer preview',
+      localPreview: 'Local preview (audio clip)',
+      save: 'Save',
+      chartTop3: 'Top 3',
       chartsSection: 'Chart entries',
       clipSection: 'Recorded audio clip (YouTube source)',
       clipCandidate: 'clip?',
@@ -232,19 +313,6 @@
       chartsEmpty: 'No chart placements recorded.',
       chartWeeksShort: '{n} weeks',
       chartPeakShort: 'peak #{n}',
-      localTitle: 'Local chart lists',
-      localHint:
-        'Import the repository JSON/TXT lists (Billboard, DE, UK, Hungarian) with ranks, duplicate merging and optional enrichment.',
-      localFiles: 'Files to import',
-      localNoFiles: 'No local list files found.',
-      localMissing: 'missing',
-      localScopeDefault: 'Default per list',
-      localEnrich: 'Enrich imported songs (reuses the global song database cache)',
-      localImportBtn: 'Import local lists',
-      localImportStarted: 'Local list import queued',
-      localPickFile: 'Choose at least one existing local list file.',
-      jobLocalImport: 'Local list import',
-      jobGlobalSync: 'Global song sync',
       globalTitle: 'Global song database',
       globalHint:
         'Shared deduplicated cache so each song is checked and enriched once across catalogs.',
@@ -253,6 +321,7 @@
       globalSyncStarted: 'Global song database sync queued',
       globalNoStats: 'No global song data yet.',
       globalStats: '{songs} songs · {enriched} enriched · {deezer} with Deezer',
+      globalClips: '{clips} with a local audio clip · {charts} with chart placements',
       globalSources: 'Registered databases',
       globalCheckResult:
         '{songs} local songs · {matched} in global DB · {dupes} duplicate groups · {missing} missing from global DB',
@@ -397,6 +466,10 @@
       deezerGapQueued: 'Deezer-hiány javítás sorba állítva',
       deezerGapFailed: 'A hiányjavítás nem sikerült: {error}',
       jobDeezerGaps: 'Deezer-hiány javítás',
+      jobGlobalSync: 'Globális dal szinkron',
+      dbRename: 'Átnevezés',
+      anyRankType: 'Nincs megadva',
+      statLocalPreview: 'Helyi klip',
       databaseSwitched: 'Adatbázis váltva: {name}',
       databaseSwitchFailed: 'Nem sikerült váltani az adatbázist: {error}',
       refresh: 'Frissítés',
@@ -463,7 +536,7 @@
       chartYearsLabel: 'Listás évek: {years}',
       chartFilterHint: 'pl. Billboard 1975-ből, top 5',
       anyPreview: 'Bármilyen előzetes állapot',
-      withPreview: 'Van előzetes',
+      withPreview: 'Van előzetes (Deezer vagy helyi)',
       noPreview: 'Nincs előzetes',
       playable: 'Játszható',
       anyPlayable: 'Játszható vagy nem',
@@ -540,23 +613,100 @@
       jobPreset: 'Sablon gyűjtés',
       jobEnrich: 'Év ellenőrzés',
       jobCheckAudio: 'Előzetes ellenőrzés',
-      jobChartsImport: 'Slágerlista gyűjtés és import',
-      chartTitle: 'Év végi slágerlisták',
-      chartHint:
-        'Rádiós Top 100 év végi listák (2004+) és Táncdalfesztivál döntősök importálása; a hiányzó évek jelzésével.',
-      chartSrcRadio: 'Rádiós Top 100 (slagerlistak.hu)',
-      chartSrcTancdal: 'Táncdalfesztivál döntősök (Wikipédia)',
-      chartFromYear: 'Ettől az évtől',
-      chartToYear: 'Eddig az évig',
-      chartGenre: 'Alapműfaj',
-      chartRetryMissing: 'Deezer-párosítás újrapróbálása a még zeneszám nélküli bejegyzéseknél',
-      chartImportBtn: 'Listák gyűjtése és importálása',
-      chartImportStarted: 'Slágerlista gyűjtés és import sorba állítva',
-      chartPickSource: 'Válassz legalább egy slágerlista-forrást.',
-      chartYearInvalid: 'Adj meg érvényes évintervallumot 1965 és 2026 között.',
-      chartSummaryEmpty: 'Ebben az adatbázisban még nincsenek slágerlista-bejegyzések.',
-      chartSourceSummary: '{name}: {entries} bejegyzés · elérhető {present} · hiányzó {missing}',
+      dbManage: 'Adatbázisok',
+      dbManageHint:
+        'A data/databases mappában lévő minden .db fájl automatikusan megjelenik. A slágerlisták átalakítása az admin oldalon kívül történik; itt csak létrehozhatod, átnevezheted, exportálhatod vagy importálhatod az SQLite fájlokat.',
+      dbCreateTitle: 'Új adatbázis',
+      dbName: 'Adatbázis neve',
+      dbChartName: 'Slágerlista neve (opcionális)',
+      dbChartDate: 'Slágerlista dátuma',
+      dbCreateHint:
+        'Adatbázisonként egy slágerlista (vagy egy sem). Az új adatbázis lesz kiválasztva, és az importok közvetlenül ebbe kerülnek.',
+      dbCreate: 'Létrehozás és kiválasztás',
+      dbIoTitle: 'Kiválasztott adatbázis',
+      dbExport: '.db exportálása',
+      dbImport: '.db importálása…',
+      dbImportOverwrite: 'Meglévő, azonos nevű adatbázis felülírása',
+      dbImportActivate: 'Az importált adatbázis kiválasztása',
+      dbListTitle: 'Összes adatbázis',
+      dbCreated: 'Adatbázis létrehozva: {name}',
+      dbCreateFailed: 'Nem sikerült létrehozni az adatbázist: {error}',
+      dbRenamed: 'Adatbázis átnevezve: {name}',
+      dbRenameFailed: 'Nem sikerült átnevezni az adatbázist: {error}',
+      dbExportStarted: '{name} exportálása…',
+      dbExportFailed: 'Az export nem sikerült: {error}',
+      dbImportStarted: '{file} importálása…',
+      dbImported: 'Adatbázis importálva: {name}',
+      dbImportFailed: 'Az import nem sikerült: {error}',
+      dbImportPick: 'Válassz importálandó .db fájlt.',
+      dbNameRequired: 'Adj meg adatbázis-nevet.',
+      dbRenamePrompt: 'Az adatbázis új neve: {name}',
+      dbOpen: 'Kiválasztás',
+      dbActive: 'aktív',
+      dbSongs: '{n} dal',
+      dbEntries: '{n} lista-bejegyzés',
+      dbForeign: 'a data/databases mappán kívül',
+      dbBuiltin: 'beépített',
+      dbFactsName: 'Név',
+      dbFactsPath: 'Fájl',
+      dbFactsSongs: 'Dalok',
+      dbFactsEntries: 'Lista-bejegyzések',
+      dbFactsChart: 'Slágerlista',
+      dbFactsNone: 'nincs lista',
+      collectTarget: 'Import helye:',
+      chartMetaTitle: 'Adatbázis slágerlistája',
+      chartMetaHint:
+        'Ehhez az adatbázishoz egy slágerlista tartozik (vagy egy sem). A lista-bejegyzések saját dátummal és helyezéssel rendelkeznek; a dal éve ettől független. A listafájlokat az admin oldalon kívül készítik.',
+      chartMetaSource: 'Lista kulcsa',
+      chartMetaRankType: 'Rangsorolás típusa',
+      chartMetaSourceUrl: 'Lista forrás URL',
+      chartMetaClear: 'Nincs lista',
+      chartMetaSaved: 'Adatbázis slágerlista mentve',
+      chartMetaCleared: 'A slágerlista metaadatai törölve',
+      chartMetaFailed: 'Nem sikerült menteni a slágerlista metaadatait: {error}',
+      chartMetaEmpty: 'Ehhez az adatbázishoz még nincs slágerlista-metaadat.',
       chartNone: 'nincs',
+      chartMetaSummary: 'Lista: {name} · {entries} bejegyzés · évek: {years}',
+      chartMetaYears: '{n} lista év',
+      rankTypeRanked: 'Rangsorolt (1 = legjobb)',
+      rankTypeDuration: 'Listás hetek szerint rendezve',
+      rankTypeUnranked: 'Rangsorolatlan lista',
+      specTitle: 'Dalos adatbázis-formátum specifikáció',
+      specFailed: 'Nem sikerült betölteni a specifikációt: {error}',
+      deezerLinksTitle: 'Hiányzó Deezer-linkek',
+      deezerLinksHint:
+        'Deezer = lejátszás. A keresés tartalék írásmódokat is próbál (írásjelek nélkül, ékezetek nélkül, laza cím+előadó). A csak helyi hangklippel rendelkező dalok külön látszanak.',
+      mbLinksTitle: 'Hiányzó MusicBrainz-linkek',
+      mbLinksHint:
+        'A MusicBrainz az elsődleges évforrás. A hiányzó felvétel-linkeket tartalék írásmódokkal keresi; találat esetén a kiadás évét is bizonyítékként menti.',
+      discogsLinksTitle: 'Hiányzó Discogs-linkek',
+      discogsLinksHint:
+        'A Discogs kiadások azonosítják a dalt és egyeztetik az évet; önmagukban soha nem állítanak be évet. DISCOGS_PAT szükséges a .env-ben.',
+      linkRescan: 'Újraellenőrzés',
+      linkRepair: 'Javítás most',
+      linkRepairAll: 'Összes javítása háttérben',
+      repairLimit: 'Max. dal',
+      onlyMissingYear: 'Csak év nélküli dalok',
+      linkSummary:
+        '{linked} / {total} kapcsolva · {missing} hiányzik · {clipOnly} csak helyi klip · {noYear} év nélkül',
+      linkNotConfigured: 'Nincs beállítva — add meg a DISCOGS_PAT-ot a .env-ben.',
+      linkRepairStarted: '{provider}: legfeljebb {n} dal javítása…',
+      linkRepairQueued: '{provider}: teljes javítás sorba állítva',
+      linkRepairDone: '{provider}: {linked} kapcsolva, {failed} még hiányzik',
+      linkRepairFailed: '{provider} javítás sikertelen: {error}',
+      linkSample: 'Hiányzó (első {n}): {list}',
+      jobSourceCheck: 'Hiányzó linkek javítása',
+      thLinks: 'Linkek',
+      linkFilter: 'Link',
+      anyLink: 'Bármilyen linkállapot',
+      linkFilterDeezer: 'Deezerhez kapcsolva',
+      linkFilterMusicBrainz: 'MusicBrainzhez kapcsolva',
+      linkFilterDiscogs: 'Discogshoz kapcsolva',
+      linkMissing: 'nincs {provider}',
+      deezerPreview: 'Deezer előzetes',
+      localPreview: 'Helyi előzetes (hangklip)',
+      save: 'Mentés',
+      chartTop3: 'Top 3',
       chartsSection: 'Slágerlista-bejegyzések',
       clipSection: 'Rögzített hangklip (YouTube-forrás)',
       clipCandidate: 'klip?',
@@ -611,19 +761,6 @@
       chartsEmpty: 'Nincs rögzített slágerlista-helyezés.',
       chartWeeksShort: '{n} hét',
       chartPeakShort: 'csúcs #{n}',
-      localTitle: 'Helyi slágerlisták',
-      localHint:
-        'A repóban lévő JSON/TXT listák (Billboard, DE, UK, magyar) importálása helyezésekkel, ismétlődések egyesítésével és opcionális ellenőrzéssel.',
-      localFiles: 'Importálandó fájlok',
-      localNoFiles: 'Nem található helyi listafájl.',
-      localMissing: 'hiányzik',
-      localScopeDefault: 'Lista szerinti alapértelmezés',
-      localEnrich: 'Importált dalok ellenőrzése (a globális daladatbázis gyorsítótárának újrahasználatával)',
-      localImportBtn: 'Helyi listák importálása',
-      localImportStarted: 'Helyi lista import sorba állítva',
-      localPickFile: 'Válassz legalább egy létező helyi listafájlt.',
-      jobLocalImport: 'Helyi lista import',
-      jobGlobalSync: 'Globális dal szinkron',
       globalTitle: 'Globális daladatbázis',
       globalHint:
         'Megosztott, ismétlődésektől mentes gyorsítótár, hogy minden dalt csak egyszer ellenőrizzünk katalógusok között.',
@@ -632,6 +769,7 @@
       globalSyncStarted: 'Globális daladatbázis szinkron sorba állítva',
       globalNoStats: 'Még nincs globális daladat.',
       globalStats: '{songs} dal · {enriched} ellenőrzött · {deezer} Deezer-párosítással',
+      globalClips: '{clips} helyi hangklippel · {charts} slágerlista-helyezéssel',
       globalSources: 'Regisztrált adatbázisok',
       globalCheckResult:
         '{songs} helyi dal · {matched} a globális adatbázisban · {dupes} ismétlődő csoport · {missing} hiányzik a globális adatbázisból',
@@ -798,10 +936,9 @@
     meta: null,
     stats: null,
     databases: null,
-    chartsOverview: null,
-    localFiles: [],
-    localFilesChecked: new Set(),
-    localFilesTouched: false,
+    chartMeta: null,
+    spec: null,
+    linkChecks: {},
     globalStats: null,
     globalCheck: null,
     statFilters: [],
@@ -817,10 +954,8 @@
       scope: '',
       genre: '',
       preview: '',
-      playable: '',
-      active: '',
       locked: '',
-      chart_category: 'all',
+      link: '',
       chart_year: '',
       chart_top: '',
       sort: 'id_asc',
@@ -946,9 +1081,12 @@
   }
 
   function chartSourceLabel(source) {
-    const item = (state.chartsOverview?.sources || []).find((entry) => entry.source === source);
-    if (!item) return source || '';
-    return state.lang === 'hu' ? item.label_hu : item.label_en;
+    if (!source) return '';
+    const meta = state.chartMeta;
+    if (meta && meta.chart_source === source && meta.chart_name) return meta.chart_name;
+    const item = (state.meta?.source_labels || {})[source];
+    if (item) return state.lang === 'hu' ? item.label_hu || item.label_en : item.label_en;
+    return source;
   }
 
   function genreLabel(slug) {
@@ -963,77 +1101,30 @@
     return state.lang === 'hu' ? scope.label_hu : scope.label_en;
   }
 
-  function chartKind(source) {
-    const item = (state.chartsOverview?.sources || []).find((entry) => entry.source === source);
-    return item?.kind || 'local';
-  }
-
   function chartYearTotals() {
-    const totals = {};
-    for (const item of state.chartsOverview?.sources || []) {
-      for (const [year, count] of Object.entries(item.year_counts || {})) {
-        totals[year] = (totals[year] || 0) + Number(count || 0);
-      }
-    }
-    return totals;
-  }
-
-  const CHART_TOP_VALUES = [5, 10, 20, 50];
-
-  function chartTopOptions() {
-    return [
-      { value: '', label: t('chartAnyRank') },
-      ...CHART_TOP_VALUES.map((value) => ({ value: String(value), label: t(`chartTop${value}`) })),
-    ];
-  }
-
-  function chartSourceOptions() {
-    const items = [...(state.chartsOverview?.sources || [])];
-    items.sort((a, b) => {
-      const kindA = a.kind === 'scraped' ? 0 : 1;
-      const kindB = b.kind === 'scraped' ? 0 : 1;
-      if (kindA !== kindB) return kindA - kindB;
-      return String(a.label_en).localeCompare(String(b.label_en));
-    });
-    const options = [
-      { value: '', label: t('chartAnySource') },
-      { value: 'scraped', label: t('chartGroupScraped') },
-      { value: 'local', label: t('chartGroupLocal') },
-    ];
-    let currentKind = null;
-    for (const item of items) {
-      if (item.kind !== currentKind) {
-        currentKind = item.kind;
-      }
-      options.push({
-        value: item.source,
-        label: `${item.kind === 'scraped' ? '·  ' : '·  '}${
-          state.lang === 'hu' ? item.label_hu : item.label_en
-        } (${item.entry_count || 0})`,
-      });
-    }
-    return options;
+    const years = (state.chartMeta?.years || []).map((year) => Number(year));
+    return years.reduce((acc, year) => {
+      acc[year] = true;
+      return acc;
+    }, {});
   }
 
   function chartPlacementBadges(song) {
     const yearPlacements = song.chart_placements || [];
-    const category = $('#f-chart-source')?.value || '';
     // The list API only attaches ``chart_placements`` when a chart-year filter
     // is active. Fall back to the compact ``charts`` summaries so the Chart
-    // column (including the chart year) is always shown for the song.
+    // column (including the chart date/year) is always shown for the song.
     const compact = (song.charts || []).map((entry) => ({
       source: entry.source,
       year: entry.year,
+      chart_date: entry.chart_date,
       rank: entry.rank,
       placement_label: entry.placement_label,
       duration_order: Boolean(entry.duration_order),
       list_position: entry.list_position,
       rank_note: entry.rank_note,
     }));
-    let placements = yearPlacements.length ? yearPlacements : compact;
-    if (!yearPlacements.length && (category === 'local' || category === 'scraped')) {
-      placements = placements.filter((entry) => chartKind(entry.source) === category);
-    }
+    const placements = yearPlacements.length ? yearPlacements : compact;
     if (!placements.length) return '<span class="hint">—</span>';
     const view = placements.slice(0, 3);
     const rest = placements.length - view.length;
@@ -1042,15 +1133,16 @@
         const label = chartSourceLabel(placement.source);
         const short = label.split(/[(/(]/)[0].trim();
         const year = placement.year ?? '';
+        const date = placement.chart_date ? ` · ${placement.chart_date}` : '';
         if (placement.duration_order && placement.rank === null) {
           return `<span class="chart-badge duration" title="${esc(
-            `${label} ${year}: ${placement.rank_note || t('chartNoRank')}`
+            `${label} ${year}${date}: ${placement.rank_note || t('chartNoRank')}`
           )}">${esc(year)} · ${esc(short)} · ${esc(
             t('chartDuration', { n: placement.list_position ?? '–' })
           )}</span>`;
         }
         return `<span class="chart-badge ranked" title="${esc(
-          `${label} ${year}`
+          `${label} ${year}${date}`
         )}">${esc(year)} · ${esc(short)} ${esc(
           t('chartBest', { rank: placement.rank ?? '–' })
         )}</span>`;
@@ -1108,19 +1200,35 @@
   }
 
   function previewInfo(song) {
-    if (song && song.clip && song.clip.status === 'ready' && !song.preview_url) {
-      return { cls: 'ok', label: t('clipSource'), title: song.clip.video_title || t('clipAudition') };
+    if (!song) return { cls: '', label: t('previewMissing'), title: t('noPreview') };
+    if (song.has_deezer_preview) {
+      if (song.preview_ok === false) {
+        return { cls: 'bad', label: t('previewBad'), title: t('previewBad') };
+      }
+      if (song.preview_ok === true) {
+        return { cls: 'ok', label: t('previewOk'), title: t('previewOk') };
+      }
+      return { cls: '', label: t('previewUnchecked'), title: t('previewUnchecked') };
     }
-    if (!song.has_preview && !song.preview_url && !song.stream_url) {
-      return { cls: '', label: t('previewMissing'), title: t('noPreview') };
+    if (song.has_local_preview) {
+      const title =
+        (song.clip && (song.clip.video_title || song.clip.video_id)) || t('clipAudition');
+      return { cls: 'ok', label: t('clipSource'), title };
     }
-    if (song.preview_ok === false) {
-      return { cls: 'bad', label: t('previewBad'), title: t('previewBad') };
-    }
-    if (song.preview_ok === true) {
-      return { cls: 'ok', label: t('previewOk'), title: t('previewOk') };
-    }
-    return { cls: '', label: t('previewUnchecked'), title: t('previewUnchecked') };
+    return { cls: '', label: t('previewMissing'), title: t('noPreview') };
+  }
+
+  function linkBadges(song) {
+    const links = song.links || {};
+    return ['deezer', 'musicbrainz', 'discogs']
+      .map((provider) => {
+        const short = { deezer: 'D', musicbrainz: 'M', discogs: 'G' }[provider];
+        const ok = Boolean(links[provider]);
+        return `<span class="link-badge ${ok ? 'ok' : 'missing'}" title="${esc(
+          ok ? provider : t('linkMissing', { provider })
+        )}">${short}</span>`;
+      })
+      .join('');
   }
 
   function audioSource(song) {
@@ -1299,21 +1407,16 @@
         .join('');
     }
 
-    const chartScope = $('#chart-scope');
-    fillSelect(chartScope, scopeOptions(), chartScope.value || 'hu');
-    const chartGenre = $('#chart-genre');
-    fillSelect(chartGenre, genreOptions(), chartGenre.value || 'pop');
-
-    const localScope = $('#local-scope');
     fillSelect(
-      localScope,
-      [{ value: '', label: t('localScopeDefault') }, ...scopeOptions()],
-      localScope ? localScope.value : ''
+      $('#chart-meta-rank-type'),
+      [
+        { value: '', label: t('anyRankType') },
+        { value: 'ranked', label: t('rankTypeRanked') },
+        { value: 'duration_order', label: t('rankTypeDuration') },
+        { value: 'unranked', label: t('rankTypeUnranked') },
+      ],
+      state.chartMeta?.rank_type || ''
     );
-    const localGenre = $('#local-genre');
-    fillSelect(localGenre, genreOptions(), localGenre ? localGenre.value || 'pop' : 'pop');
-
-    fillSelect($('#f-chart-source'), chartSourceOptions(), state.filters.chart_category);
     fillSelect($('#f-chart-top'), chartTopOptions(), state.filters.chart_top);
     const chartYear = $('#f-chart-year');
     if (chartYear) {
@@ -1360,9 +1463,15 @@
 
   function renderDatabaseSelect() {
     const select = $('#db-select');
+    const active = state.databases?.active || null;
+    if (active) {
+      const label = active.chart_name || '';
+      const target = $('#collect-target');
+      if (target) target.textContent = active.name + (label ? ` · ${label}` : '');
+    }
+    renderDatabaseManagement();
     if (!select || !state.databases) return;
-    const items = [...(state.databases.items || [])];
-    const active = state.databases.active;
+    const items = databaseItems();
     if (active && !items.some((item) => item.url === active.url)) items.unshift(active);
     select.innerHTML = items
       .map((item) => {
@@ -1374,9 +1483,69 @@
     if (active) select.value = active.name;
   }
 
+  function renderDatabaseManagement() {
+    const facts = $('#db-facts');
+    const list = $('#db-manage-list');
+    const active = state.databases?.active || null;
+    if (facts && active) {
+      const f = state.chartMeta || {};
+      facts.innerHTML = [
+        [t('dbFactsName'), active.name],
+        [t('dbFactsPath'), active.path || '—'],
+        [t('dbFactsSongs'), active.song_count ?? '—'],
+        [t('dbFactsEntries'), active.chart_entry_count ?? '—'],
+        [
+          t('dbFactsChart'),
+          f.chart_name ? `${f.chart_name}${f.chart_date ? ` · ${f.chart_date}` : ''}` : t('dbFactsNone'),
+        ],
+      ]
+        .map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`)
+        .join('');
+    }
+    if (!list) return;
+    const items = databaseItems();
+    list.innerHTML = items
+      .map((item) => {
+        const tags = [];
+        if (item.active) tags.push(`<span class="badge ok">${esc(t('dbActive'))}</span>`);
+        if (item.builtin) tags.push(`<span class="badge muted">${esc(t('dbBuiltin'))}</span>`);
+        if (item.chart_name) tags.push(`<span class="badge muted">${esc(item.chart_name)}</span>`);
+        else if (item.chart_entry_count) tags.push(`<span class="badge warn">${esc(t('dbFactsNone'))}</span>`);
+        if (item.path && !item.path.includes('/databases/')) {
+          tags.push(`<span class="badge warn">${esc(t('dbForeign'))}</span>`);
+        }
+        const counts = [
+          item.song_count === null || item.song_count === undefined ? '' : t('dbSongs', { n: item.song_count }),
+          item.chart_entry_count ? t('dbEntries', { n: item.chart_entry_count }) : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        return `<div class="db-manage-row${item.active ? ' active' : ''}">
+          <div class="db-manage-main">
+            <strong>${esc(item.name)}</strong>
+            <span class="hint">${esc(counts)}</span>
+            <span class="db-manage-tags">${tags.join('')}</span>
+          </div>
+          <span class="db-manage-actions">
+            <button type="button" class="btn sm" data-db-action="select" data-db="${esc(item.name)}"${
+              item.active ? ' disabled' : ''
+            }>${esc(t('dbOpen'))}</button>
+            <button type="button" class="btn sm ghost" data-db-action="rename" data-db="${esc(
+              item.name
+            )}">${esc(t('dbRename'))}</button>
+            <button type="button" class="btn sm ghost" data-db-action="export" data-db="${esc(
+              item.name
+            )}">${esc(t('dbExport'))}</button>
+          </span>
+        </div>`;
+      })
+      .join('');
+  }
+
   async function loadDatabases() {
     try {
       state.databases = await api('/api/databases');
+      await loadChartMeta();
       renderDatabaseSelect();
     } catch (err) {
       console.warn('loadDatabases failed', err);
@@ -1388,17 +1557,13 @@
     if (select) select.disabled = true;
     try {
       state.databases = await postJson('/api/databases/select', { database: name });
-      renderDatabaseSelect();
       state.selected.clear();
       state.page = 1;
       state.globalCheck = null;
-      await Promise.allSettled([
-        loadMeta(),
-        refreshAll(),
-        loadJobs(),
-        loadDatabases(),
-        loadLocalFiles(),
-      ]);
+      state.linkChecks = {};
+      await loadChartMeta();
+      renderDatabaseSelect();
+      await Promise.allSettled([loadMeta(), refreshAll(), loadJobs()]);
       if (state.meta) {
         rebuildMetaControls();
         renderPresets();
@@ -1412,115 +1577,366 @@
     }
   }
 
-  async function loadCharts() {
-    try {
-      state.chartsOverview = await api('/api/charts?limit=1');
-      renderChartsSummary();
-      fillSelect($('#f-chart-source'), chartSourceOptions(), state.filters.chart_category);
-      fillSelect($('#f-chart-top'), chartTopOptions(), state.filters.chart_top);
-      const chartYear = $('#f-chart-year');
-      if (chartYear) {
-        chartYear.title = t('chartYearsLabel', {
-          years: compactYears(
-            Object.keys(chartYearTotals())
-              .map((year) => Number(year))
-              .sort((a, b) => a - b)
-          ),
-        });
-      }
-    } catch (err) {
-      console.warn('loadCharts failed', err);
-    }
-  }
-
-  function renderChartsSummary() {
-    const box = $('#chart-summary');
-    if (!box) return;
-    const data = state.chartsOverview;
-    if (!data || !data.total) {
-      box.innerHTML = `<p class="hint">${esc(t('chartSummaryEmpty'))}</p>`;
+  async function createDatabase(event) {
+    event.preventDefault();
+    const name = ($('#db-create-name')?.value || '').trim();
+    if (!name) {
+      toast(t('dbNameRequired'), 'error');
       return;
     }
-    box.innerHTML = (data.sources || [])
-      .filter((source) => source.entry_count > 0)
-      .map((source) => {
-        const label = state.lang === 'hu' ? source.label_hu : source.label_en;
-        const present = compactYears(source.present_years) || t('chartNone');
-        const missing = compactYears(source.missing_years) || t('chartNone');
-        return `<div class="chart-summary-row">${esc(
-          t('chartSourceSummary', {
-            name: label,
-            entries: source.entry_count,
-            present,
-            missing,
-          })
-        )}</div>`;
-      })
-      .join('');
-  }
-
-  async function loadLocalFiles() {
-    try {
-      const data = await api('/api/lists');
-      state.localFiles = data.items || [];
-      if (!state.localFilesTouched) {
-        state.localFilesChecked = new Set(
-          state.localFiles.filter((spec) => spec.exists).map((spec) => String(spec.key))
-        );
-      }
-      renderLocalFiles();
-    } catch (err) {
-      console.warn('loadLocalFiles failed', err);
-    }
-  }
-
-  function renderLocalFiles() {
-    const box = $('#local-files');
-    if (!box) return;
-    const items = state.localFiles || [];
-    if (!items.length) {
-      box.innerHTML = `<p class="hint">${esc(t('localNoFiles'))}</p>`;
-      return;
-    }
-    box.innerHTML = items
-      .map((spec) => {
-        const key = String(spec.key || spec.filename || '');
-        const label =
-          state.lang === 'hu'
-            ? spec.label_hu || spec.label_en || key
-            : spec.label_en || spec.label_hu || key;
-        const disabled = spec.exists ? '' : ' disabled';
-        const checked =
-          spec.exists && state.localFilesChecked.has(key) ? ' checked' : '';
-        return `<label class="check"><input type="checkbox" value="${esc(
-          key
-        )}"${checked}${disabled}><span>${esc(label)}${
-          spec.exists ? '' : ` — ${esc(t('localMissing'))}`
-        }</span></label>`;
-      })
-      .join('');
-  }
-
-  async function startLocalImport() {
-    const files = $$('#local-files input[type="checkbox"]:checked').map((input) => input.value);
-    if (!files.length) {
-      toast(t('localPickFile'), 'error');
-      return;
-    }
-    const genre = $('#local-genre')?.value || '';
     const body = {
-      files,
-      scope: $('#local-scope')?.value || null,
-      genres: genre ? [genre] : [],
-      refresh: Boolean($('#local-refresh')?.checked),
-      retry_missing: $('#local-retry-missing')?.checked ?? true,
-      enrich: $('#local-enrich')?.checked ?? true,
+      name,
+      activate: true,
+      chart_name: ($('#db-create-chart')?.value || '').trim() || null,
+      chart_date: ($('#db-create-chart-date')?.value || '').trim() || null,
     };
-    const job = await enqueue(() => postJson('/api/lists/import', body));
-    if (job) {
-      toast(t('localImportStarted'), 'ok');
-      safeScrollTo('#job-panel');
+    try {
+      state.databases = await postJson('/api/databases', body);
+      $('#db-create-form').reset();
+      state.selected.clear();
+      state.page = 1;
+      state.linkChecks = {};
+      await loadChartMeta();
+      renderDatabaseSelect();
+      await Promise.allSettled([loadMeta(), refreshAll(), loadJobs()]);
+      if (state.meta) {
+        rebuildMetaControls();
+        renderPresets();
+      }
+      toast(t('dbCreated', { name }), 'ok');
+    } catch (err) {
+      toast(t('dbCreateFailed', { error: err.message }), 'error');
     }
+  }
+
+  async function renameDatabase(name) {
+    const next = window.prompt(t('dbRenamePrompt', { name }), name);
+    if (!next || next.trim() === name) return;
+    try {
+      state.databases = await postJson('/api/databases/rename', { name, new_name: next.trim() });
+      await loadChartMeta();
+      renderDatabaseSelect();
+      await loadJobs();
+      toast(t('dbRenamed', { name: next.trim() }), 'ok');
+    } catch (err) {
+      toast(t('dbRenameFailed', { error: err.message }), 'error');
+    }
+  }
+
+  async function exportDatabase(name) {
+    const status = $('#db-io-status');
+    if (status) status.textContent = t('dbExportStarted', { name });
+    try {
+      const response = await fetch(`/api/databases/export?name=${encodeURIComponent(name)}`);
+      if (!response.ok) {
+        let message = `HTTP ${response.status}`;
+        try {
+          const data = await response.json();
+          if (data.detail) message = data.detail;
+        } catch {
+          /* not JSON */
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${name}.db`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+      if (status) status.textContent = '';
+    } catch (err) {
+      toast(t('dbExportFailed', { error: err.message }), 'error');
+      if (status) status.textContent = '';
+    }
+  }
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        resolve(result.includes(',') ? result.split(',')[1] : result);
+      };
+      reader.onerror = () => reject(reader.error || new Error('read failed'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function importDatabaseFile(file) {
+    if (!file) {
+      toast(t('dbImportPick'), 'error');
+      return;
+    }
+    const status = $('#db-io-status');
+    if (status) status.textContent = t('dbImportStarted', { file: file.name });
+    try {
+      const content = await readFileAsBase64(file);
+      const name = file.name.replace(/\.(db|sqlite|sqlite3)$/i, '');
+      state.databases = await postJson('/api/databases/import', {
+        name,
+        content_base64: content,
+        overwrite: Boolean($('#db-import-overwrite')?.checked),
+        activate: $('#db-import-activate')?.checked !== false,
+      });
+      state.linkChecks = {};
+      await loadChartMeta();
+      renderDatabaseSelect();
+      await Promise.allSettled([loadMeta(), refreshAll(), loadJobs()]);
+      if (state.meta) {
+        rebuildMetaControls();
+        renderPresets();
+      }
+      toast(t('dbImported', { name }), 'ok');
+      if (status) status.textContent = '';
+    } catch (err) {
+      toast(t('dbImportFailed', { error: err.message }), 'error');
+      if (status) status.textContent = '';
+    }
+  }
+
+  async function loadChartMeta() {
+    const active = state.databases?.active || null;
+    if (!active) return;
+    try {
+      state.chartMeta = await api(`/api/databases/chart?name=${encodeURIComponent(active.name)}`);
+    } catch (err) {
+      console.warn('loadChartMeta failed', err);
+      return;
+    }
+    const meta = state.chartMeta;
+    if ($('#chart-meta-name')) $('#chart-meta-name').value = meta.chart_name || '';
+    if ($('#chart-meta-source')) $('#chart-meta-source').value = meta.chart_source || '';
+    if ($('#chart-meta-date')) $('#chart-meta-date').value = meta.chart_date || '';
+    if ($('#chart-meta-url')) $('#chart-meta-url').value = meta.source_url || '';
+    fillSelect(
+      $('#chart-meta-rank-type'),
+      [
+        { value: '', label: t('anyRankType') },
+        { value: 'ranked', label: t('rankTypeRanked') },
+        { value: 'duration_order', label: t('rankTypeDuration') },
+        { value: 'unranked', label: t('rankTypeUnranked') },
+      ],
+      meta.rank_type || ''
+    );
+    renderChartMetaSummary();
+  }
+
+  function renderChartMetaSummary() {
+    const box = $('#chart-meta-summary');
+    if (!box) return;
+    const meta = state.chartMeta;
+    if (!meta || (!meta.chart_name && !meta.entry_count)) {
+      box.innerHTML = `<p class="hint">${esc(t('chartMetaEmpty'))}</p>`;
+      return;
+    }
+    const years = compactYears(meta.years || []) || t('chartNone');
+    box.innerHTML = `<div class="chart-summary-row">${esc(
+      t('chartMetaSummary', {
+        name: meta.chart_name || meta.inferred_sources?.[0]?.chart_name || meta.chart_source || '—',
+        entries: meta.entry_count || 0,
+        years,
+      })
+    )}</div>`;
+  }
+
+  async function saveChartMeta(event) {
+    event.preventDefault();
+    const active = state.databases?.active;
+    if (!active) return;
+    const body = {
+      chart_name: ($('#chart-meta-name')?.value || '').trim(),
+      chart_source: ($('#chart-meta-source')?.value || '').trim(),
+      chart_date: ($('#chart-meta-date')?.value || '').trim(),
+      source_url: ($('#chart-meta-url')?.value || '').trim(),
+      rank_type: $('#chart-meta-rank-type')?.value || '',
+    };
+    try {
+      state.chartMeta = await api(
+        `/api/databases/chart?name=${encodeURIComponent(active.name)}`,
+        { method: 'PUT', body: JSON.stringify(body) }
+      );
+      renderChartMetaSummary();
+      toast(t('chartMetaSaved'), 'ok');
+      await Promise.allSettled([loadDatabases(), loadSongs()]);
+    } catch (err) {
+      toast(t('chartMetaFailed', { error: err.message }), 'error');
+    }
+  }
+
+  async function clearChartMeta() {
+    const active = state.databases?.active;
+    if (!active) return;
+    try {
+      state.chartMeta = await api(
+        `/api/databases/chart?name=${encodeURIComponent(active.name)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            chart_name: '',
+            chart_source: '',
+            source_url: '',
+            chart_date: '',
+            rank_type: '',
+          }),
+        }
+      );
+      await loadChartMeta();
+      toast(t('chartMetaCleared'), 'ok');
+      await Promise.allSettled([loadDatabases(), loadSongs()]);
+    } catch (err) {
+      toast(t('chartMetaFailed', { error: err.message }), 'error');
+    }
+  }
+
+  async function loadSpec() {
+    const box = $('#db-spec');
+    if (!box || state.spec) return;
+    try {
+      state.spec = await api('/api/database-spec');
+    } catch (err) {
+      box.innerHTML = `<p class="hint">${esc(t('specFailed', { error: err.message }))}</p>`;
+      return;
+    }
+    renderSpec();
+  }
+
+  function renderSpec() {
+    const box = $('#db-spec');
+    const spec = state.spec;
+    if (!box || !spec) return;
+    const tables = (spec.tables || [])
+      .map(
+        (table) => `
+        <details class="spec-table"${table.required ? '' : ' data-optional="1"'}>
+          <summary><code>${esc(table.table)}</code> ${table.required ? '' : `<span class="badge muted">optional</span>`}</summary>
+          <p class="hint">${esc(table.purpose)}</p>
+          <ul class="spec-columns">
+            ${(table.columns || [])
+              .map(
+                (column) =>
+                  `<li><code>${esc(column.name)}</code> <span class="mono">${esc(
+                    column.type
+                  )}</span> — ${esc(column.notes)}</li>`
+              )
+              .join('')}
+          </ul>
+        </details>`
+      )
+      .join('');
+    box.innerHTML = `
+      <p>${esc(spec.summary)}</p>
+      <ol class="spec-steps">${(spec.workflow || []).map((step) => `<li>${esc(step)}</li>`).join('')}</ol>
+      <h4>${esc(spec.chart?.note || '')}</h4>
+      ${tables}
+      <h4>${esc(state.lang === 'hu' ? 'Keresési normalizálás' : 'Search normalization')}</h4>
+      <ul class="spec-columns">${(spec.normalization || []).map((line) => `<li>${esc(line)}</li>`).join('')}</ul>
+      <pre class="spec-example">${esc(spec.example || '')}</pre>`;
+  }
+
+  // ---------------------------------------------------------------------
+  // Missing links per source (Deezer / MusicBrainz / Discogs)
+
+  const LINK_PROVIDERS = ['deezer', 'musicbrainz', 'discogs'];
+
+  async function loadLinkChecks() {
+    const active = state.databases?.active;
+    if (!active) return;
+    await Promise.allSettled(
+      LINK_PROVIDERS.map(async (provider) => {
+        try {
+          state.linkChecks[provider] = await api(
+            `/api/links/${provider}?database=${encodeURIComponent(active.name)}`
+          );
+        } catch (err) {
+          console.warn(`link check ${provider} failed`, err);
+        }
+        renderLinkSection(provider);
+      })
+    );
+  }
+
+  function renderLinkSection(provider) {
+    const box = $(`#links-summary-${provider}`);
+    if (!box) return;
+    const report = state.linkChecks[provider];
+    if (!report) {
+      box.innerHTML = `<p class="hint">${esc(t('loading'))}</p>`;
+      return;
+    }
+    const names = { deezer: 'Deezer', musicbrainz: 'MusicBrainz', discogs: 'Discogs' };
+    const rows = [];
+    rows.push(
+      t('linkSummary', {
+        linked: report.linked || 0,
+        total: report.total || 0,
+        missing: report.missing || 0,
+        clipOnly: report.clip_only || 0,
+        noYear: report.no_year || 0,
+      })
+    );
+    if (!report.configured) rows.push(`⚠ ${t('linkNotConfigured')}`);
+    const sample = (report.missing_rows || []).slice(0, 8);
+    if (sample.length) {
+      rows.push(
+        t('linkSample', {
+          n: sample.length,
+          list: sample.map((row) => `${row.artist} — ${row.title}`).join(' · '),
+        })
+      );
+    }
+    const html = rows
+      .map(
+        (row, index) =>
+          `<div class="chart-summary-row${index === 0 ? ' lead' : ''}">${esc(
+            index === 0 ? `${names[provider]} · ${row}` : row
+          )}</div>`
+      )
+      .join('');
+    box.innerHTML = html;
+    const card = box.closest('.source-card');
+    if (card) card.classList.toggle('not-configured', !report.configured);
+  }
+
+  async function runLinkAction(provider, action) {
+    const limit = clampInt($(`#links-limit-${provider}`)?.value, 1, 2000, 25);
+    const onlyMissingYear = Boolean($(`#links-missing-year-${provider}`)?.checked);
+    const names = { deezer: 'Deezer', musicbrainz: 'MusicBrainz', discogs: 'Discogs' };
+    if (action === 'rescan') {
+      await loadLinkChecks();
+      return;
+    }
+    if (action === 'repair-all') {
+      const job = await enqueue(() =>
+        postJson(`/api/links/${provider}/repair`, { only_missing_year: onlyMissingYear })
+      );
+      if (job) {
+        toast(t('linkRepairQueued', { provider: names[provider] }), 'ok');
+        safeScrollTo('#job-panel');
+      }
+      return;
+    }
+    toast(t('linkRepairStarted', { provider: names[provider], n: limit }), 'ok');
+    try {
+      const result = await postJson(`/api/links/${provider}/repair`, {
+        limit,
+        only_missing_year: onlyMissingYear,
+      });
+      toast(
+        t('linkRepairDone', {
+          provider: names[provider],
+          linked: (result.linked || []).length,
+          failed: (result.failed || []).length,
+        }),
+        'ok'
+      );
+    } catch (err) {
+      toast(t('linkRepairFailed', { provider: names[provider], error: err.message }), 'error');
+    }
+    await Promise.allSettled([loadLinkChecks(), loadSongs(), loadStats(), loadChartMeta()]);
   }
 
   async function loadGlobal() {
@@ -1547,6 +1963,20 @@
           deezer: s.songs_with_deezer || 0,
         })
       );
+      rows.push(
+        t('globalClips', {
+          clips: s.songs_with_local_clips || 0,
+          charts: s.songs_with_charts || 0,
+        })
+      );
+      (s.local_clip_songs || []).slice(0, 12).forEach((item) => {
+        const clip = (item.clips || []).find((entry) => entry.has_file) || (item.clips || [])[0] || {};
+        rows.push(
+          `♪ ${item.artist} — ${item.title} · ${
+            clip.video_title || clip.video_id || clip.status || 'clip'
+          }${item.deezer_id ? ` (Deezer ${item.deezer_id})` : ''}`
+        );
+      });
       const sources = s.sources || [];
       if (sources.length) {
         rows.push(
@@ -1591,7 +2021,9 @@
   }
 
   async function syncGlobal() {
-    const job = await enqueue(() => postJson('/api/global/sync', {}));
+    const job = await enqueue(() =>
+      postJson('/api/global/sync', { database: state.databases?.active?.name || null })
+    );
     if (job) {
       toast(t('globalSyncStarted'), 'ok');
       safeScrollTo('#job-panel');
@@ -1624,13 +2056,13 @@
     if (!box || !s) return;
     const cards = [
       { label: t('statTotal'), value: s.total, cls: '', filter: {} },
-      { label: t('statPlayable'), value: s.playable, cls: 'accent-good', filter: { playable: 'yes' } },
       { label: t('statVerified'), value: s.verified, cls: 'accent-info', filter: { status: 'verified' } },
       { label: t('statCorroborated'), value: s.corroborated, cls: 'accent-good', filter: { status: 'corroborated' } },
       { label: t('statUnverified'), value: s.unverified, cls: 'accent-warn', filter: { status: 'unverified' } },
       { label: t('statDisputed'), value: s.disputed, cls: 'accent-bad', filter: { status: 'disputed' } },
       { label: t('statLocked'), value: s.locked, cls: 'accent-primary', filter: { locked: 'true' } },
-      { label: t('statMissingPreview'), value: s.missing_preview, cls: 'accent-bad', filter: { preview: 'no' } },
+      { label: t('statMissingPreview'), value: s.missing_preview, cls: 'accent-bad', filter: { preview: 'none' } },
+      { label: t('statLocalPreview'), value: s.local_preview, cls: 'accent-info', filter: { preview: 'local' } },
     ];
     state.statFilters = cards.map((card) => card.filter);
     box.innerHTML = cards
@@ -1747,25 +2179,11 @@
       return bits.length ? ` · ${bits.join(' · ')}` : '';
     }
     if (job.kind === 'check_audio' && p.limit) return ` · max ${p.limit}`;
-    if (job.kind === 'local_import') {
-      const files = Array.isArray(p.files) ? p.files : [];
-      if (files.length) {
-        return ` · ${files
-          .map((name) => String(name).replace(/\.(json|txt)$/i, ''))
-          .join(', ')}`;
-      }
-      return '';
-    }
     if (job.kind === 'global_sync') return p.database ? ` · ${p.database}` : '';
-    if (job.kind === 'deezer_gaps') return p.database ? ` · ${p.database}` : '';
-    if (job.kind === 'charts_import') {
-      const bits = [];
-      if (Array.isArray(p.sources) && p.sources.length) {
-        bits.push(p.sources.map((source) => (source === 'tancdalfesztival' ? 'Táncdalfesztivál' : 'Rádiós Top 100')).join(', '));
-      }
-      if (Array.isArray(p.years) && p.years.length) bits.push(compactYears(p.years));
-      else if (p.years && p.years.length === 1) bits.push(String(p.years[0]));
-      return bits.length ? ` · ${bits.join(' · ')}` : '';
+    if (job.kind === 'deezer_gaps' || job.kind === 'source_check') {
+      const bits = [p.provider === 'musicbrainz' ? 'MusicBrainz' : p.provider === 'discogs' ? 'Discogs' : 'Deezer'];
+      if (p.database) bits.push(p.database);
+      return ` · ${bits.join(' · ')}`;
     }
     return '';
   }
@@ -1805,7 +2223,11 @@
     const hasActive = state.jobs.some((job) => job.status === 'queued' || job.status === 'running');
     if (hasActive) startPolling();
     else stopPolling();
-    if (shouldRefresh) refreshAll();
+    if (shouldRefresh) {
+      refreshAll();
+      // Database metadata may have changed (e.g. a global sync recorded clips).
+      loadDatabases();
+    }
   }
 
   function updateJobsBadge() {
@@ -1999,14 +2421,9 @@
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(state.filters)) {
       if (!value) continue;
-      if (key === 'chart_category') {
-        if (value && value !== 'all') params.set('chart_category', value);
-      }
-      else if (key === 'chart_year') params.set('chart_year', value);
-      else if (key === 'chart_top') {
-        params.set('chart_rank', '1');
-        params.set('chart_rank_max', value);
-      } else params.set(key, value);
+      if (key === 'chart_year') params.set('chart_year', value);
+      else if (key === 'chart_top') params.set('chart_top', value);
+      else params.set(key, value);
     }
     params.set('page', String(state.page));
     params.set('per_page', String(state.perPage));
@@ -2095,6 +2512,9 @@
             <td data-col="scope" data-label="${esc(t('thScope'))}">
               <span class="badge muted">${esc(scopeLabel(song.scope))}</span>
             </td>
+            <td data-col="links" data-label="${esc(t('thLinks'))}">
+              <span class="links-cell">${linkBadges(song)}</span>
+            </td>
             <td data-col="preview" data-label="${esc(t('thPreview'))}">
               <span class="preview-cell" title="${esc(pi.title)}"><span class="preview-dot ${pi.cls}"></span>${esc(pi.label)}</span>
               ${
@@ -2129,10 +2549,8 @@
       'f-scope': 'scope',
       'f-genre': 'genre',
       'f-preview': 'preview',
-      'f-playable': 'playable',
-      'f-active': 'active',
       'f-locked': 'locked',
-      'f-chart-source': 'chart_category',
+      'f-link': 'link',
       'f-chart-year': 'chart_year',
       'f-chart-top': 'chart_top',
       'f-sort': 'sort',
@@ -2153,40 +2571,10 @@
       loadStats(),
       loadSongs(),
       loadRuns(),
-      loadCharts(),
+      loadChartMeta(),
       loadGlobal(),
-      loadGapsSummary(),
+      loadLinkChecks(),
     ]);
-  }
-
-  // Missing Deezer links: scan the active database and retry the search.
-  async function loadGapsSummary() {
-    const box = $('#gaps-summary');
-    if (!box) return;
-    try {
-      const result = await postJson('/api/game/deezer-gaps/scan', {});
-      box.innerHTML = `<div class="chart-summary-row">${esc(
-        t('deezerGapResult', {
-          missing: result.missing,
-          checked: result.already_checked,
-          repaired: 0,
-        })
-      )}</div>`;
-    } catch (error) {
-      console.warn('gap scan failed', error);
-    }
-  }
-
-  async function queueGapRepair() {
-    try {
-      const job = await enqueue(() => postJson('/api/game/deezer-gaps/repair', {}));
-      if (job) {
-        toast(t('deezerGapQueued'), 'ok');
-        safeScrollTo('#job-panel');
-      }
-    } catch (error) {
-      toast(t('deezerGapFailed', { error: error.message }), 'error');
-    }
   }
 
   function applyStatFilter(index) {
@@ -2197,10 +2585,8 @@
       scope: '',
       genre: '',
       preview: '',
-      playable: '',
-      active: '',
       locked: '',
-      chart_category: 'all',
+      link: '',
       chart_year: '',
       chart_top: '',
       sort: state.filters.sort || 'id_asc',
@@ -2227,6 +2613,7 @@
       limit,
       max_playlists: maxPlaylists,
       refresh: $('#disc-refresh').checked,
+      database: state.databases?.active?.name || null,
     };
     if (mode === 'tracks') {
       const query = $('#disc-query').value.trim();
@@ -2274,50 +2661,14 @@
   }
 
   async function startPreset(name) {
-    const job = await enqueue(() => postJson('/api/presets/run', { preset: name }));
+    const job = await enqueue(() =>
+      postJson('/api/presets/run', {
+        preset: name,
+        database: state.databases?.active?.name || null,
+      })
+    );
     if (job) {
       toast(t('presetStarted', { name }), 'ok');
-      safeScrollTo('#job-panel');
-    }
-  }
-
-  function buildChartBody() {
-    const sources = $$('#chart-sources input[type="checkbox"]:checked').map((input) => input.value);
-    if (!sources.length) {
-      toast(t('chartPickSource'), 'error');
-      return null;
-    }
-    const from = Number($('#chart-year-from').value);
-    const to = Number($('#chart-year-to').value);
-    if (
-      !Number.isInteger(from) ||
-      !Number.isInteger(to) ||
-      from < 1965 ||
-      to > 2026 ||
-      from > to
-    ) {
-      toast(t('chartYearInvalid'), 'error');
-      return null;
-    }
-    const years = [];
-    for (let year = from; year <= to; year += 1) years.push(year);
-    const genre = $('#chart-genre').value;
-    return {
-      sources,
-      years,
-      scope: $('#chart-scope').value || 'hu',
-      genres: genre ? [genre] : [],
-      refresh: $('#chart-refresh').checked,
-      retry_missing: $('#chart-retry-missing').checked,
-    };
-  }
-
-  async function startChartImport() {
-    const body = buildChartBody();
-    if (!body) return;
-    const job = await enqueue(() => postJson('/api/charts/import', body));
-    if (job) {
-      toast(t('chartImportStarted'), 'ok');
       safeScrollTo('#job-panel');
     }
   }
@@ -3639,9 +3990,11 @@
       renderPresets();
     }
     renderStats();
-    renderChartsSummary();
-    renderLocalFiles();
+    renderChartMetaSummary();
+    renderSpec();
     renderGlobal();
+    LINK_PROVIDERS.forEach(renderLinkSection);
+    renderDatabaseManagement();
     renderDatabaseSelect();
     renderSongs();
     updatePagination();
@@ -3713,19 +4066,50 @@
     $('#db-select').addEventListener('change', (event) => {
       switchDatabase(event.target.value);
     });
-    $('#chart-import-btn').addEventListener('click', startChartImport);
-    $('#local-import-btn').addEventListener('click', startLocalImport);
-    $('#local-files').addEventListener('change', (event) => {
-      const input = event.target.closest('input[type="checkbox"]');
-      if (!input) return;
-      state.localFilesTouched = true;
-      if (input.checked) state.localFilesChecked.add(String(input.value));
-      else state.localFilesChecked.delete(String(input.value));
-    });
     $('#global-sync-btn').addEventListener('click', syncGlobal);
-    $('#gaps-scan-btn')?.addEventListener('click', loadGapsSummary);
-    $('#gaps-run-btn')?.addEventListener('click', queueGapRepair);
     $('#global-check-btn').addEventListener('click', checkGlobal);
+
+    // Database management
+    $('#db-manage-toggle').addEventListener('click', () => {
+      const panel = $('#db-manage');
+      if (!panel) return;
+      panel.hidden = !panel.hidden;
+      $('#db-manage-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+      if (!panel.hidden) loadDatabases();
+    });
+    $('#db-create-form').addEventListener('submit', createDatabase);
+    $('#db-import-btn').addEventListener('click', () => $('#db-import-file')?.click());
+    $('#db-export-btn').addEventListener('click', () => {
+      const active = state.databases?.active;
+      if (active) exportDatabase(active.name);
+    });
+    $('#db-import-file').addEventListener('change', async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      await importDatabaseFile(file);
+    });
+    $('#db-manage-list').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-db-action]');
+      if (!button) return;
+      const name = button.dataset.db;
+      if (button.dataset.dbAction === 'select') switchDatabase(name);
+      else if (button.dataset.dbAction === 'rename') renameDatabase(name);
+      else if (button.dataset.dbAction === 'export') exportDatabase(name);
+    });
+
+    // The one chart of the selected database + the format specification
+    $('#chart-meta-form').addEventListener('submit', saveChartMeta);
+    $('#chart-meta-clear').addEventListener('click', clearChartMeta);
+    $('#db-spec')?.closest('details')?.addEventListener('toggle', (event) => {
+      if (event.target.open) loadSpec();
+    });
+
+    // Missing-link sections (Deezer / MusicBrainz / Discogs)
+    document.querySelectorAll('[data-provider][data-action]').forEach((button) => {
+      button.addEventListener('click', () =>
+        runLinkAction(button.dataset.provider, button.dataset.action)
+      );
+    });
 
     // Discover form
     $('#disc-mode').addEventListener('change', updateDiscoverFields);
@@ -3781,9 +4165,8 @@
       'f-scope': 'scope',
       'f-genre': 'genre',
       'f-preview': 'preview',
-      'f-playable': 'playable',
-      'f-active': 'active',
       'f-locked': 'locked',
+      'f-link': 'link',
       'f-sort': 'sort',
     };
     for (const [id, key] of Object.entries(filterSelectMap)) {
@@ -3818,10 +4201,8 @@
         scope: '',
         genre: '',
         preview: '',
-        playable: '',
-        active: '',
         locked: '',
-        chart_category: 'all',
+        link: '',
         chart_year: '',
         chart_top: '',
         sort: 'id_asc',
@@ -3938,7 +4319,7 @@
     syncFilterControls();
     renderBulkBar();
     loadJobs();
-    await Promise.allSettled([loadDatabases(), loadCharts(), loadLocalFiles(), loadGlobal()]);
+    await Promise.allSettled([loadDatabases(), loadGlobal()]);
     await refreshAll();
   }
 

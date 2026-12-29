@@ -210,13 +210,15 @@ supplied later through the same loader.
 position (Billboard, German year-end, UK year-end, slagerlistak); order-only lists
 (`de_number_ones`, `uk_top10_ranked`) have `rank = NULL` and keep their place in
 `raw.list_position`. The `GET /api/songs` endpoint can therefore filter the catalog by
-chart scene: `chart_year=1975` (any chart entry in that year), `chart_rank=1&chart_rank_max=5`
-(top 5), `chart_source=billboard_year_end` (one chart) or `chart_category=local|scraped`
-(all local lists / all scraped charts). Songs get `charts[]`/`chart_best_rank` in the list
-response and `chart_placements[]`/`chart_best` when `chart_year` is supplied. The console
-has a **Chart rankings** filter row (chart/list, chart year, top N) and a Chart column
-showing "#3"-style badges for ranked placements and "list order" badges for duration-only
-lists.
+chart scene: `chart_year=1975` (any chart entry in that year) and `chart_top=3|5|10|20|50`
+(rank ≤ N; empty = all ranks). `chart_source`, `chart_category`,
+`chart_rank`/`chart_rank_max` remain accepted for compatibility. Songs get
+`charts[]`/`chart_best_rank` in the list response and
+`chart_placements[]`/`chart_best` when `chart_year` is supplied. The console has a
+**Chart rankings** filter row (chart year + top N) and a Chart column showing
+"#3"-style badges (with the entry's chart date when known) for ranked placements and
+"list order" badges for duration-only lists. Charts are now universal — one chart per
+database, see `docs/08-admin-and-databases.md`.
 
 **Idempotency and duplicate handling:** chart entry identity is
 `(chart_source, external_key)`; rerunning updates rows in place. Songs are merged onto

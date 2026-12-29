@@ -134,10 +134,14 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
   stats from `GET /api/global` (total/enriched/with-Deezer, status/key summaries,
   per-database/chart-source presence) and the latest check result (local songs, matches,
   duplicate groups, missing examples).
-- **Find missing Deezer links card:** `POST /api/game/deezer-gaps/scan` shows how many
-  songs of the active database have no Deezer track (and how many were already tried);
-  "Repair in background" queues a `deezer_gaps` job that re-runs the staged Deezer
-  search and writes found tracks into the catalog (doc 06 §4.1).
+- **Missing-link cards (Deezer, MusicBrainz, Discogs):** three separate sections show
+  `GET /api/links/{provider}` totals and the first missing rows; "Repair now" runs
+  `POST /api/links/{provider}/repair` synchronously for up to N songs and "Repair all in
+  background" queues a `source_check` job. Searches use the fallback spellings of doc 08
+  §4. The old `POST /api/game/deezer-gaps/scan|repair` endpoints still work for scripts.
+- **Databases panel and one chart per database:** new/rename/export/import of SQLite
+  files, the database format specification and the chart metadata editor — see
+  [doc 08](08-admin-and-databases.md).
 - **Song dialog – preview clip section:** for songs without a Deezer preview the
   dialog offers "Identify (Discogs → YouTube → LLM)", "Find video"
   (`POST /api/songs/{id}/clip/search`, scored YouTube
@@ -231,7 +235,8 @@ limits serialized across jobs. Restart clears jobs/logs; catalog, `admin_audit` 
 | `preset` | `POST /api/presets/run` | Loads preset from `presets.yaml`; runs `service.discover(mode="playlist")` for each `playlist_queries` entry with preset scope/genres/limits; each query writes its own run. | `preset`, `added`, `runs[]`, message. |
 | `enrich` | `POST /api/enrich` | Selects explicit ids or unlocked songs filtered by statuses/scope up to `limit`; calls `service.enrich_song` per song (MusicBrainz + optional Wikidata). Locked songs report `year_locked` skip. | `processed`, `summary` by status/skip, `errors`, message. |
 | `check_audio` | `POST /api/check-audio` | Explicit ids or first songs (optionally `only_missing`), ranged GET each preferred preview URL, update preview state. | `checked`, `ok`, `failed[]`, message. |
-| `charts_import` | `POST /api/charts/import` | Scrapes selected chart sources/years with `charts.scrape_charts`, logs coverage/missing years, imports rows via `chart_import.import_chart_rows` (Deezer match + local dedupe + global cache + placeholders) and optionally retries missing matches. | `coverage`, `import` summary, message including missing years. |
+| `source_check` | `POST /api/links/{provider}/repair` without `limit` | Runs `link_sources.repair` for Deezer, MusicBrainz or Discogs across the selected database (rate limited); only ever writes that database. | `provider`, `attempted`, `linked[]`, `failed[]`, message. |
+| `charts_import` (CLI tooling) | `POST /api/charts/import` | Scrapes selected chart sources/years with `charts.scrape_charts`, logs coverage/missing years, imports rows via `chart_import.import_chart_rows` (Deezer match + local dedupe + global cache + placeholders) and optionally retries missing matches. | `coverage`, `import` summary, message including missing years. |
 | `local_import` | `POST /api/lists/import` | Resolves selected repository local list files, calls `local_lists.import_local_lists` (loaders/sanitizers/reports, chart import, optional enrichment of newly imported unverified/disputed songs in imported sources), logs per-file coverage/errors/warnings. | `files[]` reports+import summaries, `import` aggregate, `enrich` summary, message. |
 | `deezer_gaps` | `POST /api/game/deezer-gaps/repair` | Re-runs the staged Deezer search for catalog songs that have no Deezer track (skipping ones already tried), writes found tracks into the active catalog and warms the shared global index. | `database`, `missing`, `already_checked`, `attempted`, `repaired[]`, `failed[]`, message. |
 | `global_sync` | `POST /api/global/sync` | Calls `global_store.record_many_songs` for all songs of the current database, preserving previously enriched cache entries. | `recorded`, `failed`, `database`, `total`, message. |

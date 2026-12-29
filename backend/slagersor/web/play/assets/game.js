@@ -594,37 +594,49 @@
   // -------------------------------------------------------------------
   // Database cards (step 1)
 
+  // One chart per database: the database metadata names the chart, which is
+  // the primary label everywhere in the game setup.
+  function databaseChartLabel(item) {
+    const chart = item.overview?.chart || {};
+    return chart.chart_name || (chart.chart_source ? chartSourceLabel(chart.chart_source) : '');
+  }
+
   function databaseLabel(item) {
-    const labels = (item.overview?.sources || [])
-      .map((source) => state.meta?.source_labels?.[source.source]?.label_en)
-      .filter(Boolean);
     const name = item.name;
+    const chartLabel = databaseChartLabel(item);
     if (name === 'slagersor') return state.lang === 'hu' ? 'Saját katalógus' : 'Own catalog';
-    if (labels.length) {
-      const label = labels[0].replace(/\s*\((?:19|20)\d\d[^)]*\)\s*/g, ' ').trim();
-      return label.length > 44 ? `${label.slice(0, 42)}…` : label;
+    if (chartLabel) {
+      return chartLabel.length > 44 ? `${chartLabel.slice(0, 42)}…` : chartLabel;
     }
     return name;
   }
 
   function databaseTitle(item) {
+    const chartLabel = databaseChartLabel(item);
     const labels = (item.overview?.sources || []).map(
       (source) =>
+        source.chart_name ||
         state.meta?.source_labels?.[source.source]?.[state.lang === 'hu' ? 'label_hu' : 'label_en'] ||
         source.source
     );
+    if (chartLabel) {
+      const extra = labels.filter((label) => label && label !== chartLabel);
+      return extra.length ? `${chartLabel} · ${extra.join(' · ')}` : chartLabel;
+    }
     return labels.length ? labels.join(' · ') : databaseLabel(item);
   }
 
   function databaseSetting(item) {
     if (!state.settings.databases.has(item.name)) {
       const overview = item.overview || {};
+      // One chart per database: pre-select the database's own chart.
+      const chartSource = overview.chart?.chart_source;
       state.settings.databases.set(item.name, {
         enabled: false,
         top: 10,
         from: overview.playable_year_from ?? overview.year_from ?? 1960,
         to: overview.playable_year_to ?? overview.year_to ?? 2026,
-        sources: new Set(),
+        sources: new Set(chartSource ? [chartSource] : []),
       });
     }
     return state.settings.databases.get(item.name);

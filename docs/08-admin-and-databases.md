@@ -1,0 +1,93 @@
+# Admin console and catalog databases
+
+The admin page (`/`) is a desktop/notebook tool. It is deliberately a *consumer* of
+catalog databases: scraping, conversion and bulk import of charts happen outside it
+(separate scripts/tools), and their output is a plain SQLite file in `data/databases/`.
+
+## 1. Databases
+
+- **Discovery:** every `*.db` file in `data/databases/` (and in the configured data
+  directory) is listed automatically; no registration step. The selected database is
+  remembered in `data/active_database.json`.
+- **New database:** `POST /api/databases` creates `data/databases/<name>.db`, runs the
+  migrations, seeds genres, optionally stores the chart metadata and selects it.
+  "Collect from Deezer" and presets then import into that selected database;
+  `/api/discover` and `/api/presets/run` reject an import aimed at another database.
+- **Rename:** `POST /api/databases/rename` moves the file (keeping it selected when it
+  was active) and rewrites the global song database's source labels.
+- **Export / import:** `GET /api/databases/export?name=…` streams the whole SQLite file;
+  `POST /api/databases/import` takes the file as base64 (no multipart dependency),
+  validates it (header, integrity check, required tables), migrates it and stores it
+  under the requested name (optionally overwriting).
+- **Format spec:** `GET /api/database-spec` returns the machine-readable description
+  rendered under the "Database chart" card.
+
+## 2. One chart per database
+
+Each database names at most one chart in the `database_meta` table (id = 1):
+
+| column | meaning |
+| --- | --- |
+| `chart_name` | display name, e.g. "Billboard Year-End Hot 100" |
+| `chart_source` | short key/slug (auto-slugged from the name when omitted) |
+| `source_url` | where the chart data comes from |
+| `chart_date` | chart edition/publication date (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`) |
+| `rank_type` | `ranked`, `duration_order` or `unranked` |
+| `notes` | free text |
+
+Chart *entries* keep their own `chart_year`, `chart_date` (new column) and `rank`.
+They are independent of `songs.year` (the song's appearance year): a song can appear
+in several chart years and at several ranks. The admin page edits the metadata
+(`PUT /api/databases/chart`), shows the present chart years and entry count, and no
+longer has chart-name filters: the database *is* the chart.
+
+Catalog chart filters: `chart_year=1975` and `chart_top=3|5|10|20|50` (rank ≤ N; an
+absent/empty value means all ranks). `chart_source`/`chart_category` and
+`chart_rank`/`chart_rank_max` remain accepted for compatibility and for scripts.
+
+The game setup labels each database with its chart (`overview.chart`) and pre-selects
+that chart's source when the database is enabled.
+
+## 3. Global song database
+
+`GET /api/global` (shared SQLite cache in `data/global_songs.db`) keeps:
+
+- the Deezer track and its date hint, MusicBrainz/Wikidata evidence, genres;
+- **every** chart placement of the song (`charts_json`) — so one global song can carry
+  the charts of several databases;
+- recorded audio clips (`clips_json`) — the panel lists the songs that have a **local
+  audio clip** (with the clip title) in addition to the global song table.
+
+## 4. Missing links per source
+
+Deezer, MusicBrainz and Discogs are now treated the same way, each with its own section
+and scan/repair endpoints:
+
+| source | linked when | repair |
+| --- | --- | --- |
+| Deezer | a Deezer track exists (preview or local clip) | fallback Deezer searches, attaches the track |
+| MusicBrainz | `mb_recording_id` or a MusicBrainz evidence row | fallback search, stores the recording + release year as evidence |
+| Discogs | `discogs_release_id` or a Discogs identification row | release lookup (needs `DISCOGS_PAT`) |
+
+- `GET /api/links/{provider}?database=…` — totals, missing rows, songs with only a
+  local clip, songs without a year.
+- `POST /api/links/{provider}/repair` — with `limit` runs synchronously; without it
+  queues the `source_check` background job (workers only write the selected database).
+- Searches use ordered fallback spellings: full credit → cleaned credit → punctuation
+  removed (`,` `.` `:` `;` …) → fully normalised → accents folded → loose
+  title+artist → title first → title only, then Discogs-suggested spellings when a
+  token is configured. MusicBrainz enrichment uses the same variants.
+- MusicBrainz is still the first year authority; a Discogs release is stored as
+  `kind="identification"` and never sets a year on its own.
+- Songs already searched without a Deezer hit in a given database are skipped on later
+  runs (`already_checked`), so repeated repairs do not hammer the API.
+
+## 5. Catalog filters
+
+- **Preview:** any, has preview (Deezer or local), Deezer preview, local preview (audio
+  clip), no preview.
+- **Locked:** as before. **Sort:** as before.
+- **Link:** songs linked to Deezer / MusicBrainz / Discogs, and `missing_year=true`
+  for undated songs.
+- Removed: Playable and Active/archived filters (no visible explanation; "archive" was
+  only the song dialog's active flag), chart-name filters and the chart-source grouping.

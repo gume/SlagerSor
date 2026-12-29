@@ -104,6 +104,10 @@ Read in this order:
 5. [**05 – Streaming previews and the collection console**](docs/05-streaming-and-console.md)
    – online-only preview streaming, the embedded HTML console, its API, jobs and curation
    workflow.
+6. [**08 – Admin console and catalog databases**](docs/08-admin-and-databases.md) –
+   database management (new/rename/export/import), the database format specification,
+   one universal chart per database, the global song database clips, and the
+   Deezer/MusicBrainz/Discogs missing-link sections.
 
 ## Key decisions at a glance
 

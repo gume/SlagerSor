@@ -206,16 +206,19 @@ def test_chart_import_endpoint_validation(client, monkeypatch):
     assert job["result"]["coverage"]["missing_years"] == job["params"]["years"]
 
 
-def test_static_console_has_database_picker_and_chart_controls(client):
+def test_static_console_has_database_picker_and_universal_chart_controls(client):
     index = client.get("/").text
     assert 'id="db-select"' in index
-    assert 'id="chart-import-btn"' in index
-    assert 'id="chart-sources"' in index
-    assert 'id="chart-summary"' in index
+    # Chart scraping was moved out of the admin page: databases are prepared
+    # by external tooling, the admin page only names the database's chart.
+    assert 'id="chart-import-btn"' not in index
+    assert 'id="chart-sources"' not in index
+    assert 'id="chart-meta-form"' in index
+    assert 'id="not-a-chart-summary"' not in index
     js = client.get("/assets/app.js").text
     assert "/api/databases/select" in js
-    assert "/api/charts/import" in js
-    assert "jobChartsImport" in js
+    assert "/api/databases/chart" in js
+    assert "/api/charts/import" not in js
     assert "db-select" in js
 
 

@@ -118,6 +118,17 @@ def extract_earliest_release(recording: dict) -> EarliestRelease | None:
                 precision=precision,
                 date_source="recording first-release-date",
             )
+        # No usable release date (live tracks, promos or a sparse catalogue
+        # entry): the recording year is still a real year claim.
+        parsed = date_precision(str(recording.get("first-release-date") or ""))
+        if parsed:
+            year, precision = parsed
+            return EarliestRelease(
+                year=year,
+                date=str(recording.get("first-release-date")),
+                precision=precision,
+                date_source="recording year (no release date)",
+            )
         return None
 
     # Earliest year wins; within a year prefer the most precise/earliest date.

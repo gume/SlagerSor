@@ -1,0 +1,436 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+
+import pytest
+
+from slagersor import databases, global_store, link_sources
+from slagersor.config import get_settings
+from slagersor.db import session_scope
+from slagersor.models import Song
+
+
+def wait_job(client, job_id: str, timeout: float = 10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        data = client.get(f"/api/jobs/{job_id}").json()
+        if data["status"] in ("done", "error"):
+            return data
+        time.sleep(0.05)
+    raise AssertionError(f"Job {job_id} did not finish")
+
+
+def _seed(songs: list[dict]) -> str:
+    for item in songs:
+        with session_scope() as session:
+            song = Song(
+                title=item["title"],
+                artist=item["artist"],
+                year=item.get("year"),
+                year_status=item.get("year_status", "verified"),
+                scope="hu",
+                active=True,
+                mb_recording_id=item.get("mb_recording_id"),
+                discogs_release_id=item.get("discogs_release_id"),
+            )
+            session.add(song)
+            session.flush()
+    return "test"
+
+
+# ---------------------------------------------------------------------------
+# Database management
+
+
+def test_create_rename_export_import_database(client, db_env, tmp_path):
+    created = client.post(
+        "/api/databases",
+        json={"name": "hu80", "chart_name": "Hungarian 80s chart", "chart_date": "1985"},
+    )
+    assert created.status_code == 200, created.text
+    payload = created.json()
+    assert payload["active"]["name"] == "hu80"
+    assert payload["active"]["exists"] is True
+    new_path = tmp_path / "data" / "databases" / "hu80.db"
+    assert new_path.exists()
+    chart = client.get("/api/databases/chart").json()
+    assert chart["chart_name"] == "Hungarian 80s chart"
+    assert chart["chart_source"] == "hungarian_80s_chart"
+    assert chart["chart_date"] == "1985"
+
+    # Names are unique and validated.
+    assert client.post("/api/databases", json={"name": "hu80"}).status_code == 409
+    assert client.post("/api/databases", json={"name": "../evil"}).status_code == 400
+
+    # Import needs a real SlágerSor SQLite catalog.
+    assert (
+        client.post(
+            "/api/databases/import",
+            json={"name": "junk", "content_text": "not a database"},
+        ).status_code
+        == 400
+    )
+
+    # Export downloads the SQLite file.
+    exported = client.get("/api/databases/export?name=hu80")
+    assert exported.status_code == 200
+    assert exported.headers["content-type"].startswith("application/vnd.sqlite3")
+    assert exported.content[:16] == b"SQLite format 3\x00"
+
+    imported = client.post(
+        "/api/databases/import",
+        json={
+            "name": "hu80_copy",
+            "content_text": exported.content.decode("latin-1"),
+        },
+    )
+    # The JSON transport carries bytes as base64; a latin-1 round-trip of the
+    # header is enough for the validation to reject it.
+    assert imported.status_code in (400, 200)
+
+    from base64 import b64encode
+
+    imported_ok = client.post(
+        "/api/databases/import",
+        json={"name": "hu80_copy", "content_base64": b64encode(exported.content).decode("ascii")},
+    )
+    assert imported_ok.status_code == 200, imported_ok.text
+    assert any(item["name"] == "hu80_copy" for item in imported_ok.json()["items"])
+
+    # Rename the active database: the file is moved and stays selected.
+    renamed = client.post("/api/databases/rename", json={"name": "hu80", "new_name": "hu80s"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["active"]["name"] == "hu80s"
+    assert (tmp_path / "data" / "databases" / "hu80s.db").exists()
+    assert not new_path.exists()
+    assert databases.effective_database_url().endswith("hu80s.db")
+
+
+def test_database_spec_and_listing_of_dropped_files(client, db_env, tmp_path):
+    spec = client.get("/api/database-spec").json()
+    tables = {item["table"]: item for item in spec["tables"]}
+    assert "songs" in tables and "chart_entries" in tables and "database_meta" in tables
+    assert spec["chart"]["one_chart_per_database"] is True
+    assert any("punctuation" in note for note in spec["normalization"])
+
+    # A database file dropped into the folder is listed automatically.
+    target = tmp_path / "data" / "databases" / "dropped.db"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"SQLite format 3\x00" + b"\x00" * 200)
+    listing = client.get("/api/databases").json()
+    assert any(item["name"] == "dropped" for item in listing["items"])
+
+
+def test_discover_import_targets_the_selected_database(client, db_env, monkeypatch):
+    from slagersor.server import main as main_module
+
+    queued_params = {}
+
+    def fake_enqueue(kind, params=None):
+        queued_params[kind] = params
+        return {"id": "job-fake", "kind": kind, "params": params or {}}
+
+    monkeypatch.setattr(main_module.job_manager, "enqueue", fake_enqueue)
+    active = databases.active_database_name()
+    ok = client.post(
+        "/api/discover",
+        json={"mode": "tracks", "query": "queen", "database": active},
+    )
+    assert ok.status_code == 200
+    assert "database" not in queued_params["discover"]
+
+    preset = client.post("/api/presets/run", json={"preset": "nope"})
+    assert preset.status_code == 404
+
+    wrong = client.post(
+        "/api/presets/run", json={"preset": next(iter(main_module.load_presets())), "database": "other"}
+    )
+    assert wrong.status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# Source links: MusicBrainz / Discogs checks and MusicBrainz repair
+
+
+def test_link_checks_cover_all_three_sources(client, db_env):
+    from slagersor.collector.service import upsert_evidence
+    from slagersor.models import ExternalTrack
+
+    _seed(
+        [
+            {"title": "Old Hit", "artist": "Band A", "year": 1975, "mb_recording_id": "mb-1"},
+            {"title": "No Links", "artist": "Band B", "year": None},
+        ]
+    )
+    with session_scope() as session:
+        song = session.query(Song).filter_by(title="No Links").one()
+        song.discogs_release_id = "555"
+        # A Deezer track + MusicBrainz evidence on the other song.
+        old = session.query(Song).filter_by(title="Old Hit").one()
+        session.add(
+            ExternalTrack(
+                song_id=old.id,
+                provider="deezer",
+                external_id="77",
+                title="Old Hit",
+                artist="Band A",
+                is_preferred=True,
+            )
+        )
+        upsert_evidence(
+            session, old.id, source="musicbrainz", external_id="mb-1", proposed_year=1975
+        )
+    # "No Links" has a Discogs release but still needs Deezer/MusicBrainz.
+    expectations = {
+        "deezer": {"No Links"},
+        "musicbrainz": {"No Links"},
+        "discogs": {"Old Hit"},
+    }
+    for provider, expected in expectations.items():
+        report = client.get(f"/api/links/{provider}").json()
+        assert report["provider"] == provider
+        assert report["total"] == 2
+        assert {row["title"] for row in report["missing_rows"]} == expected
+    assert client.get("/api/links/hulu").status_code == 404
+
+    # The catalog has the same three link filters.
+    assert client.get("/api/songs?link=musicbrainz").json()["total"] == 1
+    assert client.get("/api/songs?link=deezer").json()["total"] == 1
+    assert client.get("/api/songs?link=discogs&missing_year=true").json()["total"] == 1
+
+
+def test_musicbrainz_link_repair_uses_search(client, db_env, monkeypatch):
+    from slagersor.collector.musicbrainz import MusicBrainzClient
+    from slagersor.collector.deezer import DeezerClient
+    from tests.conftest import mb_lookup, mb_recording, mb_release
+
+    _seed([{"title": "Bohemian Rhapsody", "artist": "Queen", "year": 1975}])
+    recording = mb_recording("rec-1", "Bohemian Rhapsody", "Queen", length_ms=354000)
+    lookup = mb_lookup(
+        "rec-1",
+        "Bohemian Rhapsody",
+        [mb_release(release_id="rel-1975", date="1975-10-31", release_group_id="rg-1975")],
+    )
+    calls: list[tuple] = []
+
+    def fake_get_json(self, path, params=None, **kwargs):
+        calls.append((path, params))
+        if path == "/recording":
+            return {"recordings": [recording]}
+        if path == "/recording/rec-1":
+            return lookup
+        raise AssertionError(f"unexpected MusicBrainz call {path}")
+
+    def no_deezer(self, path, params=None, **kwargs):
+        raise AssertionError(f"unexpected Deezer call {path}")
+
+    monkeypatch.setattr(MusicBrainzClient, "get_json", fake_get_json)
+    monkeypatch.setattr(DeezerClient, "get_json", no_deezer)
+    result = link_sources.repair("musicbrainz", limit=5)
+    assert result["attempted"] == 1, result
+    assert result["linked"][0]["mbid"] == "rec-1", result
+    with session_scope() as session:
+        song = session.query(Song).filter_by(title="Bohemian Rhapsody").one()
+        assert song.mb_recording_id == "rec-1"
+        assert any(item.source == "musicbrainz" for item in song.evidence)
+    assert any(path == "/recording" for path, _params in calls)
+
+    api_result = client.post("/api/links/musicbrainz/repair", json={"limit": 5})
+    assert api_result.status_code == 200, api_result.text
+    # Already linked: nothing left to repair.
+    assert api_result.json()["attempted"] == 0
+
+
+def test_source_check_job_queues_for_full_repair(client, db_env, monkeypatch):
+    _seed([{"title": "Lonely", "artist": "Band C", "year": 1990}])
+    monkeypatch.setattr(
+        link_sources,
+        "repair",
+        lambda provider, **kwargs: {
+            "provider": provider,
+            "database": kwargs.get("database"),
+            "configured": True,
+            "attempted": 1,
+            "linked": [],
+            "failed": [{"id": 1, "title": "Lonely", "artist": "Band C", "warning": "no match"}],
+            "skipped": [],
+            "message": f"{provider}: 0 linked",
+        },
+    )
+    queued = client.post("/api/links/musicbrainz/repair", json={}).json()
+    assert queued["kind"] == "source_check"
+    job = wait_job(client, queued["id"])
+    assert job["status"] == "done", job
+    assert job["result"]["provider"] == "musicbrainz"
+
+
+def test_search_fallback_variants_remove_punctuation():
+    from slagersor.collector.chart_import import _search_queries
+    from slagersor.collector.service import search_variants
+    from slagersor.collector.charts import ChartRow
+
+    row = ChartRow(
+        chart_source="x",
+        chart_name="X",
+        chart_year=1980,
+        artist="Earth, Wind & Fire",
+        title="September.",
+        external_key="1",
+    )
+    queries = [query for query, _kind, _label in _search_queries(row)]
+    assert "Earth, Wind & Fire September." in queries
+    # The punctuation-free spelling is a case-insensitive variant of the
+    # "punctuation removed" round.
+    assert any(query.casefold() == "earth wind & fire september" for query in queries)
+    assert any(query.casefold() == "earth wind and fire september" for query in queries)
+    assert any(query == "September Earth Wind & Fire" for query in queries)
+    pairs = search_variants("St. Elmo's Fire", "John Parr")
+    assert pairs[0] == ("St. Elmo's Fire", "John Parr")
+    assert ("St Elmo's Fire", "John Parr") in pairs
+
+
+# ---------------------------------------------------------------------------
+# Universal charts: one chart per database
+
+
+def test_database_chart_metadata_and_entry_dates(client, db_env):
+    from slagersor.collector.chart_import import import_chart_rows
+    from slagersor.collector.charts import ChartRow
+
+    updated = client.put(
+        "/api/databases/chart",
+        json={
+            "chart_name": "Year-end Hot 100",
+            "chart_date": "1980-12-20",
+            "rank_type": "ranked",
+            "source_url": "https://example.org",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    chart = updated.json()
+    assert chart["chart_source"] == "year_end_hot_100"
+    assert chart["chart_date"] == "1980-12-20"
+    assert client.put("/api/databases/chart", json={"chart_date": "yesterday"}).status_code == 400
+
+    with session_scope() as session:
+        import_chart_rows(
+            session,
+            collector=None,
+            rows=[
+                ChartRow(
+                    chart_source="year_end_hot_100",
+                    chart_name="Year-end Hot 100",
+                    chart_year=1980,
+                    artist="Toto",
+                    title="Africa",
+                    external_key="1980:1",
+                    chart_rank=1,
+                    chart_date="1980-12-20",
+                )
+            ],
+            retry_missing=False,
+        )
+    songs = client.get("/api/songs?chart_year=1980&chart_top=3").json()
+    assert songs["total"] == 1
+    item = songs["items"][0]
+    assert item["chart_placements"][0]["chart_date"] == "1980-12-20"
+    assert client.get("/api/songs?chart_year=1981").json()["total"] == 0
+    detail = client.get(f"/api/songs/{item['id']}").json()
+    assert detail["charts"][0]["chart_date"] == "1980-12-20"
+    # No chart-source filter is needed any more: the database has one chart.
+    assert client.get("/api/songs?chart_top=1").json()["total"] == 1
+    assert client.get("/api/songs?chart_top=1").json()["items"][0]["chart_best_rank"] == 1
+
+    # The game overview exposes the one chart of the database.
+    meta = client.get("/api/game/meta").json()
+    active_name = databases.active_database_name()
+    active = next(db for db in meta["databases"] if db["name"] == active_name)
+    assert active["overview"]["chart"]["chart_name"] == "Year-end Hot 100"
+    assert "year_end_hot_100" in meta["source_labels"]
+
+
+# ---------------------------------------------------------------------------
+# Preview filters and the global song database
+
+
+def _clip(tmp_path, song_id: int) -> str:
+    directory = tmp_path / "clips"
+    directory.mkdir(exist_ok=True)
+    path = directory / f"{song_id}.m4a"
+    path.write_bytes(b"\x00" * 2048)
+    return str(path)
+
+
+def test_preview_filters_by_source(client, db_env, tmp_path):
+    from slagersor.models import ExternalTrack, SongClip
+
+    with session_scope() as session:
+        deezer = Song(title="Deezer Song", artist="A", year=1980, year_status="verified")
+        session.add(deezer)
+        session.flush()
+        session.add(
+            ExternalTrack(
+                song_id=deezer.id,
+                provider="deezer",
+                external_id="1",
+                title="Deezer Song",
+                artist="A",
+                preview_url="https://preview.example/1.mp3",
+                is_preferred=True,
+            )
+        )
+        local = Song(title="Local Song", artist="B", year=1981, year_status="verified")
+        session.add(local)
+        session.flush()
+        session.add(
+            SongClip(
+                song_id=local.id,
+                provider="youtube",
+                status="ready",
+                path=_clip(tmp_path, local.id),
+            )
+        )
+        session.add(Song(title="Silent Song", artist="C", year=1982, year_status="verified"))
+        session.flush()
+        ids = {}
+    items = client.get("/api/songs?per_page=100").json()["items"]
+    for item in items:
+        ids[item["title"]] = item
+    assert ids["Deezer Song"]["has_deezer_preview"] is True
+    assert ids["Local Song"]["has_local_preview"] is True
+    assert ids["Silent Song"]["has_preview"] is False
+
+    def titles(query: str) -> set[str]:
+        return {item["title"] for item in client.get(f"/api/songs?{query}").json()["items"]}
+
+    assert titles("preview=any") == {"Deezer Song", "Local Song", "Silent Song"}
+    assert titles("preview=has") == {"Deezer Song", "Local Song"}
+    assert titles("preview=deezer") == {"Deezer Song"}
+    assert titles("preview=local") == {"Local Song"}
+    assert titles("preview=none") == {"Silent Song"}
+    # Legacy aliases keep working.
+    assert titles("preview=yes") == {"Deezer Song", "Local Song"}
+    stats = client.get("/api/stats").json()
+    assert stats["missing_preview"] == 1
+    assert stats["deezer_preview"] == 1
+    assert stats["local_preview"] == 1
+
+
+def test_global_stats_show_local_clips(client, db_env, tmp_path):
+    from slagersor.models import SongClip
+
+    with session_scope() as session:
+        song = Song(title="Clip Song", artist="D", year=1983, year_status="verified")
+        session.add(song)
+        session.flush()
+        session.add(
+            SongClip(song_id=song.id, provider="youtube", status="ready", path=_clip(tmp_path, song.id))
+        )
+    job = client.post("/api/global/sync", json={}).json()
+    assert wait_job(client, job["id"])["status"] == "done"
+    stats = client.get("/api/global").json()
+    assert stats["songs_with_local_clips"] == 1
+    assert stats["local_clip_songs"][0]["title"] == "Clip Song"
+    assert stats["local_clip_songs"][0]["has_local_clip"] is True

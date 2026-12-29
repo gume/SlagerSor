@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#2b1b4a">
   <title>SlágerSor – Collection Console</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=console-fixes-2">
+  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-3">
 </head>
 <body>
   <a class="skip-link" href="#catalog">Skip to catalog</a>
@@ -24,6 +24,7 @@
         <span class="sr-only" data-i18n="database">Database</span>
         <select id="db-select" aria-label="Database"></select>
       </label>
+      <button id="db-manage-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="db-manage">⚙ <span data-i18n="dbManage">Databases</span></button>
       <a class="btn primary" href="/play" target="_blank" rel="noopener" data-i18n="playGame">▶ Play</a>
       <button id="lang-toggle" class="btn ghost" type="button" aria-label="Switch language">HU</button>
       <a class="btn ghost" href="/api/export.csv" download data-i18n="exportCsv">Export CSV</a>
@@ -34,11 +35,67 @@
   <main class="layout">
     <section class="stats-grid" id="stats" aria-label="Catalog summary"></section>
 
+    <!-- Database management (desktop tool: create / rename / export / import) -->
+    <section class="card db-manage-card" id="db-manage" aria-labelledby="db-manage-title" hidden>
+      <div class="card-head">
+        <h2 id="db-manage-title" data-i18n="dbManage">Databases</h2>
+        <p class="hint" data-i18n="dbManageHint">Every .db file in the data/databases folder is listed automatically. Charts are converted outside the admin page; here you only create, rename, export or import the SQLite files.</p>
+      </div>
+      <div class="db-manage-grid">
+        <form class="db-form" id="db-create-form" autocomplete="off">
+          <h3 class="eyebrow" data-i18n="dbCreateTitle">New database</h3>
+          <label class="field">
+            <span data-i18n="dbName">Database name</span>
+            <input id="db-create-name" type="text" maxlength="60" pattern="[A-Za-z0-9_.\-]+" placeholder="e.g. hu80">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="dbChartName">Chart name (optional)</span>
+              <input id="db-create-chart" type="text" maxlength="300" placeholder="e.g. Billboard Year-End Hot 100">
+            </label>
+            <label class="field">
+              <span data-i18n="dbChartDate">Chart date</span>
+              <input id="db-create-chart-date" type="text" maxlength="32" placeholder="YYYY / YYYY-MM / YYYY-MM-DD">
+            </label>
+          </div>
+          <p class="hint small" data-i18n="dbCreateHint">One chart per database (or none). The new database becomes selected and imports go straight into it.</p>
+          <div class="btn-row">
+            <button type="submit" class="btn primary" id="db-create-btn" data-i18n="dbCreate">Create &amp; select</button>
+          </div>
+        </form>
+
+        <div class="db-io">
+          <h3 class="eyebrow" data-i18n="dbIoTitle">Selected database</h3>
+          <dl class="db-facts" id="db-facts"></dl>
+          <div class="btn-row">
+            <button type="button" class="btn" id="db-export-btn" data-i18n="dbExport">Export .db</button>
+            <button type="button" class="btn" id="db-import-btn" data-i18n="dbImport">Import .db…</button>
+            <input id="db-import-file" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3" hidden>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="db-import-overwrite">
+            <span data-i18n="dbImportOverwrite">Overwrite an existing database with the same name</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="db-import-activate" checked>
+            <span data-i18n="dbImportActivate">Select the imported database</span>
+          </label>
+          <p class="hint small" id="db-io-status" role="status"></p>
+        </div>
+
+        <div class="db-list-manage">
+          <h3 class="eyebrow" data-i18n="dbListTitle">All databases</h3>
+          <div id="db-manage-list" class="db-manage-list"></div>
+        </div>
+      </div>
+    </section>
+
     <div class="columns">
       <section class="card collect-card" aria-labelledby="collect-title">
         <div class="card-head">
           <h2 id="collect-title" data-i18n="collectTitle">Collect from Deezer</h2>
           <p class="hint" data-i18n="collectHint">Keyless public search. 30-second previews always stream from Deezer — no offline packs needed.</p>
+          <p class="collect-target"><span data-i18n="collectTarget">Imports into:</span> <strong id="collect-target"></strong></p>
         </div>
 
         <div class="presets-wrap">
@@ -126,113 +183,127 @@
       </section>
 
       <div class="side-stack">
-        <section class="card chart-card" aria-labelledby="chart-title">
+        <section class="card chart-card" aria-labelledby="chart-meta-title">
           <div class="card-head">
-            <h2 id="chart-title" data-i18n="chartTitle">Year-end charts</h2>
-            <p class="hint" data-i18n="chartHint">Import Rádiós Top 100 year-end charts (2004+) and Táncdalfesztivál finalists, with missing years reported.</p>
+            <h2 id="chart-meta-title" data-i18n="chartMetaTitle">Database chart</h2>
+            <p class="hint" data-i18n="chartMetaHint">One chart belongs to this database (or none). Chart entries carry their own date and rank; the song year is separate. Chart files are produced outside the admin page.</p>
           </div>
-          <div class="chart-sources" id="chart-sources">
-            <label class="check">
-              <input type="checkbox" id="chart-src-radio" value="slagerlistak_radio" checked>
-              <span data-i18n="chartSrcRadio">Rádiós Top 100 (slagerlistak.hu)</span>
-            </label>
-            <label class="check">
-              <input type="checkbox" id="chart-src-tancdal" value="tancdalfesztival" checked>
-              <span data-i18n="chartSrcTancdal">Táncdalfesztivál finalists (Wikipedia)</span>
-            </label>
-          </div>
-          <div class="field-row">
+          <form id="chart-meta-form" class="form-grid" autocomplete="off">
             <label class="field">
-              <span data-i18n="chartFromYear">From year</span>
-              <input id="chart-year-from" type="number" min="1965" max="2026" value="1965" inputmode="numeric">
+              <span data-i18n="dbChartName">Chart name</span>
+              <input id="chart-meta-name" type="text" maxlength="300" placeholder="e.g. Billboard Year-End Hot 100">
             </label>
-            <label class="field">
-              <span data-i18n="chartToYear">To year</span>
-              <input id="chart-year-to" type="number" min="1965" max="2026" value="2026" inputmode="numeric">
-            </label>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span data-i18n="scope">Scope</span>
-              <select id="chart-scope"></select>
-            </label>
-            <label class="field">
-              <span data-i18n="chartGenre">Default genre</span>
-              <select id="chart-genre"></select>
-            </label>
-          </div>
-          <label class="check">
-            <input type="checkbox" id="chart-refresh">
-            <span data-i18n="bypassCache">Bypass HTTP cache</span>
-          </label>
-          <label class="check">
-            <input type="checkbox" id="chart-retry-missing" checked>
-            <span data-i18n="chartRetryMissing">Retry Deezer matching for entries still missing a track</span>
-          </label>
-          <div class="btn-row">
-            <button type="button" class="btn primary" id="chart-import-btn" data-i18n="chartImportBtn">Scrape &amp; import charts</button>
-          </div>
-          <div id="chart-summary" class="chart-summary"></div>
-        </section>
-
-        <section class="card chart-card" aria-labelledby="local-title">
-          <div class="card-head">
-            <h2 id="local-title" data-i18n="localTitle">Local chart lists</h2>
-            <p class="hint" data-i18n="localHint">Import the repository JSON/TXT lists (Billboard, DE, UK, Hungarian) with ranks, duplicate merging and optional enrichment.</p>
-          </div>
-          <div class="chart-sources" id="local-files">
-            <p class="hint" data-i18n="localNoFiles">No local list files found.</p>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span data-i18n="scope">Scope</span>
-              <select id="local-scope"></select>
-            </label>
-            <label class="field">
-              <span data-i18n="chartGenre">Default genre</span>
-              <select id="local-genre"></select>
-            </label>
-          </div>
-          <label class="check">
-            <input type="checkbox" id="local-enrich" checked>
-            <span data-i18n="localEnrich">Enrich imported songs (reuses the global song database cache)</span>
-          </label>
-          <label class="check">
-            <input type="checkbox" id="local-retry-missing" checked>
-            <span data-i18n="chartRetryMissing">Retry Deezer matching for entries still missing a track</span>
-          </label>
-          <label class="check">
-            <input type="checkbox" id="local-refresh">
-            <span data-i18n="bypassCache">Bypass HTTP cache</span>
-          </label>
-          <div class="btn-row">
-            <button type="button" class="btn primary" id="local-import-btn" data-i18n="localImportBtn">Import local lists</button>
-          </div>
-          <div id="local-summary" class="chart-summary"></div>
+            <div class="field-row">
+              <label class="field">
+                <span data-i18n="chartMetaSource">Chart key</span>
+                <input id="chart-meta-source" type="text" maxlength="64" placeholder="auto from the name">
+              </label>
+              <label class="field">
+                <span data-i18n="dbChartDate">Chart date</span>
+                <input id="chart-meta-date" type="text" maxlength="32" placeholder="YYYY-MM-DD">
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span data-i18n="chartMetaRankType">Ranking type</span>
+                <select id="chart-meta-rank-type"></select>
+              </label>
+              <label class="field">
+                <span data-i18n="chartMetaSourceUrl">Chart source URL</span>
+                <input id="chart-meta-url" type="text" maxlength="1000" placeholder="https://…">
+              </label>
+            </div>
+            <div class="btn-row">
+              <button type="submit" class="btn primary" data-i18n="save">Save</button>
+              <button type="button" class="btn ghost" id="chart-meta-clear" data-i18n="chartMetaClear">No chart</button>
+            </div>
+            <div id="chart-meta-summary" class="chart-summary"></div>
+          </form>
+          <details class="spec-details">
+            <summary data-i18n="specTitle">Song database format specification</summary>
+            <div id="db-spec" class="spec-body"></div>
+          </details>
         </section>
 
         <section class="card chart-card" aria-labelledby="global-title">
           <div class="card-head">
             <h2 id="global-title" data-i18n="globalTitle">Global song database</h2>
-            <p class="hint" data-i18n="globalHint">Shared deduplicated cache so each song is checked and enriched once across catalogs.</p>
+            <p class="hint" data-i18n="globalHint">Shared deduplicated cache so each song is checked and enriched once across catalogs. The same song can carry several charts here.</p>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn" id="global-sync-btn" data-i18n="globalSyncBtn">Sync current database</button>
-            <button type="button" class="btn primary" id="global-check-btn" data-i18n="globalCheckBtn">Check current database</button>
+            <button type="button" class="btn" id="global-sync-btn" data-i18n="globalSyncBtn">Sync selected database</button>
+            <button type="button" class="btn primary" id="global-check-btn" data-i18n="globalCheckBtn">Check selected database</button>
           </div>
           <div id="global-summary" class="chart-summary"></div>
         </section>
 
-        <section class="card chart-card" aria-labelledby="gaps-title">
+        <section class="card source-card" aria-labelledby="deezer-links-title">
           <div class="card-head">
-            <h2 id="gaps-title" data-i18n="deezerGaps">Find missing Deezer links</h2>
-            <p class="hint" data-i18n="deezerGapHint">Retry the Deezer search for songs of the active database that have no Deezer track (chart imports may have failed earlier).</p>
+            <h2 id="deezer-links-title" data-i18n="deezerLinksTitle">Missing Deezer links</h2>
+            <p class="hint" data-i18n="deezerLinksHint">Deezer = playback. Searches try fallback spellings (punctuation removed, accents folded, loose title+artist). Songs with only a local audio clip are listed separately.</p>
+          </div>
+          <div id="links-summary-deezer" class="chart-summary"></div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="repairLimit">Max songs</span>
+              <input id="links-limit-deezer" type="number" min="1" max="2000" value="25" inputmode="numeric">
+            </label>
+            <label class="check">
+              <input type="checkbox" id="links-missing-year-deezer">
+              <span data-i18n="onlyMissingYear">Only songs without a year</span>
+            </label>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn" id="gaps-scan-btn" data-i18n="deezerGapScan">Scan</button>
-            <button type="button" class="btn primary" id="gaps-run-btn" data-i18n="deezerGapRun">Repair in background</button>
+            <button type="button" class="btn" data-provider="deezer" data-action="rescan" data-i18n="linkRescan">Rescan</button>
+            <button type="button" class="btn primary" data-provider="deezer" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
+            <button type="button" class="btn" data-provider="deezer" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
           </div>
-          <div id="gaps-summary" class="chart-summary"></div>
+        </section>
+
+        <section class="card source-card" aria-labelledby="mb-links-title">
+          <div class="card-head">
+            <h2 id="mb-links-title" data-i18n="mbLinksTitle">Missing MusicBrainz links</h2>
+            <p class="hint" data-i18n="mbLinksHint">MusicBrainz is the primary year source. Missing recording links are searched with fallback spellings; finding a recording also stores its release year as evidence.</p>
+          </div>
+          <div id="links-summary-musicbrainz" class="chart-summary"></div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="repairLimit">Max songs</span>
+              <input id="links-limit-musicbrainz" type="number" min="1" max="2000" value="25" inputmode="numeric">
+            </label>
+            <label class="check">
+              <input type="checkbox" id="links-missing-year-musicbrainz">
+              <span data-i18n="onlyMissingYear">Only songs without a year</span>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn" data-provider="musicbrainz" data-action="rescan" data-i18n="linkRescan">Rescan</button>
+            <button type="button" class="btn primary" data-provider="musicbrainz" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
+            <button type="button" class="btn" data-provider="musicbrainz" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
+          </div>
+        </section>
+
+        <section class="card source-card" aria-labelledby="discogs-links-title">
+          <div class="card-head">
+            <h2 id="discogs-links-title" data-i18n="discogsLinksTitle">Missing Discogs links</h2>
+            <p class="hint" data-i18n="discogsLinksHint">Discogs releases identify the song and cross-check the year; they never set a year alone. Needs DISCOGS_PAT in .env.</p>
+          </div>
+          <div id="links-summary-discogs" class="chart-summary"></div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="repairLimit">Max songs</span>
+              <input id="links-limit-discogs" type="number" min="1" max="2000" value="25" inputmode="numeric">
+            </label>
+            <label class="check">
+              <input type="checkbox" id="links-missing-year-discogs">
+              <span data-i18n="onlyMissingYear">Only songs without a year</span>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn" data-provider="discogs" data-action="rescan" data-i18n="linkRescan">Rescan</button>
+            <button type="button" class="btn primary" data-provider="discogs" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
+            <button type="button" class="btn" data-provider="discogs" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
+          </div>
         </section>
 
         <section class="card" aria-labelledby="verify-title">
@@ -307,24 +378,10 @@
           <span class="sr-only" data-i18n="preview">Preview</span>
           <select id="f-preview">
             <option value="" data-i18n="anyPreview">Any preview state</option>
-            <option value="yes" data-i18n="withPreview">Has preview</option>
-            <option value="no" data-i18n="noPreview">No preview</option>
-          </select>
-        </label>
-        <label class="field">
-          <span class="sr-only" data-i18n="playable">Playable</span>
-          <select id="f-playable">
-            <option value="" data-i18n="anyPlayable">Playable or not</option>
-            <option value="yes" data-i18n="playableOnly">Playable only</option>
-            <option value="no" data-i18n="nonPlayable">Not playable</option>
-          </select>
-        </label>
-        <label class="field">
-          <span class="sr-only" data-i18n="active">Active</span>
-          <select id="f-active">
-            <option value="" data-i18n="anyActive">Active + archived</option>
-            <option value="true" data-i18n="activeOnly">Active</option>
-            <option value="false" data-i18n="inactiveOnly">Inactive</option>
+            <option value="has" data-i18n="withPreview">Has preview (Deezer or local)</option>
+            <option value="deezer" data-i18n="deezerPreview">Deezer preview</option>
+            <option value="local" data-i18n="localPreview">Local preview (audio clip)</option>
+            <option value="none" data-i18n="noPreview">No preview</option>
           </select>
         </label>
         <label class="field">
@@ -336,6 +393,15 @@
           </select>
         </label>
         <label class="field">
+          <span class="sr-only" data-i18n="linkFilter">Link</span>
+          <select id="f-link">
+            <option value="" data-i18n="anyLink">Any link state</option>
+            <option value="deezer" data-i18n="linkFilterDeezer">Linked to Deezer</option>
+            <option value="musicbrainz" data-i18n="linkFilterMusicBrainz">Linked to MusicBrainz</option>
+            <option value="discogs" data-i18n="linkFilterDiscogs">Linked to Discogs</option>
+          </select>
+        </label>
+        <label class="field">
           <span class="sr-only" data-i18n="sort">Sort</span>
           <select id="f-sort">
             <option value="id_asc" data-i18n="sortIdAsc">Newest last</option>
@@ -344,8 +410,8 @@
             <option value="year_desc" data-i18n="sortYearDesc">Year ↓</option>
             <option value="artist_asc" data-i18n="sortArtist">Artist A–Z</option>
             <option value="title_asc" data-i18n="sortTitle">Title A–Z</option>
-            <option value="chart_year_asc" data-i18n="sortChartYearAsc">Gameplay year ↑ (by title)</option>
-            <option value="chart_year_desc" data-i18n="sortChartYearDesc">Gameplay year ↓ (by title)</option>
+            <option value="chart_year_asc" data-i18n="sortChartYearAsc">Song year ↑ (by title)</option>
+            <option value="chart_year_desc" data-i18n="sortChartYearDesc">Song year ↓ (by title)</option>
             <option value="status_asc" data-i18n="sortStatus">Status</option>
             <option value="updated_desc" data-i18n="sortUpdated">Recently changed</option>
           </select>
@@ -353,16 +419,19 @@
         <div class="filter-group" role="group" aria-labelledby="chart-filter-label">
           <span class="filter-group-label" id="chart-filter-label" data-i18n="chartFilters">Chart rankings</span>
           <label class="field">
-            <span class="sr-only" data-i18n="chartSource">Chart / list</span>
-            <select id="f-chart-source"></select>
-          </label>
-          <label class="field">
             <span class="sr-only" data-i18n="chartYear">Chart year</span>
             <input id="f-chart-year" type="number" min="1850" max="2100" inputmode="numeric" placeholder="year">
           </label>
           <label class="field">
             <span class="sr-only" data-i18n="chartTop">Top placement</span>
-            <select id="f-chart-top"></select>
+            <select id="f-chart-top">
+              <option value="" data-i18n="chartAnyRank">All ranks</option>
+              <option value="3" data-i18n="chartTop3">Top 3</option>
+              <option value="5" data-i18n="chartTop5">Top 5</option>
+              <option value="10" data-i18n="chartTop10">Top 10</option>
+              <option value="20" data-i18n="chartTop20">Top 20</option>
+              <option value="50" data-i18n="chartTop50">Top 50</option>
+            </select>
           </label>
         </div>
         <label class="field per-page-field">
@@ -411,6 +480,7 @@
                 <th scope="col" data-i18n="thChart">Chart</th>
                 <th scope="col" data-i18n="thGenres">Genres</th>
                 <th scope="col" data-i18n="thScope">Scope</th>
+                <th scope="col" data-i18n="thLinks">Links</th>
                 <th scope="col" data-i18n="thPreview">Preview</th>
                 <th scope="col" data-i18n="thActions">Actions</th>
               </tr>
@@ -420,7 +490,7 @@
         </div>
         <div id="songs-empty" class="empty-state" hidden>
           <p data-i18n="noSongs">No songs match these filters.</p>
-          <p class="hint" data-i18n="noSongsHint">Import the legacy list from the CLI, run a preset above, or widen the filters.</p>
+          <p class="hint" data-i18n="noSongsHint">Import a prepared database with the Databases panel, run a preset above, or widen the filters.</p>
         </div>
         <div id="songs-loading" class="loading" hidden><span class="spinner"></span><span data-i18n="loading">Loading…</span></div>
       </div>
@@ -483,6 +553,6 @@
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/assets/app.js?v=console-fixes-2" defer></script>
+  <script src="/assets/app.js?v=console-admin-3" defer></script>
 </body>
 </html>

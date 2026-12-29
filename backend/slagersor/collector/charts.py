@@ -138,6 +138,7 @@ class ChartRow:
     artist: str
     title: str
     external_key: str
+    chart_date: str | None = None
     category: str | None = None
     rank: int | None = None
     placement_label: str | None = None

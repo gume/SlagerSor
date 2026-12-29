@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from . import databases
 from .collector.normalization import normalize_text, strip_cosmetic_annotations
 from .config import Settings, get_settings
 
@@ -59,6 +60,10 @@ CREATE TABLE IF NOT EXISTS global_songs (
     deezer_isrc TEXT,
     deezer_raw_json TEXT,
     evidence_json TEXT NOT NULL DEFAULT '[]',
+    charts_json TEXT NOT NULL DEFAULT '[]',
+    clips_json TEXT NOT NULL DEFAULT '[]',
+    discogs_release_id TEXT,
+    discogs_url TEXT,
     enriched_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -112,8 +117,87 @@ def _connect(settings: Settings | None = None) -> sqlite3.Connection:
         with _LOCK:
             if key not in _INITIALIZED:
                 connection.executescript(_SCHEMA)
+                _ensure_columns(connection)
                 _INITIALIZED.add(key)
+    else:
+        _ensure_columns(connection)
     return connection
+
+
+def _ensure_columns(connection: sqlite3.Connection) -> None:
+    """Add columns introduced after the first global-store schema."""
+    existing = {
+        str(row[1])
+        for row in connection.execute("PRAGMA table_info(global_songs)").fetchall()
+    }
+    additions = {
+        "charts_json": "TEXT NOT NULL DEFAULT '[]'",
+        "clips_json": "TEXT NOT NULL DEFAULT '[]'",
+        "discogs_release_id": "TEXT",
+        "discogs_url": "TEXT",
+    }
+    changed = False
+    for name, ddl in additions.items():
+        if name not in existing:
+            connection.execute(f"ALTER TABLE global_songs ADD COLUMN {name} {ddl}")
+            changed = True
+    if changed:
+        connection.commit()
+
+
+def rename_database_source(old_name: str, new_name: str, settings: Settings | None = None) -> None:
+    if not old_name or not new_name or old_name == new_name:
+        return
+    with _LOCK:
+        connection = _connect(settings)
+        try:
+            row = connection.execute(
+                "SELECT 1 FROM global_song_sources WHERE database_name = ? LIMIT 1",
+                (old_name,),
+            ).fetchone()
+            if row is None:
+                return
+            connection.execute(
+                "UPDATE OR IGNORE global_song_sources SET database_name = ? "
+                "WHERE database_name = ?",
+                (new_name, old_name),
+            )
+            connection.execute(
+                "DELETE FROM global_song_sources WHERE database_name = ?", (old_name,)
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+
+def lookup_source_paths(title: str, artist: str, settings: Settings | None = None) -> list[Path]:
+    """Catalog files where this song was searched and no Deezer track was found.
+
+    A later successful lookup clears the marker (the record then has a Deezer
+    id), so only still-missing songs count as "already tried".
+    """
+    key = song_key(title, artist)
+    with _LOCK:
+        connection = _connect(settings)
+        try:
+            row = connection.execute(
+                "SELECT id, enriched_at, deezer_id FROM global_songs WHERE dedupe_key = ?",
+                (key,),
+            ).fetchone()
+            if row is None or not row["enriched_at"] or row["deezer_id"]:
+                return []
+            paths: list[Path] = []
+            for source in connection.execute(
+                "SELECT database_name FROM global_song_sources WHERE global_song_id = ?",
+                (int(row["id"]),),
+            ).fetchall():
+                try:
+                    paths.append(databases._database_path_by_name(str(source["database_name"])))
+                except (KeyError, ValueError):
+                    continue
+            return paths
+        finally:
+            connection.close()
 
 
 def reset_for_tests() -> None:
@@ -145,6 +229,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["genres"] = _json_loads(data.pop("genres_json", "[]"), [])
     data["evidence"] = _json_loads(data.pop("evidence_json", "[]"), [])
+    data["charts"] = _json_loads(data.pop("charts_json", "[]"), [])
+    data["clips"] = _json_loads(data.pop("clips_json", "[]"), [])
     raw_json = data.pop("deezer_raw_json", None)
     data["deezer_raw"] = _json_loads(raw_json, None) if raw_json else None
     return data
@@ -364,6 +450,45 @@ def _snapshot_from_song(song: Any) -> dict[str, Any]:
         )
     raw = track.raw if track is not None and isinstance(track.raw, dict) else None
     isrc = raw.get("isrc") if raw else None
+    charts: list[dict[str, Any]] = []
+    for entry in getattr(song, "chart_entries", None) or []:
+        chart_raw = entry.raw if isinstance(getattr(entry, "raw", None), dict) else {}
+        charts.append(
+            {
+                "source": entry.chart_source or "",
+                "chart_name": entry.chart_name,
+                "chart_year": int(entry.chart_year) if entry.chart_year is not None else None,
+                "chart_date": getattr(entry, "chart_date", None),
+                "rank": entry.rank,
+                "placement_label": entry.placement_label,
+                "category": entry.category,
+                "weeks_on_chart": entry.weeks_on_chart,
+                "peak_rank": entry.peak_rank,
+                "source_url": entry.source_url,
+                "external_key": entry.external_key,
+                "list_position": chart_raw.get("list_position"),
+            }
+        )
+    clips: list[dict[str, Any]] = []
+    for clip in getattr(song, "clips", None) or []:
+        clip_path = getattr(clip, "path", None)
+        has_file = bool(
+            clip.status == "ready"
+            and clip_path
+            and Path(str(clip_path)).exists()
+        )
+        clips.append(
+            {
+                "provider": clip.provider,
+                "status": clip.status,
+                "video_id": clip.video_id,
+                "video_title": clip.video_title,
+                "start_s": clip.start_s,
+                "length_s": clip.length_s,
+                "has_file": has_file,
+                "discogs_release_id": getattr(clip, "discogs_release_id", None),
+            }
+        )
     return {
         "dedupe_key": song_key(song.title, song.artist),
         "title": song.title,
@@ -376,6 +501,8 @@ def _snapshot_from_song(song: Any) -> dict[str, Any]:
         "mb_recording_id": song.mb_recording_id,
         "mb_release_group_id": song.mb_release_group_id,
         "wikidata_qid": song.wikidata_qid,
+        "discogs_release_id": getattr(song, "discogs_release_id", None),
+        "discogs_url": getattr(song, "discogs_url", None),
         "genres": sorted({genre.slug for genre in song.genres}),
         "deezer_id": str(track.external_id) if track is not None else None,
         "deezer_title": track.title if track is not None else None,
@@ -388,6 +515,8 @@ def _snapshot_from_song(song: Any) -> dict[str, Any]:
         "deezer_isrc": isrc,
         "deezer_raw": raw,
         "evidence": evidence,
+        "charts": charts,
+        "clips": clips,
     }
 
 
@@ -463,17 +592,21 @@ def record_song(
                 cursor = conn.execute(
                     "INSERT INTO global_songs ("
                     "dedupe_key, title, artist, year, year_date, year_precision, year_status, "
-                    "status_note, mb_recording_id, mb_release_group_id, wikidata_qid, genres_json, "
+                    "status_note, mb_recording_id, mb_release_group_id, wikidata_qid, "
+                    "discogs_release_id, discogs_url, genres_json, "
                     "deezer_id, deezer_title, deezer_artist, deezer_album, deezer_release_date, "
                     "deezer_duration_ms, deezer_bpm, deezer_preview_url, deezer_isrc, "
-                    "deezer_raw_json, evidence_json, enriched_at, created_at, updated_at"
-                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "deezer_raw_json, evidence_json, charts_json, clips_json, "
+                    "enriched_at, created_at, updated_at"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         snapshot["dedupe_key"], snapshot["title"], snapshot["artist"],
                         snapshot["year"], snapshot["year_date"], snapshot["year_precision"],
                         snapshot["year_status"], snapshot["status_note"],
                         snapshot["mb_recording_id"], snapshot["mb_release_group_id"],
-                        snapshot["wikidata_qid"], json.dumps(snapshot["genres"], ensure_ascii=False),
+                        snapshot["wikidata_qid"], snapshot.get("discogs_release_id"),
+                        snapshot.get("discogs_url"),
+                        json.dumps(snapshot["genres"], ensure_ascii=False),
                         snapshot["deezer_id"], snapshot["deezer_title"], snapshot["deezer_artist"],
                         snapshot["deezer_album"], snapshot["deezer_release_date"],
                         snapshot["deezer_duration_ms"], snapshot["deezer_bpm"],
@@ -481,6 +614,8 @@ def record_song(
                         json.dumps(snapshot["deezer_raw"], ensure_ascii=False)
                         if snapshot["deezer_raw"] is not None else None,
                         json.dumps(snapshot["evidence"], ensure_ascii=False),
+                        json.dumps(snapshot.get("charts") or [], ensure_ascii=False),
+                        json.dumps(snapshot.get("clips") or [], ensure_ascii=False),
                         enriched_at, now, now,
                     ),
                 )
@@ -508,9 +643,45 @@ def record_song(
                 merged_genres = sorted(
                     set(existing.get("genres") or []) | set(snapshot["genres"])
                 )
+                existing_charts = existing.get("charts") or []
+                merged_charts = list(existing_charts)
+                seen_charts = {
+                    (
+                        item.get("source"),
+                        item.get("chart_year"),
+                        item.get("chart_date"),
+                        item.get("rank"),
+                        item.get("external_key"),
+                    )
+                    for item in merged_charts
+                }
+                for item in snapshot.get("charts") or []:
+                    sig = (
+                        item.get("source"),
+                        item.get("chart_year"),
+                        item.get("chart_date"),
+                        item.get("rank"),
+                        item.get("external_key"),
+                    )
+                    if sig not in seen_charts:
+                        merged_charts.append(item)
+                        seen_charts.add(sig)
+                existing_clips = existing.get("clips") or []
+                merged_clips = list(existing_clips)
+                seen_clips = {
+                    (item.get("provider"), item.get("video_id"), item.get("status"), item.get("has_file"))
+                    for item in merged_clips
+                }
+                for item in snapshot.get("clips") or []:
+                    sig = (item.get("provider"), item.get("video_id"), item.get("status"), item.get("has_file"))
+                    if sig not in seen_clips:
+                        merged_clips.append(item)
+                        seen_clips.add(sig)
                 fields: dict[str, Any] = {
                     "evidence_json": json.dumps(merged_evidence, ensure_ascii=False),
                     "genres_json": json.dumps(merged_genres, ensure_ascii=False),
+                    "charts_json": json.dumps(merged_charts, ensure_ascii=False),
+                    "clips_json": json.dumps(merged_clips, ensure_ascii=False),
                     "updated_at": now,
                 }
                 if enriched_at and (prefer_incoming or not existing.get("enriched_at")):
@@ -519,6 +690,7 @@ def record_song(
                     for field in (
                         "year", "year_date", "year_precision", "year_status", "status_note",
                         "mb_recording_id", "mb_release_group_id", "wikidata_qid",
+                        "discogs_release_id", "discogs_url",
                         "deezer_id", "deezer_title", "deezer_artist", "deezer_album",
                         "deezer_release_date", "deezer_duration_ms", "deezer_bpm",
                         "deezer_preview_url", "deezer_isrc", "deezer_raw_json",
@@ -533,6 +705,7 @@ def record_song(
                     for field in (
                         "title", "artist", "year", "year_date", "year_precision",
                         "status_note", "mb_recording_id", "mb_release_group_id", "wikidata_qid",
+                        "discogs_release_id", "discogs_url",
                         "deezer_id", "deezer_title", "deezer_artist", "deezer_album",
                         "deezer_release_date", "deezer_duration_ms", "deezer_bpm",
                         "deezer_preview_url", "deezer_isrc", "deezer_raw_json",
@@ -552,14 +725,19 @@ def record_song(
                 _upsert_key(conn, key_type, key_value, global_id, now=now)
 
             if db_label:
-                conn.execute(
-                    "INSERT INTO global_song_sources "
-                    "(global_song_id, database_name, chart_source, first_seen_at, last_seen_at) "
-                    "VALUES (?, ?, ?, ?, ?) "
-                    "ON CONFLICT(global_song_id, database_name, chart_source) DO UPDATE SET "
-                    "last_seen_at = excluded.last_seen_at",
-                    (global_id, db_label, chart_source or "", now, now),
+                source_keys = {chart_source or ""}
+                source_keys.update(
+                    str(item.get("source") or "") for item in snapshot.get("charts") or []
                 )
+                for source_key in sorted(source_keys):
+                    conn.execute(
+                        "INSERT INTO global_song_sources "
+                        "(global_song_id, database_name, chart_source, first_seen_at, last_seen_at) "
+                        "VALUES (?, ?, ?, ?, ?) "
+                        "ON CONFLICT(global_song_id, database_name, chart_source) DO UPDATE SET "
+                        "last_seen_at = excluded.last_seen_at",
+                        (global_id, db_label, source_key, now, now),
+                    )
             conn.commit()
             return global_id
         except Exception:
@@ -686,6 +864,13 @@ def apply_record_to_song(session: Any, song: Any, record: dict[str, Any]) -> dic
         )
         result["evidence_updated"] += 1
 
+    # Source identities cached by the global song database (Discogs release,
+    # MusicBrainz recording). They identify the song; they never set a year.
+    if record.get("discogs_release_id") and not getattr(song, "discogs_release_id", None):
+        song.discogs_release_id = str(record["discogs_release_id"])
+        song.discogs_url = record.get("discogs_url")
+        result["evidence_updated"] += 1
+
     if not song.year_locked and (
         result["track_added"] or result["evidence_updated"] or record.get("enriched_at")
     ):
@@ -741,6 +926,32 @@ def stats(settings: Settings | None = None, *, recent_checks: int = 5) -> dict[s
                 ).fetchone()[0]
                 or 0
             )
+            with_charts = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM global_songs WHERE charts_json IS NOT NULL AND charts_json NOT IN ('', '[]')"
+                ).fetchone()[0]
+                or 0
+            )
+            clip_rows = conn.execute(
+                "SELECT id, title, artist, deezer_id, clips_json FROM global_songs "
+                "WHERE clips_json IS NOT NULL AND clips_json NOT IN ('', '[]') "
+                "ORDER BY updated_at DESC, id DESC"
+            ).fetchall()
+            local_clip_songs: list[dict[str, Any]] = []
+            for row in clip_rows:
+                clips = _json_loads(row["clips_json"], [])
+                if not clips:
+                    continue
+                local_clip_songs.append(
+                    {
+                        "id": int(row["id"]),
+                        "title": row["title"],
+                        "artist": row["artist"],
+                        "deezer_id": row["deezer_id"],
+                        "clips": clips,
+                        "has_local_clip": any(bool(clip.get("has_file")) for clip in clips),
+                    }
+                )
             status_rows = conn.execute(
                 "SELECT year_status, COUNT(*) AS count FROM global_songs GROUP BY year_status"
             ).fetchall()
@@ -763,6 +974,9 @@ def stats(settings: Settings | None = None, *, recent_checks: int = 5) -> dict[s
                 "total_songs": songs,
                 "enriched_songs": enriched,
                 "songs_with_deezer": with_deezer,
+                "songs_with_charts": with_charts,
+                "songs_with_local_clips": sum(1 for item in local_clip_songs if item["has_local_clip"]),
+                "local_clip_songs": local_clip_songs[:100],
                 "duplicate_keys": max(0, sum(int(row["count"] or 0) for row in key_rows) - songs),
                 "statuses": {str(row["year_status"]): int(row["count"]) for row in status_rows},
                 "key_counts": {str(row["key_type"]): int(row["count"]) for row in key_rows},
@@ -815,6 +1029,8 @@ def check_database(
                 selectinload(Song.external_tracks),
                 selectinload(Song.evidence),
                 selectinload(Song.genres),
+                selectinload(Song.clips),
+                selectinload(Song.chart_entries),
             ).order_by(Song.id)
         ).all()
     )
@@ -890,6 +1106,11 @@ def check_database(
         "local_duplicates": duplicate_groups[:50],
         "chart_entries": int(session.scalar(select(func.count(ChartEntry.id))) or 0),
         "chart_sources": {str(source): int(count) for source, count in by_source_rows},
+        "local_clips": sum(
+            1
+            for song in songs
+            if any(clip.status == "ready" and clip.path for clip in song.clips)
+        ),
         "local_statuses": {
             str(status): int(count)
             for status, count in session.execute(

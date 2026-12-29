@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +36,36 @@ def project_data_dir() -> Path:
 def active_file(settings: Settings | None = None) -> Path:
     current = settings or get_settings()
     return Path(current.data_dir) / ACTIVE_FILE_NAME
+
+
+from .database_spec import CHART_RANK_TYPES  # noqa: E402  (shared with the spec page)
+
+REQUIRED_SQLITE_TABLES: dict[str, tuple[str, ...]] = {
+    "songs": ("id", "title", "artist", "year", "year_status", "scope", "active"),
+    "external_tracks": ("id", "song_id", "provider", "external_id", "title", "artist"),
+    "year_evidence": ("id", "song_id", "source", "external_id"),
+    "genres": ("id", "slug", "name_en", "name_hu"),
+    "song_genres": ("song_id", "genre_id"),
+    "chart_entries": ("id", "song_id", "chart_source", "chart_name", "chart_year", "external_key"),
+}
+_META_SCHEMA = """
+CREATE TABLE IF NOT EXISTS database_meta (
+    id INTEGER PRIMARY KEY,
+    chart_name VARCHAR(300),
+    chart_source VARCHAR(64),
+    source_url TEXT,
+    chart_date VARCHAR(32),
+    rank_type VARCHAR(32),
+    notes TEXT,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    CONSTRAINT ck_database_meta_single_row CHECK (id = 1)
+)
+"""
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" ", timespec="seconds")
 
 
 def _sqlite_path(url: str | None) -> Path | None:
@@ -225,6 +259,442 @@ def databases_payload(settings: Settings | None = None) -> dict[str, Any]:
         "items": items,
         "directory": str(database_dir(current)),
     }
+
+
+def active_database_name(settings: Settings | None = None) -> str:
+    current = settings or get_settings()
+    url = effective_database_url(current)
+    for item in list_databases(current, include_counts=False):
+        if item["url"] == url:
+            return str(item["name"])
+    return _default_name(url, current)
+
+
+def _database_path_by_name(name: str | None, settings: Settings | None = None) -> Path:
+    current = settings or get_settings()
+    if not name:
+        raw = str(databases_payload(current)["active"]["name"])
+    else:
+        raw = str(name)
+    for item in list_databases(current, include_counts=False):
+        if item["name"] == raw:
+            path = _sqlite_path(item["url"])
+            if path is None:
+                raise ValueError(f"Database {raw} is not a SQLite file")
+            return path
+    if is_valid_database_name(raw):
+        return database_dir(current) / f"{raw}.db"
+    raise KeyError(f"Unknown database: {raw}")
+
+
+def _ensure_meta_schema(path: Path) -> None:
+    connection = sqlite3.connect(str(path), timeout=30)
+    try:
+        connection.executescript(_META_SCHEMA)
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _slug_chart_source(value: str | None) -> str | None:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return None
+    cleaned = re.sub(r"[^a-z0-9]+", "_", raw).strip("_")
+    if not cleaned:
+        return None
+    if not cleaned[0].isalnum():
+        cleaned = f"chart_{cleaned}"
+    return cleaned[:64]
+
+
+def read_chart_meta(
+    name: str | None = None, settings: Settings | None = None
+) -> dict[str, Any]:
+    current = settings or get_settings()
+    label = name or active_database_name(current)
+    try:
+        path = _database_path_by_name(name, current)
+    except (KeyError, ValueError):
+        path = None
+    result: dict[str, Any] = {
+        "database": label,
+        "chart_name": None,
+        "chart_source": None,
+        "source_url": None,
+        "chart_date": None,
+        "rank_type": None,
+        "notes": None,
+        "entry_count": 0,
+        "years": [],
+        "inferred_sources": [],
+        "has_chart": False,
+    }
+    if path is None or not path.exists():
+        return result
+    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    connection.row_factory = sqlite3.Row
+    try:
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        if "database_meta" in tables:
+            row = connection.execute(
+                "SELECT chart_name, chart_source, source_url, chart_date, rank_type, notes "
+                "FROM database_meta WHERE id = 1"
+            ).fetchone()
+            if row is not None:
+                for key in ("chart_name", "chart_source", "source_url", "chart_date", "rank_type", "notes"):
+                    result[key] = row[key]
+        if "chart_entries" in tables:
+            result["entry_count"] = int(
+                connection.execute("SELECT COUNT(*) FROM chart_entries").fetchone()[0] or 0
+            )
+            result["years"] = [
+                int(row[0])
+                for row in connection.execute(
+                    "SELECT DISTINCT chart_year FROM chart_entries ORDER BY chart_year"
+                ).fetchall()
+            ]
+            result["inferred_sources"] = [
+                {"source": row[0], "chart_name": row[1], "entries": int(row[2] or 0)}
+                for row in connection.execute(
+                    "SELECT chart_source, chart_name, COUNT(*) AS n FROM chart_entries "
+                    "GROUP BY chart_source, chart_name ORDER BY n DESC, chart_source"
+                ).fetchall()
+            ]
+    except sqlite3.Error:
+        pass
+    finally:
+        connection.close()
+    result["has_chart"] = bool(
+        result.get("chart_name") or result.get("chart_source") or result["entry_count"]
+    )
+    return result
+
+
+def write_chart_meta(
+    name: str | None,
+    payload: dict[str, Any],
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    current = settings or get_settings()
+    label = name or active_database_name(current)
+    try:
+        path = _database_path_by_name(name, current)
+    except (KeyError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
+    if not path.exists():
+        raise KeyError(f"Unknown database: {label}")
+    _ensure_meta_schema(path)
+    existing = read_chart_meta(label, current)
+    values = {key: existing.get(key) for key in ("chart_name", "chart_source", "source_url", "chart_date", "rank_type", "notes")}
+    for key in ("chart_name", "source_url", "chart_date", "rank_type", "notes"):
+        if key in payload:
+            value = payload.get(key)
+            text = str(value).strip() if value is not None else ""
+            values[key] = text or None
+    if "chart_source" in payload:
+        values["chart_source"] = _slug_chart_source(payload.get("chart_source"))
+    elif "chart_name" in payload and values.get("chart_name") and not values.get("chart_source"):
+        values["chart_source"] = _slug_chart_source(values.get("chart_name"))
+    if values.get("rank_type") and values["rank_type"] not in CHART_RANK_TYPES:
+        raise ValueError(f"rank_type must be one of: {', '.join(CHART_RANK_TYPES)}")
+    if values.get("chart_date"):
+        date_value = str(values["chart_date"])
+        if not re.match(r"^\d{4}(?:-\d{2}(?:-\d{2})?)?$", date_value):
+            raise ValueError("chart_date must be YYYY, YYYY-MM or YYYY-MM-DD")
+    now = _now_iso()
+    connection = sqlite3.connect(str(path), timeout=30)
+    try:
+        connection.execute(
+            "INSERT INTO database_meta (id, chart_name, chart_source, source_url, chart_date, "
+            "rank_type, notes, created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET chart_name=excluded.chart_name, "
+            "chart_source=excluded.chart_source, source_url=excluded.source_url, "
+            "chart_date=excluded.chart_date, rank_type=excluded.rank_type, "
+            "notes=excluded.notes, updated_at=excluded.updated_at",
+            (
+                values["chart_name"],
+                values["chart_source"],
+                values["source_url"],
+                values["chart_date"],
+                values["rank_type"],
+                values["notes"],
+                now,
+                now,
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    return read_chart_meta(label, current)
+
+
+def _seed_database_url(url: str) -> None:
+    from sqlalchemy.orm import sessionmaker
+
+    from . import db
+    from .collector import service
+
+    engine = db._make_engine(url)
+    try:
+        Session = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+        with Session() as session:
+            service.seed_genres(session)
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+def create_database(
+    name: str,
+    *,
+    chart: dict[str, Any] | None = None,
+    activate: bool = True,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    current = settings or get_settings()
+    value = str(name or "").strip()
+    if not is_valid_database_name(value):
+        raise ValueError(
+            "Invalid database name. Use letters, digits, '.', '_' or '-' (no path or .db suffix)."
+        )
+    directory = database_dir(current)
+    path = directory / f"{value}.db"
+    if path.exists() or any(
+        item["name"] == value for item in list_databases(current, include_counts=False)
+    ):
+        raise FileExistsError(f"Database already exists: {value}")
+    directory.mkdir(parents=True, exist_ok=True)
+    url = _url_for_path(path)
+    from . import db
+
+    db.run_migrations(url)
+    _seed_database_url(url)
+    if chart:
+        write_chart_meta(value, chart, current)
+    if activate:
+        return activate_database(value, settings=current)
+    return _describe(url, value, effective_database_url(current), current)
+
+
+def _sqlite_sidecars(path: Path) -> list[Path]:
+    return [Path(f"{path}{suffix}") for suffix in ("-wal", "-shm")]
+
+
+def rename_database(
+    old_name: str,
+    new_name: str,
+    *,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    current = settings or get_settings()
+    old = str(old_name or "").strip()
+    new = str(new_name or "").strip()
+    if not is_valid_database_name(new):
+        raise ValueError(
+            "Invalid new database name. Use letters, digits, '.', '_' or '-' (no path or .db suffix)."
+        )
+    if old == new:
+        raise ValueError("The new database name is the same as the old one")
+    source = _database_path_by_name(old, current)
+    if not source.exists():
+        raise KeyError(f"Unknown database: {old}")
+    directory = database_dir(current)
+    if source.resolve().parent != directory.resolve():
+        raise ValueError("Only databases in the writable data/databases folder can be renamed")
+    destination = directory / f"{new}.db"
+    if destination.exists() or any(
+        item["name"] == new for item in list_databases(current, include_counts=False)
+    ):
+        raise FileExistsError(f"Database already exists: {new}")
+    source_url = _url_for_path(source)
+    destination_url = _url_for_path(destination)
+    active_url = effective_database_url(current)
+    was_active = active_url == source_url
+    if not was_active:
+        # Never move a file out from under a live connection (e.g. an
+        # already-configured engine pointing at an inactive database).
+        from . import db as db_module
+
+        if db_module.current_database_url() == source_url:
+            raise ValueError(
+                "This database is in use by the running backend; restart before renaming it"
+            )
+    from . import db
+
+    with _SWITCH_LOCK:
+        from .server.jobs import _STATE_LOCK
+
+        with _STATE_LOCK:
+            if was_active:
+                try:
+                    conn = sqlite3.connect(str(source), timeout=30)
+                    try:
+                        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    finally:
+                        conn.close()
+                except sqlite3.Error:
+                    pass
+                db.reset_engine()
+            os.replace(source, destination)
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(f"{source}{suffix}")
+                if sidecar.exists():
+                    os.replace(sidecar, Path(f"{destination}{suffix}"))
+            if was_active:
+                _persist_active(destination_url, current)
+                db.configure_engine(destination_url)
+    from . import global_store
+
+    global_store.rename_database_source(old, new)
+    return _describe(destination_url, new, effective_database_url(current), current)
+
+
+def export_database(
+    name: str | None = None, *, settings: Settings | None = None
+) -> tuple[str, bytes]:
+    current = settings or get_settings()
+    label = name or active_database_name(current)
+    path = _database_path_by_name(label, current)
+    if not path.exists():
+        raise KeyError(f"Unknown database: {label}")
+    handle = tempfile.NamedTemporaryFile(prefix="slagersor-export-", suffix=".db", delete=False)
+    tmp_path = Path(handle.name)
+    handle.close()
+    try:
+        source = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+        destination = sqlite3.connect(str(tmp_path))
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        return f"{label}.db", tmp_path.read_bytes()
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def validate_sqlite_database(path: Path) -> None:
+    if not path.exists() or path.stat().st_size < 100:
+        raise ValueError("The uploaded file is not a valid SQLite database")
+    header = path.read_bytes()[:16]
+    if header != b"SQLite format 3\x00":
+        raise ValueError("The uploaded file is not a SQLite database")
+    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    try:
+        try:
+            check = connection.execute("PRAGMA integrity_check").fetchall()
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(f"SQLite integrity check failed: {exc}") from exc
+        if not check or str(check[0][0]).lower() != "ok":
+            raise ValueError("SQLite integrity check failed")
+        tables: dict[str, set[str]] = {}
+        try:
+            table_rows = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+            for row in table_rows:
+                table = str(row[0])
+                columns = {
+                    str(col[1])
+                    for col in connection.execute(f"PRAGMA table_info('{table}')").fetchall()
+                }
+                tables[table] = columns
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(f"Not a readable SlágerSor song database: {exc}") from exc
+        for table, required in REQUIRED_SQLITE_TABLES.items():
+            if table not in tables:
+                raise ValueError(f"Not a SlágerSor song database: missing table {table}")
+            missing = [column for column in required if column not in tables[table]]
+            if missing:
+                raise ValueError(
+                    f"Not a SlágerSor song database: table {table} is missing {', '.join(missing)}"
+                )
+    finally:
+        connection.close()
+
+
+def import_database(
+    name: str,
+    data: bytes,
+    *,
+    overwrite: bool = False,
+    activate: bool = False,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    current = settings or get_settings()
+    value = str(name or "").strip()
+    if value.lower().endswith((".db", ".sqlite", ".sqlite3")):
+        value = Path(value).stem
+    if not is_valid_database_name(value):
+        raise ValueError(
+            "Invalid database name. Use letters, digits, '.', '_' or '-' (no path or .db suffix)."
+        )
+    directory = database_dir(current)
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / f"{value}.db"
+    if destination.exists() and not overwrite:
+        raise FileExistsError(f"Database already exists: {value}")
+    tmp_path = directory / f".{value}.{os.getpid()}.importing"
+    sidecars: list[Path] = []
+    try:
+        tmp_path.write_bytes(data)
+        validate_sqlite_database(tmp_path)
+        from . import db
+
+        url = _url_for_path(tmp_path)
+        db.run_migrations(url)
+        # Flush any WAL before moving the validated file into place.
+        conn = sqlite3.connect(str(tmp_path), timeout=30)
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+        if destination.exists():
+            # Replacing an existing unselected catalog: move old sidecars away.
+            try:
+                conn = sqlite3.connect(str(destination), timeout=30)
+                try:
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                pass
+        _seed_database_url(url)
+        conn = sqlite3.connect(str(tmp_path), timeout=30)
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+        for suffix in ("-wal", "-shm"):
+            Path(f"{tmp_path}{suffix}").unlink(missing_ok=True)
+        if destination.exists():
+            connection = sqlite3.connect(str(destination), timeout=30)
+            try:
+                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                connection.close()
+        os.replace(tmp_path, destination)
+        for suffix in ("-wal", "-shm"):
+            side = Path(f"{tmp_path}{suffix}")
+            old_side = Path(f"{destination}{suffix}")
+            if old_side.exists():
+                old_side.unlink(missing_ok=True)
+            if side.exists():
+                os.replace(side, Path(f"{destination}{suffix}"))
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        for suffix in ("-wal", "-shm"):
+            Path(f"{tmp_path}{suffix}").unlink(missing_ok=True)
+        raise
+    if activate:
+        return activate_database(value, settings=current)
+    return _describe(_url_for_path(destination), value, effective_database_url(current), current)
 
 
 def activate_database(

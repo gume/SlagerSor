@@ -1786,3 +1786,240 @@ a {
 
 .clip-candidate .hint { grid-column: 1; }
 .clip-candidate .btn { grid-row: 1 / span 2; grid-column: 2; }
+
+/* ---------- Admin overhaul: balanced desktop columns ---------- */
+
+/* Medium/wide screens: near-equal columns; the collect form is tall, the
+   right stack holds small cards, so neither column becomes a long tail. */
+.columns {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+@media (min-width: 1240px) {
+  .columns {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  }
+}
+
+.side-stack {
+  align-content: start;
+}
+
+.collect-target {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.collect-target strong {
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+/* ---------- Database management ---------- */
+
+.db-manage-card {
+  border-color: var(--accent);
+}
+
+.db-manage-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(260px, 1fr) minmax(0, 1.3fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.db-form,
+.db-io,
+.db-list-manage {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+@media (max-width: 1180px) {
+  .db-manage-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .db-list-manage {
+    grid-column: 1 / -1;
+  }
+}
+
+.db-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  font-size: 0.82rem;
+  margin: 0;
+}
+
+.db-facts dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.db-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+}
+
+.db-manage-list {
+  display: grid;
+  gap: 6px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.db-manage-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.db-manage-row.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.db-manage-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.db-manage-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.db-manage-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+/* ---------- Source link sections ---------- */
+
+.source-card .chart-summary-row.lead {
+  border-top: 0;
+  padding-top: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.source-card.not-configured {
+  border-style: dashed;
+}
+
+.links-cell {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.link-badge {
+  display: inline-block;
+  min-width: 20px;
+  height: 20px;
+  line-height: 18px;
+  text-align: center;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  border: 1px solid var(--border-strong);
+  color: var(--muted);
+  background: var(--surface-3);
+}
+
+.link-badge.ok {
+  border-color: var(--ok, #2f8f5b);
+  color: var(--ok, #2f8f5b);
+}
+
+.link-badge.missing {
+  border-style: dashed;
+  color: var(--danger, #b23b3b);
+}
+
+/* ---------- Database chart metadata + specification ---------- */
+
+.chart-card .form-grid {
+  margin-top: 6px;
+}
+
+.spec-details {
+  margin-top: 10px;
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+
+.spec-details summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.spec-body {
+  display: grid;
+  gap: 10px;
+  font-size: 0.8rem;
+  margin-top: 8px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.spec-body h4 {
+  font-size: 0.8rem;
+  margin: 6px 0 0;
+}
+
+.spec-steps,
+.spec-columns {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 3px;
+}
+
+.spec-columns code,
+.spec-body code {
+  font-size: 0.75rem;
+}
+
+.spec-table summary {
+  font-size: 0.82rem;
+}
+
+.spec-example {
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 0.74rem;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
+/* Catalog table: 10 columns stay readable on a notebook screen. */
+.songs-table th,
+.songs-table td {
+  font-size: 0.8rem;
+}
+
+.songs-table td[data-col="links"] {
+  white-space: nowrap;
+}

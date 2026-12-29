@@ -117,6 +117,18 @@ class FakeDeezer:
         pass
 
 
+@pytest.fixture(autouse=True)
+def _isolated_providers(monkeypatch):
+    """Tests never reach Discogs: its client runs for real when a token is set.
+
+    Tests that exercise the Discogs cross-check install their own fake.
+    """
+    from slagersor.collector import discogs as discogs_module
+
+    monkeypatch.setattr(discogs_module, "has_token", lambda settings=None: False)
+    monkeypatch.setattr(discogs_module, "find", lambda *args, **kwargs: None)
+
+
 class FakeMusicBrainz:
     def __init__(
         self,

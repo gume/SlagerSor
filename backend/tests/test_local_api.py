@@ -184,52 +184,82 @@ def test_local_import_job_global_stats_check_and_sync(client, monkeypatch, tmp_p
     assert len(specs) == 2
 
 
-def test_local_list_console_controls_are_wired(client):
+def test_console_controls_are_wired(client):
     index = client.get("/").text
     for marker in (
-        'id="local-title"',
-        'id="local-files"',
-        'id="local-scope"',
-        'id="local-enrich"',
-        'id="local-import-btn"',
-        'id="local-summary"',
+        # Removed: chart scraping and local list imports are external tooling.
         'id="global-title"',
         'id="global-summary"',
         'id="global-sync-btn"',
         'id="global-check-btn"',
+        # Database management (new database, rename, export/import).
+        'id="db-manage"',
+        'id="db-create-form"',
+        'id="db-manage-list"',
+        'id="db-import-file"',
+        'id="db-export-btn"',
+        # One chart per database + the format specification.
+        'id="chart-meta-form"',
+        'id="db-spec"',
+        'data-i18n="specTitle"',
+        # Catalog filters: preview by source, links, chart year + top list.
+        'id="f-preview"',
+        'id="f-link"',
+        'id="f-chart-year"',
+        'id="f-chart-top"',
+        'id="f-chart-source"',
+        'id="f-playable"',
+        'id="f-active"',
+        'id="chart-import-btn"',
+        'id="local-import-btn"',
     ):
-        assert marker in index
+        if marker.startswith('data-'):
+            assert marker in index, marker
+        else:
+            present = f'{marker} ' in index or f'{marker}>' in index
+            removed = marker in {
+                'id="f-chart-source"',
+                'id="f-playable"',
+                'id="f-active"',
+                'id="chart-import-btn"',
+                'id="local-import-btn"',
+            }
+            assert (not present) if removed else present, marker
     js = client.get("/assets/app.js").text
     for marker in (
-        "/api/lists",
-        "/api/lists/import",
         "/api/global",
         "/api/global/sync",
         "/api/global/check",
-        "loadLocalFiles",
-        "startLocalImport",
         "renderGlobal",
         "syncGlobal",
         "checkGlobal",
-        "jobLocalImport",
         "jobGlobalSync",
-        "localTitle",
         "globalTitle",
-        # Chart rankings filter row (top N of a chart year).
-        "f-chart-source",
+        # Database management + missing-link sections.
+        "/api/databases",
+        "/api/databases/import",
+        "/api/databases/chart",
+        "/api/links/",
+        "/api/database-spec",
+        "renderDatabaseManagement",
+        "renderLinkSection",
+        "loadChartMeta",
+        # Chart filters: top 3/5/10/20/50 + chart year, no chart-name filter.
         "f-chart-year",
         "f-chart-top",
-        "chart_rank_max",
+        "chart_top",
         "chartPlacementBadges",
         "thChart",
-        "chartTop5",
+        "chartTop3",
+        "thLinks",
+        "linkBadges",
     ):
-        assert marker in js
+        assert marker in js, marker
+    assert "/api/charts/import" not in js
+    assert "/api/lists/import" not in js
     for marker in (
-        'id="f-chart-source"',
-        'id="f-chart-year"',
-        'id="f-chart-top"',
         'data-i18n="thChart"',
         'data-i18n="chartFilters"',
+        'data-i18n="thLinks"',
     ):
         assert marker in index

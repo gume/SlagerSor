@@ -30,7 +30,13 @@ from .deezer import DeezerClient, map_deezer_track
 from .http import CachedBytesClient, NotFoundError, ProviderError
 from .matching import rank_candidates, select_candidate
 from .musicbrainz import MusicBrainzClient, extract_earliest_release
-from .normalization import normalize_text, strip_cosmetic_annotations
+from .normalization import (
+    clean_for_search,
+    fold_accents_for_search,
+    normalize_text,
+    strip_cosmetic_annotations,
+    strip_punctuation_for_search,
+)
 from .wikidata import WikidataClient
 
 # Deezer preview URLs are signed links that expire (~1 hour). A cached track
@@ -933,6 +939,33 @@ def _add_discogs_year_evidence(
         )
 
 
+def search_variants(title: str | None, artist: str | None) -> list[tuple[str, str]]:
+    """Fallback (query title, artist) pairs for provider searches.
+
+    Punctuation (commas, periods, colons…), bracketed extras and accents often
+    differ between a chart row and the provider databases, so the plain credit
+    is tried first, then the cleaned, punctuation-free, accent-free and fully
+    normalized spellings.
+    """
+    pairs: list[tuple[str, str]] = []
+    clean_title = clean_for_search(title)
+    clean_artist = clean_for_search(artist)
+    punct_title = strip_punctuation_for_search(title)
+    punct_artist = strip_punctuation_for_search(artist)
+    candidates = [
+        (clean_title, clean_artist),
+        (punct_title, punct_artist),
+        (fold_accents_for_search(punct_title), fold_accents_for_search(punct_artist)),
+        (normalize_text(title), normalize_text(artist)),
+    ]
+    for item_title, item_artist in candidates:
+        item_title = (item_title or "").strip()
+        item_artist = (item_artist or "").strip()
+        if item_title and item_artist and (item_title, item_artist) not in pairs:
+            pairs.append((item_title, item_artist))
+    return pairs
+
+
 def _lookup_best_release(
     collector: Collector,
     scored: list,
@@ -1048,19 +1081,29 @@ def _enrich_song_network(
     scored = rank_candidates(track.title, track.artist, track.duration_ms, recordings)
     has_eligible = any(item.passed_gates for item in scored)
     if not has_eligible:
-        # Fall back to title/artist search when ISRC lookup found no confident match.
-        try:
-            fallback = collector.musicbrainz.search_recordings(
-                track.title, track.artist, limit=15, refresh=refresh
-            )
-        except ProviderError as exc:
-            warnings.append(f"MusicBrainz search failed: {exc}")
-            fallback = []
-        if fallback:
+        # Fall back to title/artist search when ISRC lookup found no confident
+        # match: quoted fields first, then the plain (search-friendly) text and
+        # a fully normalized spelling variant.
+        variants: list[tuple[str, str]] = []
+        for variant_title, variant_artist in search_variants(track.title, track.artist):
+            if (variant_title, variant_artist) not in variants:
+                variants.append((variant_title, variant_artist))
+        for variant_title, variant_artist in variants:
+            try:
+                fallback = collector.musicbrainz.search_recordings(
+                    variant_title, variant_artist, limit=15, refresh=refresh
+                )
+            except ProviderError as exc:
+                warnings.append(f"MusicBrainz search failed: {exc}")
+                fallback = []
+            if not fallback:
+                continue
             recordings = []
             seen_mbids = set()
             _add(fallback)
             scored = rank_candidates(track.title, track.artist, track.duration_ms, recordings)
+            if any(item.passed_gates for item in scored):
+                break
 
     selected, ambiguous = select_candidate(scored)
     top = selected or (scored[0] if scored else None)

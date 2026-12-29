@@ -172,6 +172,8 @@ class JobManager:
             return self._run_global_sync(job_id, params)
         if kind == "deezer_gaps":
             return self._run_deezer_gaps(job_id, params)
+        if kind == "source_check":
+            return self._run_source_check(job_id, params)
         raise ValueError(f"Unknown job kind: {kind}")
 
     # -- job implementations ------------------------------------------------
@@ -611,12 +613,47 @@ class JobManager:
             limit=params.get("limit"),
             progress=self._progress(job_id),
         )
+        repaired = result.get("repaired") or []
         message = (
-            f"Deezer gaps ({database}): {len(result['repaired'])} repaired, "
-            f"{len(result['failed'])} still missing, {result['attempted']} attempted"
+            f"Deezer gaps ({database}): {len(repaired)} repaired, "
+            f"{len(result.get('failed') or [])} still missing, {result.get('attempted', 0)} attempted"
         )
         self._update(job_id, done=result["attempted"], total=result["attempted"], message=message, log=message)
         result["message"] = message
+        return result
+
+    def _run_source_check(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Link songs to Deezer / MusicBrainz / Discogs (missing-link repair)."""
+        from .. import link_sources
+
+        provider = str(params.get("provider") or "deezer")
+        database = str(params.get("database") or "")
+        active = global_store.current_database_label()
+        if database and database != active:
+            # The console never activates another database inside the worker.
+            raise ValueError(
+                f"Selected database is {active}; select {database} before running this job."
+            )
+        self._update(
+            job_id,
+            message=f"{provider}: scanning for missing links",
+            log=f"Missing-link check for {provider} in {active}",
+        )
+        result = link_sources.repair(
+            provider,
+            database=active,
+            limit=params.get("limit"),
+            only_missing_year=bool(params.get("only_missing_year")),
+            progress=self._progress(job_id),
+        )
+        message = result["message"]
+        self._update(
+            job_id,
+            done=result["attempted"],
+            total=result["attempted"],
+            message=message,
+            log=message,
+        )
         return result
 
     def _run_global_sync(self, job_id: str, params: dict[str, Any]) -> dict[str, Any]:

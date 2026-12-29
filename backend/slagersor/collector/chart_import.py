@@ -15,8 +15,11 @@ from .charts import ChartRow, ProgressFn
 from .normalization import (
     artist_similarity,
     clean_for_search,
+    fold_accents_for_search,
     has_reject_marker,
+    normalize_text,
     strip_leading_article,
+    strip_punctuation_for_search,
     title_similarity,
     versions_compatible,
 )
@@ -65,8 +68,13 @@ def _search_queries(row: ChartRow) -> list[tuple[str, str, str]]:
     """
     clean_artist = clean_for_search(row.artist)
     clean_title = clean_for_search(row.title)
-    loose_artist = strip_leading_article(clean_artist)
-    loose_title = strip_leading_article(clean_title)
+    punct_artist = strip_punctuation_for_search(row.artist)
+    punct_title = strip_punctuation_for_search(row.title)
+    folded_artist = fold_accents_for_search(punct_artist)
+    folded_title = fold_accents_for_search(punct_title)
+    normalized = normalize_text(f"{row.artist} {row.title}")
+    loose_artist = strip_leading_article(punct_artist)
+    loose_title = strip_leading_article(punct_title)
     queries: list[tuple[str, str, str]] = []
 
     def add(query: str, kind: str, label: str) -> None:
@@ -76,8 +84,13 @@ def _search_queries(row: ChartRow) -> list[tuple[str, str, str]]:
 
     add(f"{row.artist} {row.title}", "full", "full credit")
     add(f"{clean_artist} {clean_title}", "clean", "cleaned credit")
+    add(f"{punct_artist} {punct_title}", "punctuation", "punctuation removed")
+    add(normalized, "normalized", "normalized text")
+    add(f"{folded_artist} {folded_title}", "folded", "accents folded")
     add(f"{loose_artist} {loose_title}", "loose", "loose title+artist")
+    add(f"{loose_title} {loose_artist}", "loose_reversed", "title first")
     add(loose_title, "title", "title only")
+    add(strip_leading_article(fold_accents_for_search(strip_punctuation_for_search(row.title))), "title_folded", "folded title only")
     return queries
 
 
@@ -323,6 +336,26 @@ def _attach_deezer_track(
     return "added_track"
 
 
+def attach_deezer_info(
+    session: Session,
+    song: Song,
+    info: dict[str, Any],
+    *,
+    discovered_via: str = "manual",
+    scope: str | None = None,
+    genres: Iterable[str] = (),
+) -> str:
+    """Public helper: attach a found Deezer track to a song (link repair)."""
+    return _attach_deezer_track(
+        session,
+        song,
+        info,
+        discovered_via=discovered_via,
+        scope=scope or song.scope,
+        genres=genres or (),
+    )
+
+
 def import_chart_rows(
     session: Session,
     collector: Any,
@@ -558,6 +591,7 @@ def import_chart_rows(
         entry.song_id = song.id
         entry.chart_name = row.chart_name
         entry.chart_year = row.chart_year
+        entry.chart_date = getattr(row, "chart_date", None) or (row.raw or {}).get("chart_date")
         entry.category = row.category
         # The rank column only holds a real chart position (year-end lists);
         # order-only lists (e.g. weeks at #1) keep their place in ``raw``.
