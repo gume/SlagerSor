@@ -283,7 +283,7 @@ def mb_lookup(mbid: str, title: str, releases: list[dict]) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_job_manager(monkeypatch):
+def _fresh_job_manager(monkeypatch, tmp_path_factory):
     """Every test gets its own job queue.
 
     The console's job manager lives in a module that is imported (and its
@@ -295,6 +295,10 @@ def _fresh_job_manager(monkeypatch):
     import slagersor.server.main as main_module
     import slagersor.server.jobs as jobs_module
 
+    # Guard against a test writing the developer's real selection file: when a
+    # test forgets the data-dir override, point it at a throwaway folder.
+    if not __import__("os").environ.get("SLAGERSOR_DATA_DIR"):
+        monkeypatch.setenv("SLAGERSOR_DATA_DIR", str(tmp_path_factory.mktemp("slagersor-data")))
     # The previous test's queue must not keep running (its fake runners are
     # gone): it holds no jobs at teardown, so this is a no-op there.
     for _instance in {main_module.job_manager, jobs_module.job_manager}:

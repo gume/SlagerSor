@@ -284,6 +284,11 @@
       jobsWorkers: '{n} worker(s) · {running} running',
       jobsParallelSaved: '{n} parallel job(s)',
       jobProgressDetail: '{done} of {total} · last activity {last}',
+      discSubmitTip: 'Start the Deezer search and add the found songs to the selected database.',
+      discResetTip: 'Clear the discovery form.',
+      dbCreateTip: 'Create the named SQLite catalog and select it.',
+      dbExportTip: 'Download the selected database as a whole .db file.',
+      dbImportTip: 'Upload a .db file as a new (or replaced) catalog.',
       jobSourceCheck: 'Missing-link repair',
       thLinks: 'Links',
       linkFilter: 'Link',
@@ -769,6 +774,11 @@
       jobsWorkers: '{n} munkaszál · {running} fut',
       jobsParallelSaved: '{n} párhuzamos feladat',
       jobProgressDetail: '{done} / {total} · utolsó aktivitás: {last}',
+      discSubmitTip: 'Deezer-keresés indítása, a talált dalok a kiválasztott adatbázisba kerülnek.',
+      discResetTip: 'A gyűjtő űrlap törlése.',
+      dbCreateTip: 'A megadott nevű SQLite-katalógus létrehozása és kiválasztása.',
+      dbExportTip: 'A kiválasztott adatbázis letöltése egy teljes .db fájlként.',
+      dbImportTip: '.db fájl feltöltése új (vagy lecserélendő) katalógusként.',
       jobSourceCheck: 'Hiányzó linkek javítása',
       thLinks: 'Linkek',
       linkFilter: 'Link',
@@ -1071,6 +1081,8 @@
 
   // ---------------------------------------------------------------------
   // Static i18n / option builders
+
+  window.__slT = (key) => t(key);
 
   function applyStaticI18n() {
     document.documentElement.lang = state.lang;

@@ -316,10 +316,25 @@ def list_databases(
     return result
 
 
+# Test-only catalogs (the pytest suite runs in a temp folder named data/) must
+# never appear in the console's list: selecting one would persist it as the
+# real selection.
+_TEST_DATABASE_NAMES = {"test", "test_db"}
+
+
+def _is_test_catalog(item: dict[str, Any], settings: Settings) -> bool:
+    if item.get("name") in _TEST_DATABASE_NAMES:
+        return True
+    path = _sqlite_path(item.get("url"))
+    return path is not None and path.stem in _TEST_DATABASE_NAMES
+
+
 def databases_payload(settings: Settings | None = None) -> dict[str, Any]:
     current = settings or get_settings()
     active_url = effective_database_url(current)
-    items = list_databases(current)
+    items = [
+        item for item in list_databases(current) if not _is_test_catalog(item, current)
+    ]
     active_item = next((item for item in items if item["active"]), None)
     if active_item is None:
         active_item = _describe(

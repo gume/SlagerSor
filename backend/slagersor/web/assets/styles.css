@@ -2127,3 +2127,47 @@ a {
 .job-row .job-row-sub {
   margin-top: 2px;
 }
+
+/* Tooltip bubble (pointer rests on a button, or keyboard focus) */
+.hint-bubble {
+  position: fixed;
+  z-index: 1000;
+  max-width: 340px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+
+.hint-bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  margin-left: -5px;
+  border-width: 5px 5px 0;
+  border-style: solid;
+  border-color: var(--text) transparent transparent;
+}
+
+.hint-bubble.below::after {
+  bottom: auto;
+  top: -5px;
+  border-width: 0 5px 5px;
+  border-color: transparent transparent var(--text);
+}
+
+.hint-bubble[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hint-bubble {
+    transition: opacity 120ms ease;
+  }
+}

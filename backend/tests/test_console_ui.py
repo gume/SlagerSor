@@ -57,7 +57,7 @@ def test_console_playback_and_editor_controls_are_wired(client):
     assert "max-height" in css and "overflow-y: auto" in css
     assert "chartYearUse" in js
 
-    assert "v=console-admin-13" in html
+    assert "v=console-admin-14" in html
 
 
 def test_modal_link_repair_handlers_use_the_bound_detail(client):
@@ -72,3 +72,29 @@ def test_modal_link_repair_handlers_use_the_bound_detail(client):
     assert "state.detail = await api(`/api/songs/${detail.id}`);" in block
     for marker in ("detail.title", "detail.id"):
         assert marker in block
+
+
+def test_buttons_have_hover_tooltips(client):
+    html = client.get("/").text
+    scrape = client.get("/scrape").text
+    helpers = client.get("/assets/fetch-helpers.js").text
+    tooltips = client.get("/assets/tooltips.js").text
+    js = client.get("/assets/app.js").text
+    # The bubble appears after a short hover delay and is dismissed on scroll.
+    assert "DELAY_MS = 450" in tooltips
+    assert "hint-bubble" in tooltips
+    assert "pointerover" in tooltips and "mouseover" in tooltips
+    assert "tooltips.js" in html and "tooltips.js" in scrape
+    # Static descriptions live in fetch-helpers (en/hu), keyed by element id.
+    assert "tipText" in helpers
+    assert "'db-create-btn'" in helpers and "'f-preview'" in helpers
+    for marker in ("db-create-btn", "db-export-btn", "clips-redownload-btn", "global-sync-btn", "verify-btn"):
+        assert f'id="{marker}" data-tip-i18n=' in html, marker
+    assert html.count('data-action="rescan" data-tip-i18n="linkRescanTip"') == 3
+    # Dialog buttons are rendered by the script and carry their tooltip.
+    assert 'id="deezer-search-btn" data-tip-i18n="deezerSearchBtnTip"' in js
+    assert 'id="identify-btn" data-tip-i18n="identifyTip"' in js
+    assert "window.__slT" in js
+    # The bubble style exists.
+    css = client.get("/assets/styles.css").text
+    assert ".hint-bubble" in css

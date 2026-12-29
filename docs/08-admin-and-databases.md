@@ -165,6 +165,17 @@ and scan/repair endpoints:
   songs whose file is missing. A failed clip keeps its video id/offset, so the song
   dialog offers "Re-download this clip".
 
+## 4.3 Button tooltips
+
+Every control of the console and the scrape page has a one-sentence description:
+resting the pointer on a button for ~0.45 s (or tabbing to it) shows it in a small
+bubble; it disappears on leaving, clicking, scrolling or `Esc`. Static controls
+declare their text with `data-tip-i18n="<key>"` (translated from the page's i18n);
+buttons the script renders (song dialog, job rows) use the same attribute; the
+fixed table in `assets/fetch-helpers.js` (`tipText`) covers ids that carry no
+attribute. Text is short and says what the button *does*, e.g. "Look up this
+song's Discogs release (identification only)".
+
 ## 4.2 Background jobs: status, priority, pause, parallelism
 
 - **Status:** every job shows its phase (`done/total`), the last step message and

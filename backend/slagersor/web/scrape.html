@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#2b1b4a">
   <title>SlágerSor – Scrape</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-7">
+  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-14">
 </head>
 <body>
   <a class="skip-link" href="#scrape-main">Skip to content</a>
@@ -60,15 +60,15 @@
           </div>
           <p class="hint small" data-i18n="dbCreateHint">One chart per database (or none). The new database becomes selected and chart scraping writes straight into it.</p>
           <div class="btn-row">
-            <button type="submit" class="btn primary" id="db-create-btn" data-i18n="dbCreate">Create &amp; select</button>
+            <button type="submit" class="btn primary" id="db-create-btn" data-tip-i18n="dbCreateTip" data-i18n="dbCreate">Create &amp; select</button>
           </div>
         </form>
         <div class="db-io">
           <h3 class="eyebrow" data-i18n="dbIoTitle">Selected database</h3>
           <dl class="db-facts" id="db-facts"></dl>
           <div class="btn-row">
-            <button type="button" class="btn" id="db-export-btn" data-i18n="dbExport">Export .db</button>
-            <button type="button" class="btn" id="db-import-btn" data-i18n="dbImport">Import .db…</button>
+            <button type="button" class="btn" id="db-export-btn" data-tip-i18n="dbExportTip" data-i18n="dbExport">Export .db</button>
+            <button type="button" class="btn" id="db-import-btn" data-tip-i18n="dbImportTip" data-i18n="dbImport">Import .db…</button>
             <input id="db-import-file" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3" hidden>
           </div>
           <label class="check">
@@ -155,8 +155,8 @@
           </label>
 
           <div class="form-actions">
-            <button type="submit" class="btn primary" id="disc-submit" data-i18n="startDiscovery">Start discovery</button>
-            <button type="button" class="btn ghost" id="disc-reset" data-i18n="clearForm">Clear</button>
+            <button type="submit" class="btn primary" id="disc-submit" data-tip-i18n="discSubmitTip" data-i18n="startDiscovery">Start discovery</button>
+            <button type="button" class="btn ghost" id="disc-reset" data-tip-i18n="discResetTip" data-i18n="clearForm">Clear</button>
           </div>
         </form>
       </section>
@@ -212,7 +212,8 @@
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/assets/fetch-helpers.js?v=console-admin-7" defer></script>
-  <script src="/assets/scrape.js?v=console-admin-7" defer></script>
+  <script src="/assets/fetch-helpers.js?v=console-admin-14" defer></script>
+  <script src="/assets/tooltips.js?v=console-admin-14" defer></script>
+  <script src="/assets/scrape.js?v=console-admin-14" defer></script>
 </body>
 </html>

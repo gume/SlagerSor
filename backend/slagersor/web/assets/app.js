@@ -359,6 +359,41 @@
       deezerSearchFound: '{title}: linked to Deezer track {deezer} ({match})',
       deezerSearchNone: 'No playable Deezer track found for this song. {error}',
       deezerSearchFailed: 'Deezer search failed: {error}',
+      clipSearchTip: 'Search YouTube for candidate videos (nothing is downloaded yet).',
+      clipBuildTip: 'Download the chosen video and cut a ~30 s audio clip on the server.',
+      clipDeleteTip: 'Delete the recorded audio clip of this song.',
+      clipPlayTip: 'Play the recorded audio clip.',
+      clipRedownloadTip: 'Download this clip again from the stored video id and offset.',
+      deezerSearchBtnTip: 'Identify first (Discogs/LLM spelling), then search Deezer with fallback spellings.',
+      deezerSearchFullTip: 'Search Deezer with the fallback spellings (punctuation removed, accents folded, loose title).',
+      mbRepairTip: 'Search MusicBrainz for this song with fallback spellings and store the recording.',
+      discogsRepairTip: 'Look up this song’s Discogs release (identification only).',
+      mbEnrichTip: 'Queue a fresh MusicBrainz check for this song (it appears under Background jobs).',
+      discogsEnrichTip: 'Queue a fresh Discogs cross-check for this song.',
+      identifyTip: 'Identify the song via Discogs → LLM; a found year is applied and locked.',
+      identifyVideoTip: 'Identify the song and also find a YouTube video for the clip.',
+      deezerNoTrackTip: 'No Deezer track is linked. Use “Search Deezer” to look for one.',
+      linkRescanTip: 'Recount linked/missing songs without searching again.',
+      linkRepairTip: 'Try to link the next missing songs right now and report the result.',
+      linkRepairAllTip: 'Queue a background job that retries every song missing this link.',
+      clipsScanTip: 'List songs whose stored YouTube clip has no audio file on the server.',
+      clipsRedownloadTip: 'Re-download the missing clips from their stored video ids and offsets.',
+      tableImportTip: 'Apply an edited CSV/JSON export: changed cells are written, empty cells are left alone.',
+      dbExportTip: 'Download the selected database as a whole .db file.',
+      dbImportTip: 'Upload a .db file as a new (or replaced) catalog.',
+      dbCreateTip: 'Create the named SQLite catalog and select it.',
+      globalSyncTip: 'Copy the selected database’s songs into the shared global song database.',
+      globalCheckTip: 'Compare the selected database with the global song database.',
+      enrichTip: 'Look up the chosen songs in MusicBrainz/Discogs in the background.',
+      verifyTip: 'Recompute each song’s year and status from the evidence already collected.',
+      playAudioTip: 'Play the song in the console player.',
+      playDeezerTip: 'Play the Deezer preview of this song.',
+      refreshPreviewTip: 'Fetch a fresh Deezer preview URL (the old one expires).',
+      checkPreviewTip: 'Check whether the Deezer preview still plays.',
+      jobLogTip: 'Show or hide the live log of the running job.',
+      saveOverrideTip: 'Save the year and lock it as a manual decision.',
+      unlockTip: 'Unlock the manual year so automatic verification can recompute it.',
+      ssSaveTip: 'Store the cited external source as evidence for this song.',
       clipLegal:
         'YouTube downloads are copyrighted audio; use only for private testing until the legal side is reviewed.',
 
@@ -898,6 +933,41 @@
       deezerSearchFound: '{title}: Deezer-dal kapcsolva: {deezer} ({match})',
       deezerSearchNone: 'Nincs lejátszható Deezer-dal ehhez. {error}',
       deezerSearchFailed: 'A Deezer-keresés sikertelen: {error}',
+      clipSearchTip: 'YouTube-jelöltek keresése (letöltés még nem történik).',
+      clipBuildTip: 'A kiválasztott videó letöltése és kb. 30 mp-es hangklip vágása a szerveren.',
+      clipDeleteTip: 'A dal rögzített hangklipjének törlése.',
+      clipPlayTip: 'A rögzített hangklip lejátszása.',
+      clipRedownloadTip: 'A klip újraletöltése a tárolt videó id és kezdés alapján.',
+      deezerSearchBtnTip: 'Előbb azonosítás (Discogs/LLM írásmód), majd Deezer-keresés tartalék írásmódokkal.',
+      deezerSearchFullTip: 'Deezer-keresés tartalék írásmódokkal (írásjelek nélkül, ékezet nélkül, laza cím).',
+      mbRepairTip: 'MusicBrainz-keresés tartalék írásmódokkal, a felvétel eltárolása.',
+      discogsRepairTip: 'A dal Discogs-kiadásának megkeresése (csak azonosítás).',
+      mbEnrichTip: 'Új MusicBrainz-ellenőrzés sorba állítása a dalhoz (Háttérfeladatok).',
+      discogsEnrichTip: 'Új Discogs-egyeztetés sorba állítása a dalhoz.',
+      identifyTip: 'A dal azonosítása Discogs → LLM úton; a talált év beállítva és zárolva.',
+      identifyVideoTip: 'Azonosítás és YouTube-videó keresése is a kliphez.',
+      deezerNoTrackTip: 'Nincs Deezer-dal kapcsolva. A „Keresés a Deezeren” gombbal kereshetsz.',
+      linkRescanTip: 'Kapcsolt/hiányzó dalok újraszámolása újrakeresés nélkül.',
+      linkRepairTip: 'A következő hiányzó linkű dalok javítása most, az eredmény kiírásával.',
+      linkRepairAllTip: 'Háttérfeladat indítása, amely minden hiányzó linkű dalt újrapróbál.',
+      clipsScanTip: 'Listázza, mely daloknál nincs meg a tárolt YouTube-klip hangfájlja.',
+      clipsRedownloadTip: 'A hiányzó klipek újraletöltése a tárolt videó id és kezdés alapján.',
+      tableImportTip: 'A szerkesztett CSV/JSON export visszaírása: a módosított cellák bekerülnek, az üresek nem.',
+      dbExportTip: 'A kiválasztott adatbázis letöltése egy teljes .db fájlként.',
+      dbImportTip: '.db fájl feltöltése új (vagy lecserélendő) katalógusként.',
+      dbCreateTip: 'A megadott nevű SQLite-katalógus létrehozása és kiválasztása.',
+      globalSyncTip: 'A kiválasztott adatbázis dalainak átmásolása a közös globális daladatbázisba.',
+      globalCheckTip: 'A kiválasztott adatbázis összevetése a globális daladatbázissal.',
+      enrichTip: 'A kiválasztott dalok MusicBrainz/Discogs ellenőrzése a háttérben.',
+      verifyTip: 'A dalok évének és státuszának újraszámítása a már összegyűjtött bizonyítékokból.',
+      playAudioTip: 'A dal lejátszása a konzol lejátszójában.',
+      playDeezerTip: 'A dal Deezer-előzetesének lejátszása.',
+      refreshPreviewTip: 'Új Deezer-előzetes link lekérése (a régi lejár).',
+      checkPreviewTip: 'A Deezer-előzetes lejátszhatóságának ellenőrzése.',
+      jobLogTip: 'A futó feladat élő naplójának megjelenítése/elrejtése.',
+      saveOverrideTip: 'Az év mentése és kézi döntésként zárolása.',
+      unlockTip: 'A kézi év zárolásának feloldása, hogy az automatikus ellenőrzés újraszámolhassa.',
+      ssSaveTip: 'A megadott külső forrás bizonyítékként tárolása a dalhoz.',
       clipLegal:
         'A YouTube-letöltés szerzői joggal védett hang; amíg a jogi rész nincs átnézve, csak privát tesztelésre használd.',
 
@@ -1400,6 +1470,9 @@
 
   // ---------------------------------------------------------------------
   // Static i18n / option builders
+
+  // Long tooltips are translated through the page's own i18n.
+  window.__slT = (key) => t(key);
 
   function applyStaticI18n() {
     document.documentElement.lang = state.lang;
@@ -3205,8 +3278,8 @@
         ${!mbLinked && !trackIsrc ? `<p class="hint">${esc(t('identityEmpty'))}</p>` : ''}
       </div>
       <div class="modal-actions">
-        <button type="button" class="btn" id="mb-repair-btn">${esc(t('linkRepairNow'))}</button>
-        <button type="button" class="btn ghost" id="mb-enrich-btn">${esc(t('mbEnrichBtn'))}</button>
+        <button type="button" class="btn" id="mb-repair-btn" data-tip-i18n="mbRepairTip">${esc(t('linkRepairNow'))}</button>
+        <button type="button" class="btn ghost" id="mb-enrich-btn" data-tip-i18n="mbEnrichTip">${esc(t('mbEnrichBtn'))}</button>
       </div>
     </section>`;
     const discogsSection = `<section class="modal-section" id="discogs-section">
@@ -3226,8 +3299,8 @@
         ${!discogsLinked ? `<p class="hint">${esc(t('identityEmpty'))}</p>` : ''}
       </div>
       <div class="modal-actions">
-        <button type="button" class="btn" id="discogs-repair-btn">${esc(t('linkRepairNow'))}</button>
-        <button type="button" class="btn ghost" id="discogs-enrich-btn">${esc(t('discogsEnrichBtn'))}</button>
+        <button type="button" class="btn" id="discogs-repair-btn" data-tip-i18n="discogsRepairTip">${esc(t('linkRepairNow'))}</button>
+        <button type="button" class="btn ghost" id="discogs-enrich-btn" data-tip-i18n="discogsEnrichTip">${esc(t('discogsEnrichBtn'))}</button>
       </div>
     </section>`;
 
@@ -3503,10 +3576,10 @@
           }
           ${
             !hasDeezer
-              ? `<button type="button" class="btn sm primary" id="deezer-search-btn">⌕ ${esc(
+              ? `<button type="button" class="btn sm primary" id="deezer-search-btn" data-tip-i18n="deezerSearchBtnTip">⌕ ${esc(
                   t('deezerSearchBtn')
                 )}</button>
-                 <button type="button" class="btn sm" id="deezer-search-deezer-btn">⌕ ${esc(
+                 <button type="button" class="btn sm" id="deezer-search-deezer-btn" data-tip-i18n="deezerSearchFullTip">⌕ ${esc(
                    t('deezerSearchFullBtn')
                  )}</button>`
               : ''
@@ -3541,7 +3614,7 @@
                 }
                 ${
                   d.clip.status === 'error'
-                    ? `<button type="button" class="btn sm" id="clip-redownload-btn">${esc(
+                    ? `<button type="button" class="btn sm" id="clip-redownload-btn" data-tip-i18n="clipRedownloadTip">${esc(
                         t('clipRedownloadBtn')
                       )}</button>`
                     : ''
@@ -3573,15 +3646,15 @@
         <div class="modal-actions">
           ${
             d.clip && d.clip.status === 'ready' && d.clip.url
-              ? `<button type="button" class="btn" id="clip-play-btn">▶ ${esc(t('clipAudition'))}</button>`
+              ? `<button type="button" class="btn" id="clip-play-btn" data-tip-i18n="clipPlayTip">▶ ${esc(t('clipAudition'))}</button>`
               : ''
           }
           ${d.clip && d.clip.video_url ? `<a class="btn ghost" href="${esc(d.clip.video_url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ''}
-          <button type="button" class="btn" id="identify-btn">${esc(t('identify'))}</button>
-          <button type="button" class="btn" id="identify-youtube-btn">${esc(t('identifyWithVideo'))}</button>
-          <button type="button" class="btn" id="clip-search-btn">${esc(t('clipSearch'))}</button>
-          <button type="button" class="btn primary" id="clip-build-btn">${esc(t('clipDownload'))}</button>
-          ${d.clip ? `<button type="button" class="btn ghost" id="clip-delete-btn">${esc(t('clipDelete'))}</button>` : ''}
+          <button type="button" class="btn" id="identify-btn" data-tip-i18n="identifyTip">${esc(t('identify'))}</button>
+          <button type="button" class="btn" id="identify-youtube-btn" data-tip-i18n="identifyVideoTip">${esc(t('identifyWithVideo'))}</button>
+          <button type="button" class="btn" id="clip-search-btn" data-tip-i18n="clipSearchTip">${esc(t('clipSearch'))}</button>
+          <button type="button" class="btn primary" id="clip-build-btn" data-tip-i18n="clipBuildTip">${esc(t('clipDownload'))}</button>
+          ${d.clip ? `<button type="button" class="btn ghost" id="clip-delete-btn" data-tip-i18n="clipDeleteTip">${esc(t('clipDelete'))}</button>` : ''}
         </div>
         <p class="hint">${esc(t('clipLegal'))}</p>
       </section>

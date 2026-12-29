@@ -663,6 +663,13 @@ def test_bulk_identify_queues_one_job_for_the_selection(client, db_env, monkeypa
     assert seen["identify"] is True
 
 
+def test_test_database_is_not_registered_as_a_catalog(client, db_env, tmp_path):
+    # The running test catalog (data/test.db) must never be listed next to the
+    # real catalog databases; the UI would select it and write the selection.
+    names = [item["name"] for item in client.get("/api/databases").json()["items"]]
+    assert "test" not in names, names
+
+
 def test_moved_checkout_relocates_the_selected_database(client, db_env, tmp_path):
     # A selection stored with an absolute path of a moved checkout is found
     # again by its file name in the current data folder.

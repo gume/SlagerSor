@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#2b1b4a">
   <title>SlágerSor – Collection Console</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-13">
+  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-14">
 </head>
 <body>
   <a class="skip-link" href="#catalog">Skip to catalog</a>
@@ -64,7 +64,7 @@
           </div>
           <p class="hint small" data-i18n="dbCreateHint">One chart per database (or none). The new database becomes selected and chart scraping writes straight into it.</p>
           <div class="btn-row">
-            <button type="submit" class="btn primary" id="db-create-btn" data-i18n="dbCreate">Create &amp; select</button>
+            <button type="submit" class="btn primary" id="db-create-btn" data-tip-i18n="dbCreateTip" data-i18n="dbCreate">Create &amp; select</button>
           </div>
         </form>
 
@@ -72,8 +72,8 @@
           <h3 class="eyebrow" data-i18n="dbIoTitle">Selected database</h3>
           <dl class="db-facts" id="db-facts"></dl>
           <div class="btn-row">
-            <button type="button" class="btn" id="db-export-btn" data-i18n="dbExport">Export .db</button>
-            <button type="button" class="btn" id="db-import-btn" data-i18n="dbImport">Import .db…</button>
+            <button type="button" class="btn" id="db-export-btn" data-tip-i18n="dbExportTip" data-i18n="dbExport">Export .db</button>
+            <button type="button" class="btn" id="db-import-btn" data-tip-i18n="dbImportTip" data-i18n="dbImport">Import .db…</button>
             <input id="db-import-file" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3" hidden>
           </div>
           <label class="check">
@@ -91,9 +91,9 @@
           <h3 class="eyebrow" data-i18n="tableIoTitle">Song table (batch review)</h3>
           <p class="hint small" data-i18n="tableIoHint">Plain CSV/JSON of the songs: id, artist, title, year, date, status, lock, scope, genres, chart placements. Edit it outside the console and import the same file back: rows are matched by id (then artist+title); empty cells mean no change; year/status changes are locked as manual decisions.</p>
           <div class="btn-row">
-            <a class="btn" id="table-export-csv" href="/api/songs/table/export?format=csv" data-i18n="tableExportCsv">Export CSV</a>
-            <a class="btn" id="table-export-json" href="/api/songs/table/export?format=json" data-i18n="tableExportJson">Export JSON</a>
-            <button type="button" class="btn" id="table-import-btn" data-i18n="tableImport">Import edited CSV/JSON…</button>
+            <a class="btn" id="table-export-csv" data-tip-i18n="tableExportCsvTip" href="/api/songs/table/export?format=csv" data-i18n="tableExportCsv">Export CSV</a>
+            <a class="btn" id="table-export-json" data-tip-i18n="tableExportJsonTip" href="/api/songs/table/export?format=json" data-i18n="tableExportJson">Export JSON</a>
+            <button type="button" class="btn" id="table-import-btn" data-tip-i18n="tableImportTip" data-i18n="tableImport">Import edited CSV/JSON…</button>
             <input id="table-import-file" type="file" accept=".csv,.json,text/csv,application/json" hidden>
           </div>
           <label class="check">
@@ -126,16 +126,16 @@
           <p class="hint" data-i18n="globalHint">Shared deduplicated cache so each song is checked and enriched once across catalogs. The same song can carry several charts here.</p>
         </div>
         <div class="btn-row">
-          <button type="button" class="btn" id="global-sync-btn" data-i18n="globalSyncBtn">Sync selected database</button>
-          <button type="button" class="btn primary" id="global-check-btn" data-i18n="globalCheckBtn">Check selected database</button>
+          <button type="button" class="btn" id="global-sync-btn" data-tip-i18n="globalSyncTip" data-i18n="globalSyncBtn">Sync selected database</button>
+          <button type="button" class="btn primary" id="global-check-btn" data-tip-i18n="globalCheckTip" data-i18n="globalCheckBtn">Check selected database</button>
         </div>
         <div id="global-summary" class="chart-summary"></div>
         <h3 class="eyebrow" data-i18n="clipsTitle">Audio clips</h3>
         <p class="hint small" data-i18n="clipsHint">Clips are stored as data/clips/&lt;song id&gt;.m4a (the id, not a position: renaming a database keeps them). The chosen YouTube video and its 30 s offset are stored in the database; a missing file can be downloaded again from them.</p>
         <div id="clips-summary" class="chart-summary"></div>
         <div class="btn-row">
-          <button type="button" class="btn" id="clips-scan-btn" data-i18n="clipsScan">Check clips</button>
-          <button type="button" class="btn primary" id="clips-redownload-btn" data-i18n="clipsRedownload">Re-download missing clips</button>
+          <button type="button" class="btn" id="clips-scan-btn" data-tip-i18n="clipsScanTip" data-i18n="clipsScan">Check clips</button>
+          <button type="button" class="btn primary" id="clips-redownload-btn" data-tip-i18n="clipsRedownloadTip" data-i18n="clipsRedownload">Re-download missing clips</button>
         </div>
         </section>
       </div>
@@ -158,9 +158,9 @@
           </label>
         </div>
         <div class="btn-row">
-          <button type="button" class="btn" data-provider="deezer" data-action="rescan" data-i18n="linkRescan">Rescan</button>
-          <button type="button" class="btn primary" data-provider="deezer" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
-          <button type="button" class="btn" data-provider="deezer" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
+          <button type="button" class="btn" data-provider="deezer" data-action="rescan" data-tip-i18n="linkRescanTip" data-i18n="linkRescan">Rescan</button>
+          <button type="button" class="btn primary" data-provider="deezer" data-action="repair-limit" data-tip-i18n="linkRepairTip" data-i18n="linkRepair">Repair now</button>
+          <button type="button" class="btn" data-provider="deezer" data-action="repair-all" data-tip-i18n="linkRepairAllTip" data-i18n="linkRepairAll">Repair all in background</button>
         </div>
       </section>
 
@@ -181,9 +181,9 @@
           </label>
         </div>
         <div class="btn-row">
-          <button type="button" class="btn" data-provider="musicbrainz" data-action="rescan" data-i18n="linkRescan">Rescan</button>
-          <button type="button" class="btn primary" data-provider="musicbrainz" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
-          <button type="button" class="btn" data-provider="musicbrainz" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
+          <button type="button" class="btn" data-provider="musicbrainz" data-action="rescan" data-tip-i18n="linkRescanTip" data-i18n="linkRescan">Rescan</button>
+          <button type="button" class="btn primary" data-provider="musicbrainz" data-action="repair-limit" data-tip-i18n="linkRepairTip" data-i18n="linkRepair">Repair now</button>
+          <button type="button" class="btn" data-provider="musicbrainz" data-action="repair-all" data-tip-i18n="linkRepairAllTip" data-i18n="linkRepairAll">Repair all in background</button>
         </div>
       </section>
 
@@ -204,9 +204,9 @@
           </label>
         </div>
         <div class="btn-row">
-          <button type="button" class="btn" data-provider="discogs" data-action="rescan" data-i18n="linkRescan">Rescan</button>
-          <button type="button" class="btn primary" data-provider="discogs" data-action="repair-limit" data-i18n="linkRepair">Repair now</button>
-          <button type="button" class="btn" data-provider="discogs" data-action="repair-all" data-i18n="linkRepairAll">Repair all in background</button>
+          <button type="button" class="btn" data-provider="discogs" data-action="rescan" data-tip-i18n="linkRescanTip" data-i18n="linkRescan">Rescan</button>
+          <button type="button" class="btn primary" data-provider="discogs" data-action="repair-limit" data-tip-i18n="linkRepairTip" data-i18n="linkRepair">Repair now</button>
+          <button type="button" class="btn" data-provider="discogs" data-action="repair-all" data-tip-i18n="linkRepairAllTip" data-i18n="linkRepairAll">Repair all in background</button>
         </div>
         </section>
       </div>
@@ -229,7 +229,7 @@
           </label>
         </div>
         <div class="btn-row">
-          <button type="button" class="btn primary" id="verify-btn" data-i18n="verifyBtn">Recompute statuses now</button>
+          <button type="button" class="btn primary" id="verify-btn" data-tip-i18n="verifyTip" data-i18n="verifyBtn">Recompute statuses now</button>
         </div>
         <div id="verify-result" class="chart-summary"></div>
         <details class="spec-details">
@@ -255,7 +255,7 @@
             <span data-i18n="discogsCheck">Cross-check Discogs (needs DISCOGS_PAT, free token)</span>
           </label>
           <div class="btn-row">
-            <button type="button" class="btn" id="enrich-start" data-i18n="enrichBtn">Enrich songs</button>
+            <button type="button" class="btn" id="enrich-start" data-tip-i18n="enrichTip" data-i18n="enrichBtn">Enrich songs</button>
           </div>
           <p class="hint small" data-i18n="verifyTiming">MusicBrainz allows ~1 request per second, so enrichment runs in the background.</p>
         </details>
@@ -458,7 +458,8 @@
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/assets/fetch-helpers.js?v=console-admin-13" defer></script>
-  <script src="/assets/app.js?v=console-admin-13" defer></script>
+  <script src="/assets/fetch-helpers.js?v=console-admin-14" defer></script>
+  <script src="/assets/tooltips.js?v=console-admin-14" defer></script>
+  <script src="/assets/app.js?v=console-admin-14" defer></script>
 </body>
 </html>
