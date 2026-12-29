@@ -43,29 +43,17 @@ def _make_engine(url: str) -> Engine:
 def default_database_url() -> str:
     """Resolve the active database URL (persisted console selection or env).
 
-    A console selection that no longer exists on disk (moved/deleted file) is
-    ignored instead of being migrated as a new, empty catalog.
+    A console selection that no longer exists on disk (moved checkout) is
+    relocated by its file name in the current databases folder; a selection
+    that cannot be found at all falls back to the env/default database instead
+    of being migrated as a new, empty catalog.
     """
-    from .databases import effective_database_url, selection_url
+    from .databases import effective_database_url
 
-    settings = get_settings()
     try:
-        selected = selection_url(settings)
-        if selected and not _url_file_missing(selected):
-            return selected
+        return effective_database_url()
     except Exception:  # noqa: BLE001 - never block engine setup on selection state
-        pass
-    return settings.database_url
-
-
-def _url_file_missing(url: str) -> bool:
-    if not url.startswith("sqlite:///") or url in ("sqlite:///:memory:", "sqlite:///"):
-        return False
-    raw = url[len("sqlite:///"):]
-    if not raw or raw == ":memory:":
-        return False
-    path = Path("/" + raw.lstrip("/")) if raw.startswith("/") else Path(raw)
-    return not path.exists()
+        return get_settings().database_url
 
 
 def configure_engine(url: str | None = None) -> Engine:

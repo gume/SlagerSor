@@ -661,3 +661,34 @@ def test_bulk_identify_queues_one_job_for_the_selection(client, db_env, monkeypa
     job = wait_job(client, queued["id"])
     assert job["status"] == "done", job
     assert seen["identify"] is True
+
+
+def test_moved_checkout_relocates_the_selected_database(client, db_env, tmp_path):
+    # A selection stored with an absolute path of a moved checkout is found
+    # again by its file name in the current data folder.
+    import json as _json
+
+    created = client.post("/api/databases", json={"name": "kept", "activate": True})
+    assert created.status_code == 200
+    kept = tmp_path / "data" / "databases" / "kept.db"
+    active = tmp_path / "data" / "active_database.json"
+    active.write_text(
+        _json.dumps(
+            {
+                "url": "sqlite:////srv/old-checkout/data/databases/kept.db",
+                "name": "kept",
+                "filename": "kept.db",
+            }
+        )
+    )
+    from slagersor import db
+
+    db.reset_engine()
+    assert db.default_database_url() == f"sqlite:///{kept.resolve()}"
+    # A selection with no matching file is not turned into a new catalog.
+    active.write_text(_json.dumps({"url": "sqlite:////srv/old/data/gone.db", "filename": "gone.db"}))
+    db.reset_engine()
+    from slagersor.config import get_settings
+
+    assert db.default_database_url() == get_settings().database_url
+    assert not (tmp_path / "data" / "databases" / "gone.db").exists()

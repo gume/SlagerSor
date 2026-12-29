@@ -200,8 +200,10 @@ WantedBy=multi-user.target
 ## 2.1 The selected database is stored as an absolute path
 
 `data/active_database.json` remembers the console's database selection with the
-**absolute** SQLite path. If the checkout (or the data repo) is moved, that path no
-longer exists and the app falls back to `SLAGERSOR_DATABASE_URL` (or an empty
-`data/slagersor.db` "sandbox"). After moving the files, either set
-`SLAGERSOR_DATABASE_URL` to the new path, or delete
-`data/active_database.json` and select the database again in the Databases panel.
+**absolute** SQLite path plus the file name. If the checkout (or the data folder) is
+moved, the app looks for the same file name in the current `data/databases` folder and
+keeps the selection; if that file is gone too it falls back to
+`SLAGERSOR_DATABASE_URL` and never creates an empty catalog in place of the old one.
+For a fixed production setup put the real catalog in `.env`
+(`SLAGERSOR_DATABASE_URL=sqlite:////srv/…/data/databases/<name>.db`): a default that
+points at a missing file results in an empty sandbox catalog.

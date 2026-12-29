@@ -194,13 +194,29 @@ def effective_database_url(settings: Settings | None = None) -> str:
             sqlite_file = _sqlite_path(url)
             if sqlite_file is None or sqlite_file.exists():
                 return url
+            # The checkout moved: the same file name in the current databases
+            # folder is the same catalog (never migrate a new empty file).
+            filename = payload.get("filename")
+            if not filename and sqlite_file is not None:
+                filename = sqlite_file.name
+            if filename:
+                candidate = database_dir(current) / str(filename)
+                if candidate.exists():
+                    return _url_for_path(candidate)
     return current.database_url
 
 
 def _persist_active(url: str, settings: Settings) -> None:
     path = active_file(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"url": url, "name": _default_name(url, settings)}
+    sqlite_file = _sqlite_path(url)
+    payload = {
+        "url": url,
+        "name": _default_name(url, settings),
+        # The file name lets a moved checkout/data folder keep its selection:
+        # the stored path is absolute, but the databases folder travels with it.
+        "filename": sqlite_file.name if sqlite_file is not None else None,
+    }
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)

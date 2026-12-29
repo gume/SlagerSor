@@ -1752,8 +1752,8 @@ def create_app() -> FastAPI:
         _provider_or_404(provider)
         target = _known_provider_database(database)
         if song_ids:
-            # Explicit songs (dialog button / list selection): a dedicated,
-            # higher-priority job that repairs exactly those songs.
+            # Explicit songs (dialog button / list selection): a job that
+            # repairs exactly those songs (the dialog awaits its result).
             params = {
                 "database": target,
                 "provider": provider,
