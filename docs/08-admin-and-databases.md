@@ -6,16 +6,11 @@ catalog databases: scraping, conversion and bulk import of charts happen outside
 
 ## 1. Databases
 
-- **Discovery:** every `*.db` file in `data/databases/` (and in the configured data
-  directory) is listed automatically; no registration step. The selected database is
-  remembered in `data/active_database.json`.
-- **List:** the Databases panel lists every database with its path and
-  Select / Rename / Export buttons (the top-bar picker was removed: the list *is* the
-  chooser).
-- **New database:** `POST /api/databases` creates `data/databases/<name>.db`, runs the
-  migrations, seeds genres, optionally stores the chart metadata and selects it.
-  "Collect from Deezer" and presets then import into that selected database;
-  `/api/discover` and `/api/presets/run` reject an import aimed at another database.
+The admin page (`/`) has a **Databases** panel (top bar) that lists every discovered
+database with its file path and **Select / Rename / Export** buttons, plus a "new
+database" form and import controls. The list is the chooser: there is no separate
+database dropdown.
+
 - **Rename:** `POST /api/databases/rename` moves the file (keeping it selected when it
   was active) and rewrites the global song database's source labels.
 - **Export / import:** `GET /api/databases/export?name=…` streams the whole SQLite file;
@@ -24,6 +19,19 @@ catalog databases: scraping, conversion and bulk import of charts happen outside
   under the requested name (optionally overwriting).
 - **Format spec:** `GET /api/database-spec` returns the machine-readable description
   (documentation; not rendered on the admin page).
+
+## 1.1 Scrape page (`/scrape`)
+
+Deezer collection lives on its own page, linked from the top bar:
+
+- the same Databases panel (the page that fills a catalog also chooses it),
+- **Collect from Deezer**: track/artist/playlist search, playlist import, curated
+  presets and the genre chips. Every import goes into the selected database; the page
+  shows "Imports into: <database>".
+- the background job panel with the live log (the console keeps a compact status line
+  in its Background jobs card and links here).
+
+The console (`/`) no longer contains the collection form.
 
 ## 2. One chart per database
 

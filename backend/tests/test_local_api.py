@@ -198,9 +198,12 @@ def test_console_controls_are_wired(client):
         'id="db-manage-list"',
         'id="db-import-file"',
         'id="db-export-btn"',
-        # One chart per database + the format specification.
+        # Recompute year status with a scope.
         'id="verify-scope"',
         'id="verify-result"',
+        # Removed/moved markers (asserted as absent below).
+        'id="collect-title"',
+        'id="discover-form"',
         'id="db-select"',
         'id="chart-meta-form"',
         'id="runs-list"',
@@ -227,8 +230,11 @@ def test_console_controls_are_wired(client):
                 'id="chart-import-btn"',
                 'id="local-import-btn"',
                 # The database list replaces the empty top-bar picker, the
-                # chart metadata editor and the runs log moved/removed.
+                # chart metadata editor and the runs log moved/removed; the
+                # Deezer collection form moved to the scrape page.
                 'id="db-select"',
+                'id="collect-title"',
+                'id="discover-form"',
                 'id="chart-meta-form"',
                 'id="runs-list"',
             }
@@ -248,6 +254,7 @@ def test_console_controls_are_wired(client):
         "/api/databases/import",
         "/api/databases/rename",
         "/api/links/",
+        "/scrape",
         "renderDatabaseManagement",
         "renderLinkSection",
         "verify-scope",
@@ -270,3 +277,25 @@ def test_console_controls_are_wired(client):
         'data-i18n="thLinks"',
     ):
         assert marker in index
+
+
+def test_scrape_page_has_the_deezer_collection_form(client):
+    page = client.get("/scrape")
+    assert page.status_code == 200
+    html = page.text
+    for marker in (
+        'id="discover-form"',
+        'id="disc-query"',
+        'id="disc-mode"',
+        'id="disc-submit"',
+        'id="presets"',
+        'id="db-manage-list"',
+        'id="collect-target"',
+        'id="job-panel"',
+    ):
+        assert marker in html, marker
+    js = client.get("/assets/scrape.js").text
+    for marker in ("/api/databases/select", "/api/databases/import", "/api/discover", "/api/presets/run"):
+        assert marker in js, marker
+    # The console links to the scrape page.
+    assert 'href="/scrape"' in client.get("/").text

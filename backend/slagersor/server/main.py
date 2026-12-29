@@ -2023,6 +2023,10 @@ def create_app() -> FastAPI:
     def index() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html", media_type="text/html; charset=utf-8")
 
+    @app.get("/scrape")
+    def scrape_page() -> FileResponse:
+        return FileResponse(WEB_DIR / "scrape.html", media_type="text/html; charset=utf-8")
+
     @app.get("/favicon.ico")
     def favicon() -> Response:
         return Response(status_code=204)

@@ -211,6 +211,10 @@ def test_static_console_has_database_list_and_universal_chart_controls(client):
     # The database list (select/rename/export/import) replaces the top picker.
     assert 'id="db-manage-list"' in index
     assert 'id="db-select"' not in index
+    # Deezer collection moved to its own scrape page.
+    assert 'href="/scrape"' in index
+    assert 'id="discover-form"' not in index
+    assert 'id="discover-form"' in client.get("/scrape").text
     # Chart scraping and chart metadata editing are not on the admin page:
     # a database holds one chart, prepared by external tooling (docs 08).
     assert 'id="chart-import-btn"' not in index

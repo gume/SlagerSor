@@ -139,6 +139,8 @@ by FastAPI (`/` and `/assets/*`, plus 204 `/favicon.ico`). No bundler or framewo
   `POST /api/links/{provider}/repair` synchronously for up to N songs and "Repair all in
   background" queues a `source_check` job. Searches use the fallback spellings of doc 08
   §4. The old `POST /api/game/deezer-gaps/scan|repair` endpoints still work for scripts.
+- **Scrape page (`/scrape`):** the "Collect from Deezer" form, curated presets and the
+  database chooser moved here (doc 08 §1.1); the console keeps a compact job status.
 - **Databases panel and one chart per database:** new/rename/export/import of SQLite
   files, the database format specification and the chart metadata editor — see
   [doc 08](08-admin-and-databases.md).

@@ -169,6 +169,8 @@
       jobEnrich: 'Year enrichment',
       jobCheckAudio: 'Preview check',
       dbManage: 'Databases',
+      scrapeNav: '⌕ Scrape',
+      scrapeFromConsole: 'Scrape songs from Deezer →',
       dbManageHint:
         'Every .db file in the data/databases folder is listed automatically. Charts are converted outside the admin page; here you only create, rename, export or import the SQLite files.',
       dbCreateTitle: 'New database',
@@ -620,6 +622,8 @@
       jobEnrich: 'Év ellenőrzés',
       jobCheckAudio: 'Előzetes ellenőrzés',
       dbManage: 'Adatbázisok',
+      scrapeNav: '⌕ Gyűjtés',
+      scrapeFromConsole: 'Dalok gyűjtése a Deezerről →',
       dbManageHint:
         'A data/databases mappában lévő minden .db fájl automatikusan megjelenik. A slágerlisták átalakítása az admin oldalon kívül történik; itt csak létrehozhatod, átnevezheted, exportálhatod vagy importálhatod az SQLite fájlokat.',
       dbCreateTitle: 'Új adatbázis',
@@ -907,15 +911,6 @@
     },
   };
 
-  const PLACEHOLDERS = {
-    'disc-query': 'phQuery',
-    'disc-artist': 'phArtist',
-    'disc-track': 'phTrack',
-    'disc-playlist': 'phPlaylist',
-    'disc-playlist-id': 'phPlaylistId',
-    'f-q': 'phFilter',
-  };
-
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
@@ -940,10 +935,9 @@
       safeGet('slagersor.lang') ||
       ((navigator.language || 'en').toLowerCase().startsWith('hu') ? 'hu' : 'en'),
     meta: null,
+    spec: null,
     stats: null,
     databases: null,
-    chartMeta: null,
-    spec: null,
     linkChecks: {},
     globalStats: null,
     globalCheck: null,
@@ -972,7 +966,6 @@
     jobStatuses: new Map(),
     logCollapsed: false,
     enrichStatuses: new Set(['unverified', 'disputed']),
-    discGenres: new Set(),
     editingId: null,
     detail: null,
     modalOpen: false,
@@ -1149,15 +1142,6 @@
     return `<span class="badge status-${esc(status)}">${esc(statusLabel(status))}</span>`;
   }
 
-  function runModeLabel(mode) {
-    const key = `runMode${String(mode || 'tracks')
-      .split('_')
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join('')}`;
-    const text = I18N[state.lang]?.[key] ?? I18N.en[key];
-    return text || mode || '';
-  }
-
   function jobTitle(kind) {
     const key = `job${String(kind || '')
       .split('_')
@@ -1231,88 +1215,11 @@
     return Boolean(audioSource(song));
   }
 
-  // ---------------------------------------------------------------------
-  // API
-
-  async function api(path, options = {}) {
-    const response = await fetch(path, {
-      ...options,
-      headers: {
-        Accept: 'application/json',
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(options.headers || {}),
-      },
-    });
-    const contentType = response.headers.get('content-type') || '';
-    const data = contentType.includes('application/json')
-      ? await response.json()
-      : await response.text();
-    if (!response.ok) {
-      let message = `HTTP ${response.status}`;
-      if (data && typeof data === 'object' && data.detail) {
-        message =
-          typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
-      } else if (typeof data === 'string' && data.trim()) {
-        message = data.trim().slice(0, 300);
-      }
-      throw new Error(message);
-    }
-    return data;
-  }
-
-  const postJson = (path, body = {}) =>
-    api(path, { method: 'POST', body: JSON.stringify(body) });
-  const patchJson = (path, body) =>
-    api(path, { method: 'PATCH', body: JSON.stringify(body) });
-
-  // ---------------------------------------------------------------------
-  // Toasts
-
-  function toast(message, type = '') {
-    if (!message) return;
-    const box = $('#toasts');
-    const el = document.createElement('div');
-    el.className = `toast ${type}`;
-    el.setAttribute('role', type === 'error' ? 'alert' : 'status');
-    el.textContent = shortMessage(message, 600);
-    box.appendChild(el);
-    while (box.children.length > 3) box.removeChild(box.firstElementChild);
-    window.setTimeout(() => el.remove(), type === 'error' ? 6500 : 4200);
-  }
+  // API helpers (api/postJson/patchJson) come from fetch-helpers.js.
+  const { api, postJson, patchJson } = window.SlS;
 
   // ---------------------------------------------------------------------
   // Static i18n / option builders
-
-  function applyStaticI18n() {
-    document.documentElement.lang = state.lang;
-    document.title = `SlágerSor – ${t('brandSub')}`;
-    $$('[data-i18n]').forEach((el) => {
-      el.textContent = t(el.dataset.i18n);
-    });
-    for (const [id, key] of Object.entries(PLACEHOLDERS)) {
-      const el = document.getElementById(id);
-      if (el) el.placeholder = t(key);
-    }
-    const langBtn = $('#lang-toggle');
-    if (langBtn) {
-      langBtn.textContent = state.lang === 'en' ? 'HU' : 'EN';
-      langBtn.setAttribute('aria-label', state.lang === 'en' ? 'Váltás magyarra' : 'Switch to English');
-    }
-    const perPage = $('#f-per-page');
-    if (perPage) {
-      Array.from(perPage.options).forEach((option) => {
-        option.textContent = `${option.value} / ${state.lang === 'hu' ? 'oldal' : 'page'}`;
-      });
-    }
-    const jobToggle = $('#job-toggle-logs');
-    if (jobToggle) {
-      jobToggle.textContent = state.logCollapsed ? t('showLog') : t('hideLog');
-    }
-    const selectPage = $('#select-page');
-    if (selectPage) selectPage.setAttribute('aria-label', t('selectPage'));
-    const playerSeek = $('#player-seek');
-    if (playerSeek) playerSeek.setAttribute('aria-label', state.lang === 'hu' ? 'Tecker' : 'Seek');
-  }
 
   function fillSelect(select, options, preferred) {
     if (!select) return;
@@ -1892,27 +1799,6 @@
       .join('');
   }
 
-  function renderPresets() {
-    const box = $('#presets');
-    if (!box) return;
-    const presets = state.meta?.presets || [];
-    if (!presets.length) {
-      box.innerHTML = `<p class="empty">${esc(t('noPresets'))}</p>`;
-      return;
-    }
-    box.innerHTML = presets
-      .map(
-        (preset) => `
-        <button type="button" class="preset-btn" data-preset="${esc(preset.name)}" title="${esc(t('presetRun'))}">
-          <strong>${esc(preset.name)}</strong>
-          ${preset.description ? `<span>${esc(preset.description)}</span>` : ''}
-          <span class="preset-meta">${esc(scopeLabel(preset.scope))} · ${esc(
-            t('presetQueries', { n: (preset.playlist_queries || []).length })
-          )}</span>
-        </button>`
-      )
-      .join('');
-  }
 
   // ---------------------------------------------------------------------
   // Jobs
@@ -1964,14 +1850,10 @@
       }
     }
     renderJobsList();
-    if (state.activeJobId) {
-      const job = state.jobs.find((item) => item.id === state.activeJobId);
-      if (job) renderActiveJob(job);
-      else {
-        $('#job-panel').hidden = true;
-        state.activeJobId = null;
-      }
-    }
+    const running = state.jobs.find((job) => job.status === 'running') ||
+      state.jobs.find((job) => job.status === 'queued') ||
+      (state.activeJobId ? state.jobs.find((job) => job.id === state.activeJobId) : null);
+    renderActiveJob(running || null);
     updateJobsBadge();
     const hasActive = state.jobs.some((job) => job.status === 'queued' || job.status === 'running');
     if (hasActive) startPolling();
@@ -2050,47 +1932,24 @@
   }
 
   function renderActiveJob(job) {
-    const panel = $('#job-panel');
-    if (!panel) return;
-    panel.hidden = false;
-    $('#job-title').textContent = `${jobTitle(job.kind)}${jobSummary(job)}`;
-    const badge = $('#job-status');
-    badge.textContent = jobStatusLabel(job.status);
-    badge.className = `badge ${jobStatusClass(job.status)}`;
-
-    const bar = $('#job-progress-bar');
-    const fill = $('#job-progress-fill');
-    let pct = 0;
-    if (job.total > 0) {
-      pct = Math.min(100, Math.round((job.done / job.total) * 100));
-    } else if (job.status === 'done') {
-      pct = 100;
+    // The running job is shown in the compact jobs card and its full log
+    // lives on the scrape page.
+    const box = $('#jobs-log');
+    if (!box) return;
+    if (!job) {
+      box.innerHTML = '';
+      return;
     }
-    fill.style.width = `${pct}%`;
-    bar.classList.toggle(
-      'indeterminate',
-      job.total === 0 && (job.status === 'queued' || job.status === 'running')
-    );
-    bar.setAttribute('aria-valuenow', String(pct));
-    $('#job-message').textContent = job.message || '';
-
-    const logEl = $('#job-log');
-    const lines = [...(job.log || [])];
-    if (job.error) lines.push(job.error);
-    logEl.textContent = lines.join('\n');
-    logEl.classList.toggle('collapsed', state.logCollapsed);
-    if (!state.logCollapsed) logEl.scrollTop = logEl.scrollHeight;
-    const toggle = $('#job-toggle-logs');
-    toggle.textContent = state.logCollapsed ? t('showLog') : t('hideLog');
-    toggle.setAttribute('aria-expanded', String(!state.logCollapsed));
+    const progress =
+      job.total > 0 ? ` (${Math.min(100, Math.round((job.done / job.total) * 100))}%)` : '';
+    box.innerHTML = `<div class="chart-summary-row lead">${esc(
+      `${jobTitle(job.kind)}${jobSummary(job)} — ${jobStatusLabel(job.status)}${progress}`
+    )}</div><div class="chart-summary-row">${esc(job.message || '')}</div>`;
   }
 
   function setActiveJob(jobId) {
-    state.activeJobId = jobId;
-    const job = state.jobs.find((item) => item.id === jobId);
-    if (job) renderActiveJob(job);
-    renderJobsList();
-    startPolling();
+    // Job logs are on the scrape page.
+    window.location.href = `/scrape#${encodeURIComponent(jobId)}`;
   }
 
   async function enqueue(requestFn) {
@@ -2116,13 +1975,6 @@
 
   // ---------------------------------------------------------------------
   // Catalog table
-
-  function updateDiscoverFields() {
-    const mode = $('#disc-mode').value;
-    $$('#discover-form [data-modes]').forEach((el) => {
-      el.hidden = !el.dataset.modes.split(' ').includes(mode);
-    });
-  }
 
   function syncSelectPage() {
     const selectPage = $('#select-page');
@@ -2351,95 +2203,6 @@
 
   // ---------------------------------------------------------------------
   // Discovery
-
-  function buildDiscoverBody() {
-    const mode = $('#disc-mode').value;
-    const scope = $('#disc-scope').value || 'hu';
-    const limit = clampInt($('#disc-limit').value, 1, 100, 25);
-    const maxPlaylists = clampInt($('#disc-max-playlists').value, 1, 5, 1);
-    const body = {
-      mode,
-      scope,
-      genres: [...state.discGenres],
-      limit,
-      max_playlists: maxPlaylists,
-      refresh: $('#disc-refresh').checked,
-      database: state.databases?.active?.name || null,
-    };
-    if (mode === 'tracks') {
-      const query = $('#disc-query').value.trim();
-      const artist = $('#disc-artist').value.trim();
-      const track = $('#disc-track').value.trim();
-      if (!query && !artist && !track) {
-        toast(t('msgEnterSearch'), 'error');
-        return null;
-      }
-      body.query = query || null;
-      body.artist = artist || null;
-      body.track = track || null;
-    } else if (mode === 'artist') {
-      const artist = $('#disc-artist').value.trim();
-      if (!artist) {
-        toast(t('msgEnterArtist'), 'error');
-        return null;
-      }
-      body.artist = artist;
-    } else if (mode === 'playlist') {
-      const playlist = $('#disc-playlist').value.trim();
-      if (!playlist) {
-        toast(t('msgEnterPlaylist'), 'error');
-        return null;
-      }
-      body.playlist = playlist;
-    } else if (mode === 'playlist_id') {
-      const playlistId = $('#disc-playlist-id').value.trim();
-      if (!playlistId) {
-        toast(t('msgEnterPlaylistId'), 'error');
-        return null;
-      }
-      body.playlist_id = playlistId;
-    }
-    return body;
-  }
-
-  async function startDiscover(body) {
-    if (!body) return;
-    const job = await enqueue(() => postJson('/api/discover', body));
-    if (job) {
-      toast(t('discoverStarted'), 'ok');
-      safeScrollTo('#job-panel');
-    }
-  }
-
-  async function startPreset(name) {
-    const job = await enqueue(() =>
-      postJson('/api/presets/run', {
-        preset: name,
-        database: state.databases?.active?.name || null,
-      })
-    );
-    if (job) {
-      toast(t('presetStarted', { name }), 'ok');
-      safeScrollTo('#job-panel');
-    }
-  }
-
-  function resetDiscoverForm() {
-    $('#disc-mode').value = 'tracks';
-    updateDiscoverFields();
-    $('#disc-query').value = '';
-    $('#disc-artist').value = '';
-    $('#disc-track').value = '';
-    $('#disc-playlist').value = '';
-    $('#disc-playlist-id').value = '';
-    $('#disc-limit').value = '25';
-    $('#disc-max-playlists').value = '1';
-    $('#disc-refresh').checked = false;
-    const scope = $('#disc-scope');
-    if (scope) scope.value = 'hu';
-    state.discGenres.clear();
-    renderDiscGenres();
-  }
 
 
   // ---------------------------------------------------------------------
@@ -3825,24 +3588,6 @@
       );
     });
 
-    // Discover form
-    $('#disc-mode').addEventListener('change', updateDiscoverFields);
-    $('#discover-form').addEventListener('submit', async (event) => {
-      event.preventDefault();
-      await startDiscover(buildDiscoverBody());
-    });
-    $('#disc-reset').addEventListener('click', resetDiscoverForm);
-    $('#disc-genres').addEventListener('change', (event) => {
-      const input = event.target.closest('input[type="checkbox"]');
-      if (!input) return;
-      if (input.checked) state.discGenres.add(input.value);
-      else state.discGenres.delete(input.value);
-    });
-    $('#presets').addEventListener('click', (event) => {
-      const btn = event.target.closest('[data-preset]');
-      if (btn) startPreset(btn.dataset.preset);
-    });
-
     // Verify panel
     $('#enrich-statuses').addEventListener('change', (event) => {
       const input = event.target.closest('input[type="checkbox"]');
@@ -3852,20 +3597,6 @@
     });
     $('#enrich-start').addEventListener('click', startEnrichFromPanel);
     $('#verify-btn').addEventListener('click', recomputeStatuses);
-
-    // Jobs
-    $('#jobs-list').addEventListener('click', (event) => {
-      const row = event.target.closest('[data-job-id]');
-      if (row) setActiveJob(row.dataset.jobId);
-    });
-    $('#job-toggle-logs').addEventListener('click', () => {
-      state.logCollapsed = !state.logCollapsed;
-      const logEl = $('#job-log');
-      if (logEl) logEl.classList.toggle('collapsed', state.logCollapsed);
-      const toggle = $('#job-toggle-logs');
-      toggle.textContent = state.logCollapsed ? t('showLog') : t('hideLog');
-      toggle.setAttribute('aria-expanded', String(!state.logCollapsed));
-    });
 
     // Stats shortcuts
     $('#stats').addEventListener('click', (event) => {
@@ -4013,15 +3744,10 @@
   // Boot
 
   async function init() {
+    await loadMeta();
+    if (state.meta) rebuildMetaControls();
     applyStaticI18n();
     bindEvents();
-    updateDiscoverFields();
-    await loadMeta();
-    if (state.meta) {
-      rebuildMetaControls();
-      renderPresets();
-    }
-    applyStaticI18n();
     syncFilterControls();
     renderBulkBar();
     loadJobs();

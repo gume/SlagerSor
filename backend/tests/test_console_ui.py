@@ -3,7 +3,9 @@ from __future__ import annotations
 
 def test_console_playback_and_editor_controls_are_wired(client):
     js = client.get("/assets/app.js").text
+    helpers = client.get("/assets/fetch-helpers.js").text
     html = client.get("/").text
+    js = helpers + js
 
     # The list/dialog play button resolves Deezer or the stored audio clip,
     # and disables itself when there is no audio at all.
@@ -55,4 +57,4 @@ def test_console_playback_and_editor_controls_are_wired(client):
     assert "max-height" in css and "overflow-y: auto" in css
     assert "chartYearUse" in js
 
-    assert "v=console-admin-4" in html
+    assert "v=console-admin-5" in html

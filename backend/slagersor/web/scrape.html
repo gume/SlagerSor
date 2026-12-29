@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#2b1b4a">
+  <title>SlágerSor – Scrape</title>
+  <link rel="stylesheet" href="/assets/styles.css?v=console-admin-5">
+</head>
+<body>
+  <a class="skip-link" href="#scrape-main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">♪</div>
+      <div>
+        <h1>SlágerSor <span class="brand-sub" data-i18n="scrapeSub">Chart scraping</span></h1>
+        <p class="tagline" data-i18n="scrapeTagline">Collect songs from Deezer into the selected catalog database.</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <a class="btn ghost" href="/" data-i18n="backToConsole">← Console</a>
+      <button id="db-manage-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="db-manage">⚙ <span data-i18n="dbManage">Databases</span></button>
+      <a class="btn ghost" href="/scrape" aria-current="page" data-i18n="scrapeNav">⌕ Scrape</a>
+      <button id="lang-toggle" class="btn ghost" type="button" aria-label="Switch language">HU</button>
+      <button id="refresh-all" class="btn ghost" type="button">↻ <span data-i18n="refresh">Refresh</span></button>
+    </div>
+  </header>
+
+  <main class="layout" id="scrape-main">
+    <!-- Database chooser: picking a database here selects it in the console too. -->
+    <section class="card db-manage-card" id="db-manage" aria-labelledby="db-manage-title" hidden>
+      <div class="card-head">
+        <h2 id="db-manage-title" data-i18n="dbManage">Databases</h2>
+        <p class="hint" data-i18n="dbManageHint">Every .db file in the data/databases folder is listed automatically. Charts are converted outside the scrape page; the scraper only fills the selected database.</p>
+      </div>
+      <div class="db-manage-grid">
+        <div class="db-list-manage">
+          <h3 class="eyebrow" data-i18n="dbListTitle">All databases</h3>
+          <div id="db-manage-list" class="db-manage-list">
+            <p class="hint">Loading databases…</p>
+          </div>
+        </div>
+        <form class="db-form" id="db-create-form" autocomplete="off">
+          <h3 class="eyebrow" data-i18n="dbCreateTitle">New database</h3>
+          <label class="field">
+            <span data-i18n="dbName">Database name</span>
+            <input id="db-create-name" type="text" maxlength="60" pattern="[A-Za-z0-9_.\-]+" placeholder="e.g. hu80">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="dbChartName">Chart name (optional)</span>
+              <input id="db-create-chart" type="text" maxlength="300" placeholder="e.g. Billboard Year-End Hot 100">
+            </label>
+            <label class="field">
+              <span data-i18n="dbChartDate">Chart date</span>
+              <input id="db-create-chart-date" type="text" maxlength="32" placeholder="YYYY / YYYY-MM / YYYY-MM-DD">
+            </label>
+          </div>
+          <p class="hint small" data-i18n="dbCreateHint">One chart per database (or none). The new database becomes selected and chart scraping writes straight into it.</p>
+          <div class="btn-row">
+            <button type="submit" class="btn primary" id="db-create-btn" data-i18n="dbCreate">Create &amp; select</button>
+          </div>
+        </form>
+        <div class="db-io">
+          <h3 class="eyebrow" data-i18n="dbIoTitle">Selected database</h3>
+          <dl class="db-facts" id="db-facts"></dl>
+          <div class="btn-row">
+            <button type="button" class="btn" id="db-export-btn" data-i18n="dbExport">Export .db</button>
+            <button type="button" class="btn" id="db-import-btn" data-i18n="dbImport">Import .db…</button>
+            <input id="db-import-file" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3" hidden>
+          </div>
+          <label class="check">
+            <input id="db-import-overwrite" type="checkbox">
+            <span data-i18n="dbImportOverwrite">Overwrite an existing database with the same name</span>
+          </label>
+          <label class="check">
+            <input id="db-import-activate" type="checkbox" checked>
+            <span data-i18n="dbImportActivate">Select the imported database</span>
+          </label>
+          <p class="hint small" id="db-io-status" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <div class="columns">
+      <section class="card collect-card" aria-labelledby="collect-title">
+        <div class="card-head">
+          <h2 id="collect-title" data-i18n="collectTitle">Collect from Deezer</h2>
+          <p class="hint" data-i18n="scrapeHint">Everything collected here lands in the selected database.</p>
+          <p class="collect-target"><span data-i18n="collectTarget">Imports into:</span> <strong id="collect-target"></strong></p>
+        </div>
+
+        <div class="presets-wrap">
+          <h3 class="eyebrow" data-i18n="presets">Curated presets</h3>
+          <div class="presets" id="presets"></div>
+        </div>
+
+        <form id="discover-form" class="form-grid" autocomplete="off">
+          <label class="field">
+            <span data-i18n="mode">Search type</span>
+            <select id="disc-mode" name="mode">
+              <option value="tracks" data-i18n="modeTracks">Track search</option>
+              <option value="artist" data-i18n="modeArtist">Artist / band top tracks</option>
+              <option value="playlist" data-i18n="modePlaylist">Playlist name</option>
+              <option value="playlist_id" data-i18n="modePlaylistId">Playlist ID or URL</option>
+            </select>
+          </label>
+
+          <label class="field" data-modes="tracks" id="field-query">
+            <span data-i18n="query">Search text</span>
+            <input id="disc-query" type="text" maxlength="200" placeholder="e.g. Bohemian Rhapsody">
+          </label>
+          <label class="field" data-modes="tracks artist" id="field-artist">
+            <span data-i18n="artist">Artist / band</span>
+            <input id="disc-artist" type="text" maxlength="200" placeholder="e.g. Beatrice">
+          </label>
+          <label class="field" data-modes="tracks" id="field-track">
+            <span data-i18n="track">Track title keywords</span>
+            <input id="disc-track" type="text" maxlength="200" placeholder="e.g. Azok a boldog szép napok">
+          </label>
+          <label class="field" data-modes="playlist" id="field-playlist">
+            <span data-i18n="playlist">Playlist name</span>
+            <input id="disc-playlist" type="text" maxlength="200" placeholder="e.g. magyar 80-as évek slágerek">
+          </label>
+          <label class="field" data-modes="playlist_id" id="field-playlist-id">
+            <span data-i18n="playlistId">Deezer playlist ID or URL</span>
+            <input id="disc-playlist-id" type="text" maxlength="500" placeholder="https://www.deezer.com/playlist/123456789">
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="scope">Scope</span>
+              <select id="disc-scope"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="limit">Track limit</span>
+              <input id="disc-limit" type="number" min="1" max="100" value="25" inputmode="numeric">
+            </label>
+            <label class="field" data-modes="playlist" id="field-max-playlists">
+              <span data-i18n="maxPlaylists">Playlists to import</span>
+              <input id="disc-max-playlists" type="number" min="1" max="5" value="1" inputmode="numeric">
+            </label>
+          </div>
+
+          <fieldset class="field genres-field">
+            <legend data-i18n="genres">Genres for new songs</legend>
+            <div class="chips" id="disc-genres"></div>
+          </fieldset>
+
+          <label class="check">
+            <input type="checkbox" id="disc-refresh">
+            <span data-i18n="bypassCache">Bypass HTTP cache</span>
+          </label>
+
+          <div class="form-actions">
+            <button type="submit" class="btn primary" id="disc-submit" data-i18n="startDiscovery">Start discovery</button>
+            <button type="button" class="btn ghost" id="disc-reset" data-i18n="clearForm">Clear</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="side-stack">
+        <section class="card" id="job-panel" hidden aria-label="Active job">
+          <div class="job-head">
+            <div>
+              <strong id="job-title"></strong>
+              <span class="badge" id="job-status"></span>
+            </div>
+            <button type="button" class="btn ghost sm" id="job-toggle-logs" aria-expanded="true" data-i18n="hideLog">Hide log</button>
+          </div>
+          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="job-progress-bar">
+            <div class="progress-fill" id="job-progress-fill"></div>
+          </div>
+          <p class="job-message" id="job-message"></p>
+          <pre class="job-log" id="job-log" tabindex="0"></pre>
+        </section>
+
+        <section class="card" aria-labelledby="jobs-title">
+          <div class="card-head">
+            <h2 id="jobs-title" data-i18n="jobsTitle">Background jobs</h2>
+            <span id="jobs-badge" class="badge muted" hidden></span>
+          </div>
+          <div id="jobs-list" class="jobs-list">
+            <p class="empty" data-i18n="noJobs">No jobs yet in this session.</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <span data-i18n="scrapeFooter">SlágerSor · chart scraping · imports go to the selected SQLite database</span>
+  </footer>
+
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/assets/fetch-helpers.js?v=console-admin-5" defer></script>
+  <script src="/assets/scrape.js?v=console-admin-5" defer></script>
+</body>
+</html>
