@@ -394,6 +394,10 @@
       saveOverrideTip: 'Save the year and lock it as a manual decision.',
       unlockTip: 'Unlock the manual year so automatic verification can recompute it.',
       ssSaveTip: 'Store the cited external source as evidence for this song.',
+      clipMissingFile: 'The stored clip file is missing on this server — open the song and press “Re-download this clip”.',
+      clipRedownloadBadge: 'clip ↻',
+      clipCandidateBadgeTitle: 'A YouTube video is chosen but the audio clip is not downloaded yet',
+      clipSourceTip: 'The audio clip is stored on the server (green). “clip?” means a video is chosen but not downloaded, “clip ↻” means the file is missing.',
       clipLegal:
         'YouTube downloads are copyrighted audio; use only for private testing until the legal side is reviewed.',
 
@@ -968,6 +972,10 @@
       saveOverrideTip: 'Az év mentése és kézi döntésként zárolása.',
       unlockTip: 'A kézi év zárolásának feloldása, hogy az automatikus ellenőrzés újraszámolhassa.',
       ssSaveTip: 'A megadott külső forrás bizonyítékként tárolása a dalhoz.',
+      clipMissingFile: 'A tárolt klipfájl hiányzik a szerverről — nyisd meg a dalt, és nyomd meg az „A klip újraletöltése” gombot.',
+      clipRedownloadBadge: 'klip ↻',
+      clipCandidateBadgeTitle: 'YouTube-videó kiválasztva, de a hangklip még nincs letöltve',
+      clipSourceTip: 'A hangklip a szerveren van (zöld). A „klip?” azt jelenti, hogy a videó ki van választva, de még nincs letöltve; a „klip ↻” azt, hogy a fájl hiányzik.',
       clipLegal:
         'A YouTube-letöltés szerzői joggal védett hang; amíg a jogi rész nincs átnézve, csak privát tesztelésre használd.',
 
@@ -1372,6 +1380,33 @@
       })
       .join('');
     return `${html}${rest > 0 ? `<span class="chart-badge">+${rest}</span>` : ''}`;
+  }
+
+  // The small badge next to the preview state in the catalog:
+  //   green "clip"     — the audio clip is on the server and plays;
+  //   blue "clip?"     — a YouTube video is chosen, but the audio is not
+  //                      downloaded yet (no file on this server);
+  //   red "clip ✕"     — the last clip build failed;
+  //   amber "clip ↻"   — the audio is missing at the stored path (e.g. after a
+  //                      database export/import) and can be re-downloaded.
+  function clipBadge(song) {
+    const clip = song && song.clip;
+    if (!clip) return '';
+    const title = clip.video_title || clip.error || '';
+    if (clip.status === 'ready' && clip.url) {
+      return `<span class="badge ok" title="${esc(title)}">${esc(t('clipSource'))}</span>`;
+    }
+    if (clip.status === 'ready') {
+      return `<span class="badge warn" title="${esc(
+        `${t('clipMissingFile')} ${clip.error || ''}`
+      )}">${esc(t('clipRedownloadBadge'))}</span>`;
+    }
+    if (clip.status === 'error') {
+      return `<span class="badge danger" title="${esc(title)}">${esc(t('clipSource'))} ✕</span>`;
+    }
+    return `<span class="badge info" title="${esc(
+      `${t('clipCandidateBadgeTitle')}${title ? ` · ${title}` : ''}`
+    )}">${esc(t('clipCandidate'))}</span>`;
   }
 
   function statusLabel(value) {
@@ -2614,15 +2649,7 @@
             </td>
             <td data-col="preview" data-label="${esc(t('thPreview'))}">
               <span class="preview-cell" title="${esc(pi.title)}"><span class="preview-dot ${pi.cls}"></span>${esc(pi.label)}</span>
-              ${
-                song.clip && song.clip.status === 'ready'
-                  ? `<span class="badge ok" title="${esc(song.clip.video_title || '')}">${esc(t('clipSource'))}</span>`
-                  : song.clip && song.clip.status === 'error'
-                  ? `<span class="badge danger" title="${esc(song.clip.error || '')}">${esc(t('clipSource'))} ✕</span>`
-                  : song.clip && song.clip.status === 'candidate'
-                  ? `<span class="badge info" title="${esc(song.clip.video_title || '')}">${esc(t('clipCandidate'))}</span>`
-                  : ''
-              }
+              ${clipBadge(song)}
             </td>
             <td data-col="actions" data-label="${esc(t('thActions'))}">
               <span class="actions-cell">
@@ -3594,7 +3621,21 @@
       ${discogsSection}
 
       <section class="modal-section" id="clip-section">
-        <h3>${esc(t('clipSection'))} ${d.clip ? `<span class="badge ${d.clip.status === 'ready' ? 'ok' : d.clip.status === 'error' ? 'danger' : 'info'}">${esc(d.clip.status)}</span>` : ''}</h3>
+        <h3>${esc(t('clipSection'))} ${
+          d.clip
+            ? `<span class="badge ${
+                d.clip.status === 'ready' && d.clip.url
+                  ? 'ok'
+                  : d.clip.status === 'ready'
+                  ? 'warn'
+                  : d.clip.status === 'error'
+                  ? 'danger'
+                  : 'info'
+              }">${esc(
+                d.clip.status === 'ready' && d.clip.url ? t('clipSource') : d.clip.status === 'ready' ? t('clipRedownloadBadge') : d.clip.status
+              )}</span>`
+            : ''
+        }</h3>
         <p class="hint">${esc(t('clipHint'))}</p>
         ${
           d.clip && d.clip.video_id
@@ -3613,7 +3654,7 @@
                     : ''
                 }
                 ${
-                  d.clip.status === 'error'
+                  d.clip.status === 'error' || (d.clip.status === 'ready' && !d.clip.url)
                     ? `<button type="button" class="btn sm" id="clip-redownload-btn" data-tip-i18n="clipRedownloadTip">${esc(
                         t('clipRedownloadBtn')
                       )}</button>`

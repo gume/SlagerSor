@@ -113,9 +113,27 @@ def _clip_dict(clip: SongClip) -> dict[str, Any]:
     }
 
 
+def _file_exists(path: str | None) -> bool:
+    return bool(path) and Path(str(path)).exists()
+
+
 def _preferred_clip(song: Song) -> SongClip | None:
+    """The song's YouTube clip that is ready *and* whose audio file exists.
+
+    An exported/re-imported database carries the original machine's absolute
+    path: if the file is gone, a copy with this data folder's id-based name
+    (``data/clips/<song id>.m4a``) is picked up and remembered.
+    """
+    from ..collector import clips as clips_module
+
     for clip in song.clips:
-        if clip.provider == "youtube" and clip.status == "ready" and clip.path and Path(clip.path).exists():
+        if clip.provider != "youtube" or clip.status != "ready":
+            continue
+        if _file_exists(clip.path):
+            return clip
+        local = clips_module.existing_clip(song.id)
+        if local is not None:
+            clip.path = str(local)
             return clip
     return None
 

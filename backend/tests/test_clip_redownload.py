@@ -98,3 +98,37 @@ def test_redownload_job_uses_the_stored_video_and_offset(client, db_env, monkeyp
     assert detail["has_local_preview"] is True
     # A song without a stored video is never guessed again by this job.
     assert len(job["result"]["downloaded"]) == 1
+
+
+def test_exported_database_picks_up_the_local_clip_file(client, db_env, tmp_path):
+    # A database copied from another machine keeps the old absolute path; the
+    # file with this server's id-based name must still be recognised.
+    from slagersor.collector import clips as clips_module
+    from slagersor.db import session_scope
+    from slagersor.models import Song, SongClip
+
+    _catalog(tmp_path)
+    with session_scope() as session:
+        song = session.query(Song).filter_by(title="Known Video").one()
+        session.add(
+            SongClip(
+                song_id=song.id,
+                provider="youtube",
+                status="ready",
+                video_id="abc123",
+                start_s=5.0,
+                length_s=30.0,
+                path="/srv/other-machine/data/clips/%d.m4a" % song.id,
+            )
+        )
+        song_id = song.id
+    assert client.get(f"/api/songs/{song_id}").json()["has_local_preview"] is False
+
+    local = clips_module.clip_path(song_id)
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_bytes(b"\x00" * 2048)
+    detail = client.get(f"/api/songs/{song_id}").json()
+    assert detail["has_local_preview"] is True
+    assert detail["clip"]["url"] == f"/api/clips/{song_id}"
+    assert client.get(f"/api/clips/{song_id}").status_code == 200
+    local.unlink()
